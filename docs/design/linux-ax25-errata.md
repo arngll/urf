@@ -1056,6 +1056,17 @@ makes no such exception.  On a call that packetd switches, the option
 also keeps what a half holds and has not yet sent when the call is
 reset.
 
+When packetd is the end that refuses the packet, it resets the call each
+time the packet comes again, as X.25 directs, and the exchange lasts
+until the Linux program ends the call.  X.25 puts no limit on it.  An
+operator can, with `reset_limit N` in packetd's `rose` block: after N
+such resets with no DATA packet accepted in between, packetd clears the
+call, with cause 0x13, local procedure error, and the diagnostic of the
+packet it refused.  It applies to every call, and has no effect on one
+whose packets are in order.  It is off unless set.  Where the refused
+packets are only too long, the `long_data_packets` option (R3) is the
+better choice, since it takes them.
+
 **To reproduce.**  Hold a call with a Linux program.  While the program
 has one DATA packet unacknowledged, send it a DATA packet that
 acknowledges more than it has sent, so that it resets the call.  After

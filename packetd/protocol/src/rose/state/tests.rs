@@ -770,16 +770,30 @@ fn a_reset_repeats_what_the_far_end_took_and_had_not_acknowledged() {
     );
     assert!(taken.transmit.is_empty(), "the acknowledgment is held back");
 
-    let resetting = b.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
-    assert_eq!(b.state(), State::AwaitingResetConfirmation);
+    let resetting = a.on_packet(&on_channel_1(PacketBody::Rr { nr: seq(5) }));
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
     assert_eq!(resetting.indications, vec![INVALID_PR]);
-    let requeued = deliver(&resetting, &mut a);
+    let confirmed = deliver(&resetting, &mut b);
+    let requeued = deliver(&confirmed, &mut a);
     let again = deliver(&requeued, &mut b);
     assert_eq!(
         again.indications,
         vec![Indication::Data { data: Bytes::from_static(b"one"), qualified: false, more: false }]
     );
     assert_eq!(b.state(), State::DataTransfer);
+}
+
+#[test]
+fn a_reset_by_the_end_that_took_the_data_does_not_repeat_it() {
+    let (mut a, mut b) = connected_with(resending());
+    let sent = a.send(Bytes::from_static(b"one"), false);
+    assert_eq!(deliver(&sent, &mut b).indications.len(), 1);
+
+    let resetting = b.on_packet(&on_channel_1(PacketBody::Rr { nr: seq(5) }));
+    let answered = deliver(&resetting, &mut a);
+    assert_eq!(answered.transmit, vec![on_channel_1(PacketBody::ResetConfirmation)]);
+    assert_eq!(a.state(), State::DataTransfer);
+    assert_eq!(deliver(&answered, &mut b).indications, vec![]);
 }
 
 /// Our clear, or the far end's, drops what waits and what is out.
@@ -1148,7 +1162,9 @@ fn a_reset_confirmation_after_anything_else_since_resets_crossed_resets_the_call
     let mut call = call_whose_resets_crossed(far_end_confirms_collisions());
     assert_eq!(call.on_packet(&data_packet(0, 0)).indications.len(), 1);
     let confirmation = on_channel_1(PacketBody::ResetConfirmation);
-    assert_eq!(call.on_packet(&confirmation), reset_for_fault(27));
+    let mut expected = reset_for_fault(27);
+    expected.transmit.insert(0, on_channel_1(PacketBody::Rr { nr: seq(1) }));
+    assert_eq!(call.on_packet(&confirmation), expected);
 }
 
 /// A call already clearing, or gone, is not cleared again.
@@ -2311,6 +2327,60 @@ fn a_data_packet_longer_than_the_calls_paclen_resets_it_for_a_local_procedure_er
     );
     assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x05, 0x27]);
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
+}
+
+fn limited_to_resets(limit: u8) -> Params {
+    Params { reset_limit: NonZeroU8::new(limit), ..Params::default() }
+}
+
+fn is_reset_for_254_octets_and_confirmed(call: &mut Call) {
+    let (cause, diagnostic) = (ResetCause::LocalProcedure, 39);
+    let resetting = call.on_packet(&data_of(254));
+    assert_eq!(
+        resetting.transmit,
+        vec![on_channel_1(PacketBody::ResetRequest { cause, diagnostic })]
+    );
+    let _ = call.on_packet(&on_channel_1(PacketBody::ResetConfirmation));
+    assert_eq!(call.state(), State::DataTransfer);
+}
+
+#[test]
+fn a_call_is_reset_for_each_data_packet_that_is_too_long_where_no_limit_is_set() {
+    let (mut a, _b) = connected();
+    for _ in 0..300 {
+        is_reset_for_254_octets_and_confirmed(&mut a);
+    }
+}
+
+#[test]
+fn a_call_reset_as_often_as_its_limit_with_no_data_taken_since_is_cleared_at_the_next_fault() {
+    let (mut a, _b) = connected_with(limited_to_resets(3));
+    for _ in 0..3 {
+        is_reset_for_254_octets_and_confirmed(&mut a);
+    }
+    let clearing = a.on_packet(&data_of(254));
+    assert_eq!(clearing, cleared_for_fault(39));
+    assert_eq!(clearing.transmit[0].encode(), [0x10, 0x01, 0x13, 0x13, 0x27]);
+}
+
+#[test]
+fn a_data_packet_taken_starts_the_count_of_resets_over() {
+    let (mut a, _b) = connected_with(limited_to_resets(1));
+    for _ in 0..3 {
+        is_reset_for_254_octets_and_confirmed(&mut a);
+        let taken = a.on_packet(&data_of(1));
+        assert_eq!(taken.indications.len(), 1);
+        let _ = a.on_packet(&far_end_reset(ResetCause::DteOriginated, 0));
+    }
+}
+
+#[test]
+fn what_was_taken_before_a_packet_that_is_refused_is_acknowledged_before_the_reset() {
+    let (mut a, _b) = connected();
+    let _ = a.on_packet(&data_of(1));
+    let resetting = a.on_packet(&data_of(254));
+    let sent: Vec<_> = resetting.transmit.iter().map(Packet::encode).collect();
+    assert_eq!(sent, [vec![0x10, 0x01, 0x21], vec![0x10, 0x01, 0x1B, 0x05, 0x27]]);
 }
 
 #[test]

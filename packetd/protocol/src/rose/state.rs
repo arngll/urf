@@ -25,7 +25,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU8, NonZeroUsize};
 use std::time::{Duration, Instant};
 
 use crate::stream::{self, Stream};
@@ -69,6 +69,7 @@ pub struct Params {
     pub link_carries: NonZeroUsize,
     pub workarounds: Workarounds,
     pub cleared_at: Option<Failed>,
+    pub reset_limit: Option<NonZeroU8>,
 }
 
 bitflags::bitflags! {
@@ -117,6 +118,7 @@ impl Default for Params {
             link_carries: NonZeroUsize::MAX,
             workarounds: Workarounds::empty(),
             cleared_at: None,
+            reset_limit: None,
         }
     }
 }
@@ -128,6 +130,12 @@ struct DataPacket<'a> {
     q: bool,
     more: bool,
     data: &'a Bytes,
+}
+
+#[derive(Clone, Copy)]
+struct ResetCauses {
+    far_end: ResetCause,
+    session: ResetCause,
 }
 
 fn refuses_the_packet(diagnostic: u8) -> bool {
@@ -506,6 +514,7 @@ pub struct Call {
     kept_without_room: Option<u8>,
     /// REJ-driven resends in a row with nothing acknowledged since.
     rejects: u8,
+    resets_since_data: u8,
     /// Data the window has not yet taken.
     outbox: Outbox,
     interrupts: Interrupts,
@@ -580,6 +589,7 @@ impl Call {
             vl: Seq::zero(Mod8),
             ack_pending: false,
             rejects: 0,
+            resets_since_data: 0,
             peer_busy: false,
             own_busy: false,
             kept_without_room: None,
@@ -920,11 +930,9 @@ impl Call {
     fn refuse_unreadable(&mut self, unreadable: Unreadable, out: &mut Effects) {
         match unreadable {
             Unreadable::DeliveryConfirmation => {
-                let (cause, diagnostic) =
-                    (ResetCause::IncompatibleDestination, INVALID_GENERAL_FORMAT_IDENTIFIER);
-                if self.hand_over(Indication::Reset { cause, diagnostic }, out) {
-                    self.reset(cause, diagnostic, out);
-                }
+                let cause = ResetCause::IncompatibleDestination;
+                let causes = ResetCauses { far_end: cause, session: cause };
+                self.reset_or_clear(causes, INVALID_GENERAL_FORMAT_IDENTIFIER, out);
             }
             Unreadable::InterruptTooShort => self.reset_for_error(PACKET_TOO_SHORT, out),
             Unreadable::InterruptTooLong => self.reset_for_error(PACKET_TOO_LONG, out),
@@ -1177,6 +1185,7 @@ impl Call {
             return;
         }
         out.timers.idle = self.idle_start();
+        self.resets_since_data = 0;
         self.vr = self.vr.next();
         // The window full is acknowledged now; else the
         // acknowledgment waits for data to ride on.
@@ -1324,9 +1333,23 @@ impl Call {
     /// An N(R) that acknowledges nothing, or an N(S) out of sequence:
     /// RESET REQUEST, T2.
     fn reset_for_error(&mut self, diagnostic: u8, out: &mut Effects) {
-        let told = Indication::Reset { cause: ResetCause::RemoteProcedure, diagnostic };
-        if self.hand_over(told, out) {
-            self.reset(ResetCause::LocalProcedure, diagnostic, out);
+        let causes = ResetCauses {
+            far_end: ResetCause::LocalProcedure,
+            session: ResetCause::RemoteProcedure,
+        };
+        self.reset_or_clear(causes, diagnostic, out);
+    }
+
+    fn reset_or_clear(&mut self, causes: ResetCauses, diagnostic: u8, out: &mut Effects) {
+        if self.params.reset_limit.is_some_and(|limit| self.resets_since_data >= limit.get()) {
+            return self.clear_for_error(diagnostic, out);
+        }
+        if self.hand_over(Indication::Reset { cause: causes.session, diagnostic }, out) {
+            self.resets_since_data = self.resets_since_data.saturating_add(1);
+            if self.ack_pending {
+                self.enquiry_response(out);
+            }
+            self.reset(causes.far_end, diagnostic, out);
         }
     }
 

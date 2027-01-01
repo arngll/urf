@@ -5299,6 +5299,32 @@ fn a_switched_call_is_reset_both_ways_for_a_data_packet_longer_than_the_paclen_i
     let _ = reset_both_ways_for_254_octets_from_l();
 }
 
+#[test]
+fn a_switched_call_past_its_reset_limit_is_cleared_both_ways() {
+    let (switch, _mgmt_rx) = switch_on_port_1();
+    let (setup, _, _) = setup_at(HERE);
+    let params = protocol::rose::state::Params {
+        reset_limit: std::num::NonZeroU8::new(1),
+        ..protocol::rose::state::Params::default()
+    };
+    let (_handle, mut rose) =
+        super::build(super::Setup { switch, params, ..setup }, Instant::now());
+    let l = Neighbor::linked(&mut rose, "N0L");
+    let r = Neighbor::linked(&mut rose, "N0R");
+    rose.routes.add(address(THERE).prefix(10), r.via);
+    l.sends(&mut rose, &call_request(lci(7), "2080123456", "N7LEM"));
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let too_long = on(lci(7), data_of(0, false, counted(254)));
+    l.sends(&mut rose, &too_long);
+    l.sends(&mut rose, &on(lci(7), PacketBody::ResetConfirmation));
+    r.sends(&mut rose, &on(lci(1), PacketBody::ResetConfirmation));
+    let _ = (l.heard(), r.heard());
+
+    l.sends(&mut rose, &too_long);
+    assert_eq!(l.heard(), vec![cleared_here(lci(7), Cause::LocalProcedure, 39, &here())]);
+    assert_eq!(r.heard(), vec![cleared_here(lci(1), Cause::RemoteProcedure, 39, &here())]);
+}
+
 fn is_reset_both_ways_for_a_packet_from_l(octets: &[u8], diagnostic: u8) {
     let (mut rose, l, r) = switched_and_accepted(&NeighborOptions::default());
     l.sends_octets(&mut rose, octets);

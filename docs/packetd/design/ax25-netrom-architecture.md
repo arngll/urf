@@ -3281,7 +3281,18 @@ diagnostic table C.4 gives it, 1 for a P(S) out of sequence or beyond
 the window, 2 for an N(R) that acknowledges nothing sent, 39 for a
 DATA packet too long and 43 for an INTERRUPT CONFIRMATION that
 confirms nothing, and the session is told remote procedure error with
-the same diagnostic, as X.25 tells the distant DTE.  The reset after a
+the same diagnostic, as X.25 tells the distant DTE.  Before any reset
+of ours goes, DATA that was taken and not yet acknowledged is
+acknowledged, so that a far end that sends again what a reset left
+unacknowledged, as Linux and the RATS switch do, sends again only the
+packet that was refused.  That packet draws the same reset each time it
+comes, and X.25 sets no limit on how often a call may be reset, so by
+default this goes on for as long as the far end does.  `reset_limit` in
+the `rose` block ends it: a call that has been reset that many times for
+an error of the far end's, with no DATA packet taken since, is cleared
+at the next error with local procedure error and that error's
+diagnostic, and the session is told `Closed::Fault`.  Either end may
+clear a call at any time (4.1.7).  The reset after a
 reject for every resend goes as DTE originated, diagnostic 0.  Two
 that cross are one reset: the far end's completes ours, and no
 confirmation is sent (4.4.3.3).  Linux does send one (R16 of
@@ -5279,7 +5290,9 @@ answered or made for a user through the switch, whose client asks for no
 shorter one, and the longest DATA packet that any call takes (1 to
 32,639, 253 when unset; a node whose neighbors are Linux
 nodes sets it as long as the messages its calls carry, so each goes as
-one packet);
+one packet); `reset_limit`, how many times in a row a call is reset for an
+error of the far end's, with no DATA packet taken since, before it is
+cleared instead (1 to 255, no limit when unset);
 `out_of_order`, how long a neighbor that cannot be reached is passed
 over, 60 to 600 seconds and 120 when unset, Linux's `link_fail_timeout` bounds and default;
 `user_access`, whether packetd gives users access to the network itself,
@@ -5618,6 +5631,7 @@ the system has no thread to give, the call ends at both ends with
 ```kdl
 rose {
     paclen 1024             // a message up to 1024 bytes goes as one DATA packet
+    reset_limit 3           // a far end that repeats a refused packet is cleared
     out_of_order 120        // seconds a neighbor that cannot be reached is passed over
     user_port "vhf"         // where calls no listener takes reach their users
 }

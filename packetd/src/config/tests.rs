@@ -712,6 +712,18 @@ fn the_rose_block_sets_the_paclen_of_a_call_whose_client_sets_none() {
 }
 
 #[test]
+fn a_rose_call_is_reset_without_limit_unless_the_rose_block_sets_one() {
+    let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
+    let limit = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().params.reset_limit;
+    assert_eq!(limit(""), None);
+    assert_eq!(limit("    reset_limit 3\n"), NonZeroU8::new(3));
+    assert_eq!(
+        Config::parse(&rose("    reset_limit 0\n")).unwrap_err().to_string(),
+        "rose reset_limit = \"0\": expected an integer from 1 to 255"
+    );
+}
+
+#[test]
 fn a_rose_neighbor_is_out_of_order_for_one_to_ten_minutes() {
     let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
     let period = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().out_of_order;

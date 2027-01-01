@@ -142,6 +142,7 @@ static ROSE: Section = Section {
         key("idle", Type::Value),
         key("window", Type::Value),
         key("paclen", Type::Value),
+        key("reset_limit", Type::Value),
         key("out_of_order", Type::Value),
         key("user_access", Type::Value),
         key("user_port", Type::Value),

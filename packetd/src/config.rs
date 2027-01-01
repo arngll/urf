@@ -1470,6 +1470,7 @@ fn parse_rose_window_and_paclen(
     })? {
         params.paclen = paclen;
     }
+    params.reset_limit = nonzero_u8(children, "reset_limit")?;
     Ok(params)
 }
 

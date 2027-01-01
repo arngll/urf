@@ -12,7 +12,11 @@
 \* its acknowledgments name something we sent or the next number.
 \* Every packet the table answers with a reset is BadNr, and every one
 \* it answers with a clear is Unfit, whatever the packet and the
-\* diagnostic.  A packet the table discards is no step, except where it
+\* diagnostic.  With reset_limit a packet of the first kind clears the
+\* call once it has been reset that often with no data taken since, and
+\* that is Unfit too: the model does not count, and lets either happen
+\* in Data Transfer at any time.
+\* A packet the table discards is no step, except where it
 \* is the confirmation that comes after two clears or two resets
 \* crossed.
 \*

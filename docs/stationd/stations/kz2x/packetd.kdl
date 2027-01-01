@@ -118,4 +118,5 @@ netrom {
 }
 
 rose {
+    reset_limit 3
 }
