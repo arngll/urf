@@ -302,6 +302,7 @@ it is reproduced here.
 | R16 | A socket that has sent a RESET REQUEST answers one that crosses it with a RESET CONFIRMATION | X.25 4.4.3.3 | packetd sends no confirmation after a reset collision, and answers one with a RESET REQUEST, diagnostic 27; if `confirms_collisions` is set, it discards one that arrives before anything else |
 | R17 | ROSE does not tell a program that its call was reset | X.25 4.6.1 | packetd tells a client of each reset, and starts over the AX.25 link of a user whose call is reset; with `user_link_resets #false` it leaves the user's link alone |
 | R18 | After two RESTART REQUESTs cross, both ends are the DCE and number their channels from 1 | X.25 4.1.2 note 3, 4.1.6, Annex A notes 5 and 6 | packetd makes the end whose address sorts lower the DTE; if `dce_when_restarts_cross` is set for the neighbor, packetd is the DTE |
+| R19 | ROSE does not answer a CALL REQUEST whose address block it cannot read | X.25 table C.3 | packetd clears the call with cause 0x13 and diagnostic 38, 67 or 68 |
 | A1 | An AX.25 datagram socket loses the first octet of each frame's information | its own interface | lsockemud delivers the whole field, with the PID in front of it under `AX25_PIDINCL`, except that it drops the first octet of what a socket reads from a neighbor with `drop_first_datagram_octet` |
 | A2 | AX.25 starts its retry count over at every answer to an enquiry, so a frame that never gets through is sent again without end | AX.25 figure C4.5 | packetd answers each poll; with `missing_frame_limit` set in its `node` block it gives the link up after that many polls with the same frame missing |
 | L1 | libax25's `read_proc_ax25_route` reads a count and a time that `/proc/net/ax25_route` does not have | the kernel's format | lsockemud writes the file as the kernel did |
@@ -1357,6 +1358,33 @@ end as two Linux nodes do.
 each sends its RESTART REQUEST before the other's arrives, and read
 `/proc/net/rose_neigh` on both: each shows the other as a neighbor in
 DCE mode.  The behavior was read in the source, and this was not run.
+
+## R19. A CALL REQUEST whose addresses cannot be read gets no answer
+
+**Where.**  `net/rose/rose_route.c:1051`, in `rose_route_frame`.
+
+**The standard.**  X.25 answers a faulty CALL REQUEST by clearing the
+call, with the diagnostic of the fault: 38, "Packet too short", 67,
+"Invalid called DTE address", or 68, "Invalid calling DTE address" (table
+C.3, annex E).
+
+**Linux.**  A ROSE CALL REQUEST has an octet that gives the lengths of
+its two addresses, always 0xAA for two addresses of ten digits.  If that
+octet has any other value, or the packet is 14 octets long or shorter,
+Linux drops the packet and sends nothing.
+
+**On the air.**  The caller learns nothing until its own timer runs out,
+which is after 200 seconds for a ROSE caller with the default T1.  We
+know of no ROSE program that sends such a packet, so it takes a faulty
+implementation or an X.25 caller with addresses of another length.
+
+**packetd.**  packetd clears the call at once, with cause 0x13, local
+procedure error, and one of the three diagnostics.  There is no option,
+since nothing in packetd has to change for a Linux neighbor: a call that
+packetd places has two addresses of ten digits.
+
+**To reproduce.**  Send a Linux node a CALL REQUEST whose fourth octet is
+0xBB.  This entry was written from the source and has not been tried.
 
 ## A1. An AX.25 datagram socket loses the first octet of each frame
 
