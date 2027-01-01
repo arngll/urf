@@ -132,6 +132,18 @@ fn a_frame_that_is_no_answer_restarts_the_count_too_where_it_acknowledges_someth
     }
 }
 
+fn line(ns: u8) -> Frame {
+    Frame::command_i(
+        remote(),
+        local(),
+        Seq::new(ns, Modulus::Mod8).unwrap(),
+        Seq::zero(Modulus::Mod8),
+        Poll::NoPoll,
+        Pid::NoLayer3,
+        Bytes::from_static(b"line"),
+    )
+}
+
 fn rnr(acknowledges: u8, f: Final) -> Frame {
     remote_to_local::s_response(SupervisoryKind::Rnr, acknowledges, f)
 }
@@ -179,6 +191,72 @@ fn a_peer_that_stays_busy_keeps_its_link_while_no_disconnect_is_pending() {
         link = hears(link, &mut ctx, rnr(0, Final::Final));
         assert!(matches!(link, Link::Connected(_)), "{link}");
     }
+}
+
+#[test]
+fn a_busy_peer_with_a_frame_unacknowledged_keeps_its_link_while_no_disconnect_is_pending() {
+    for retries_restart in [RetriesRestart::WhenRecovered, RetriesRestart::OnProgress] {
+        let mut ctx = counting(retries_restart);
+        let mut link = asked_with_one_out(&mut ctx);
+        for _ in 0..3 * N2 {
+            link = hears(link, &mut ctx, rnr(0, Final::Final));
+            assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+            assert_eq!(link.tries(), 0);
+            link = expires(link, &mut ctx);
+            assert_eq!(link.tries(), 1);
+        }
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr(0, Final::Final)));
+        assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+        assert_eq!(effects.transmit, [line(0)]);
+    }
+}
+
+#[test]
+fn a_busy_peer_that_stops_answering_is_given_up_on_after_n2_polls() {
+    let mut ctx = counting(RetriesRestart::WhenRecovered);
+    let link = asked_with_one_out(&mut ctx);
+    let mut link = hears(link, &mut ctx, rnr(0, Final::Final));
+    for _ in 0..N2 {
+        link = expires(link, &mut ctx);
+    }
+    gives_up(link, &mut ctx);
+}
+
+#[test]
+fn the_frames_go_again_once_for_each_poll_however_many_answers_come() {
+    let mut ctx = counting(RetriesRestart::WhenRecovered);
+    let mut link = asked_with_one_out(&mut ctx);
+    for _ in 1..N2 {
+        let (next, effects) = link.handle(&mut ctx, Event::FrameReceived(rr(0, Final::Final)));
+        assert_eq!(effects.transmit, [line(0)]);
+        let (next, effects) = next.handle(&mut ctx, Event::FrameReceived(rr(0, Final::Final)));
+        assert_eq!(effects, Effects::EMPTY);
+        link = expires(next, &mut ctx);
+    }
+    let (_, effects) = link.handle(&mut ctx, Event::FrameReceived(rr(0, Final::Final)));
+    assert_eq!(effects.transmit, [line(0)]);
+}
+
+#[test]
+fn a_second_answer_still_acknowledges_and_ends_recovery() {
+    let mut ctx = counting(RetriesRestart::WhenRecovered);
+    let link = asked_with_one_out(&mut ctx);
+    let link = hears(link, &mut ctx, rr(0, Final::Final));
+    let link = hears(link, &mut ctx, rr(1, Final::Final));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    assert_eq!(link.outstanding(), 0);
+}
+
+#[test]
+fn frames_sent_when_a_peer_is_busy_no_more_do_not_go_again_for_the_answer_to_the_poll() {
+    let mut ctx = counting(RetriesRestart::WhenRecovered);
+    let link = asked_with_one_out(&mut ctx);
+    let link = hears(link, &mut ctx, rnr(0, Final::Final));
+    let link = expires(link, &mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr(0, Final::NotFinal)));
+    assert_eq!(effects.transmit, [line(0)]);
+    let (_, effects) = link.handle(&mut ctx, Event::FrameReceived(rr(0, Final::Final)));
+    assert_eq!(effects, Effects::EMPTY);
 }
 
 #[test]

@@ -952,6 +952,94 @@ fn connected_t2_expired_sends_rr_when_ack_pending() {
     assert!(matches!(frame.control(), ControlField::S { kind: SupervisoryKind::Rr, .. }));
 }
 
+#[test]
+fn a_rej_says_what_an_owed_acknowledgment_would_and_t2_sends_nothing_after_it() {
+    let mut ctx = link_context();
+    let link = connected_link(&mut ctx);
+    let in_sequence = remote_to_local::i_command(0, 0, b"zero");
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(in_sequence));
+    let past_a_gap = remote_to_local::i_command(2, 0, b"two");
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(past_a_gap));
+    let one = Seq::new(1, Modulus::Mod8).unwrap();
+    assert_eq!(
+        effects.transmit,
+        [Frame::response_s(remote(), local(), SupervisoryKind::Rej, one, Final::NotFinal)]
+    );
+    let (_, effects) = link.handle(&mut ctx, Event::T2Expired);
+    assert_eq!(effects, Effects::EMPTY);
+}
+
+#[test]
+fn a_frame_out_of_sequence_while_a_rej_stands_is_owed_no_acknowledgment() {
+    let mut ctx = link_context();
+    let mut link = connected_link(&mut ctx);
+    for ns in [1, 2] {
+        let frame = remote_to_local::i_command(ns, 0, b"past the gap");
+        link = link.handle(&mut ctx, Event::FrameReceived(frame)).0;
+    }
+    let (link, effects) = link.handle(&mut ctx, Event::T2Expired);
+    assert_eq!(effects, Effects::EMPTY);
+
+    let missing = remote_to_local::i_command(0, 0, b"zero");
+    let (link, _) = link.handle(&mut ctx, Event::FrameReceived(missing));
+    let (_, effects) = link.handle(&mut ctx, Event::T2Expired);
+    let three = Seq::new(3, Modulus::Mod8).unwrap();
+    assert_eq!(
+        effects.transmit,
+        [Frame::response_s(remote(), local(), SupervisoryKind::Rr, three, Final::NotFinal)]
+    );
+}
+
+fn i_frame_with(dst_c: bool, src_c: bool) -> Frame {
+    let mut octets = remote_to_local::i_command(0, 0, b"data").encode().to_vec();
+    for (ssid_octet, c) in [(6, dst_c), (13, src_c)] {
+        octets[ssid_octet] = octets[ssid_octet] & 0x7f | u8::from(c) << 7;
+    }
+    Frame::parse(&octets).unwrap()
+}
+
+#[test]
+fn an_i_frame_that_is_a_response_is_discarded_as_error_s() {
+    let mut ctx = link_context();
+    let link = connected_link(&mut ctx);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame_with(false, true)));
+    assert!(matches!(link, Link::Connected(_)), "{link}");
+    let code = super::super::state::ErrorCode::S;
+    assert_eq!(
+        effects,
+        Effects { indications: vec![Indication::Error { code }], ..Effects::EMPTY }
+    );
+
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame_with(true, false)));
+    assert_eq!(effects.indications, []);
+    assert_eq!(link.connected().unwrap().windows.rx.vr(), Seq::new(1, Modulus::Mod8).unwrap());
+}
+
+#[test]
+fn an_i_frame_that_is_a_response_leaves_a_recovering_link_recovering() {
+    let mut ctx = link_context();
+    let (link, _) = send(connected_link(&mut ctx), &mut ctx);
+    let (link, _) = link.handle(&mut ctx, Event::T1Expired);
+    let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame_with(false, true)));
+    assert!(matches!(link, Link::TimerRecovery(_)), "{link}");
+    let code = super::super::state::ErrorCode::S;
+    assert_eq!(
+        effects,
+        Effects { indications: vec![Indication::Error { code }], ..Effects::EMPTY }
+    );
+}
+
+#[test]
+fn an_i_frame_of_a_version_1_station_is_taken() {
+    for both in [false, true] {
+        let mut ctx = link_context();
+        let link = connected_link(&mut ctx);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame_with(both, both)));
+        assert_eq!(effects.indications, []);
+        assert_eq!(link.connected().unwrap().windows.rx.vr(), Seq::new(1, Modulus::Mod8).unwrap());
+    }
+}
+
 /// An I frame filed in timer recovery is owed an acknowledgment as one
 /// filed in Connected is, and T2 sends it: SDL C4.5's LM-SEIZE confirm
 /// with acknowledge pending, and Linux's ax25_std_t2timer_expiry in any
@@ -2391,11 +2479,11 @@ fn busy_poll() -> Frame {
 }
 
 #[test]
-fn a_busy_master_gets_no_i_frames_and_n2_such_turns_end_the_link() {
+fn a_busy_master_gets_no_i_frames_and_ends_the_link_only_while_a_disconnect_is_pending() {
     let (link, mut ctx) = under_master();
     let (link, _) = link.handle(&mut ctx, data(b"one"));
     let (mut link, _) = turn(link, &mut ctx, poll(0));
-    for unanswered in 1..ctx.params.max_retries {
+    for _ in 0..2 * ctx.params.max_retries {
         let (next, effects) = turn(link, &mut ctx, busy_poll());
         assert!(matches!(next, Link::Connected(_)), "{next}");
         assert_eq!(
@@ -2403,8 +2491,13 @@ fn a_busy_master_gets_no_i_frames_and_n2_such_turns_end_the_link() {
             vec![poll_answered(0)],
             "the answer alone, as Linux requeues nothing while the peer is busy"
         );
-        assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered });
+        assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 0 });
         link = next;
+    }
+    ctx.set_disconnect(Disconnect::Pending);
+    for unanswered in 1..ctx.params.max_retries {
+        link = turn(link, &mut ctx, busy_poll()).0;
+        assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered });
     }
     let (link, effects) = turn(link, &mut ctx, busy_poll());
     assert!(matches!(link, Link::Disconnected(_)), "{link}");
