@@ -261,7 +261,7 @@ async fn each_bound_name_has_a_loopback_route_until_it_is_closed() {
 
 impl Station {
     pub(super) async fn is_joined_to_db0fhn(&self, client: &Client) {
-        let db0fhn = flexnet::wire::Neighbor { port: vhf_name(), passive: true };
+        let db0fhn = flexnet::wire::Neighbor { port: vhf_name(), passive: true, relaxed: false };
         let node =
             flexnet::wire::Node { neighbors: [(id("DB0FHN"), db0fhn)].into(), ..flexnet_node() };
         let identity = station_wire::Identity { flexnet: Some(node), ..Default::default() };

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use protocol::flexnet::peer::Role;
 use protocol::netrom::routing::Via;
 use tonic::Status;
+use urf::flexnet::Rules;
 use urf::netrom::Alias;
 use urf::packet::wire::Malformed;
 use urf::station;
@@ -52,7 +53,8 @@ fn flexnet_node(
     let neighbors = node.neighbors.into_iter().map(|(id, neighbor)| {
         let port = port_named(&neighbor.port, "identity.flexnet.neighbors.port")?;
         let role = if neighbor.passive { Role::Passive } else { Role::Active };
-        Ok(FlexnetNeighbor { at: Via { id, port }, role })
+        let rules = if neighbor.relaxed { Rules::Relaxed } else { Rules::Strict };
+        Ok(FlexnetNeighbor { at: Via { id, port }, role, rules })
     });
     Ok(FlexnetNode {
         addresses: node.addresses,
@@ -65,9 +67,11 @@ fn flexnet_in_force(
     port_name: impl Fn(port::Num) -> port::Name,
 ) -> flexnet::wire::Node {
     let FlexnetNode { addresses, neighbors } = node;
-    let neighbors = neighbors.into_iter().map(|FlexnetNeighbor { at, role }| {
+    let neighbors = neighbors.into_iter().map(|FlexnetNeighbor { at, role, rules }| {
         let port = port_name(at.port);
-        (at.id, flexnet::wire::Neighbor { port, passive: role == Role::Passive })
+        let passive = role == Role::Passive;
+        let relaxed = rules == Rules::Relaxed;
+        (at.id, flexnet::wire::Neighbor { port, passive, relaxed })
     });
     flexnet::wire::Node { addresses, neighbors: neighbors.collect() }
 }

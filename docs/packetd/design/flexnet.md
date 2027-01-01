@@ -286,13 +286,10 @@ both have the turn, and each sends everything it has.
 
 ## Neighbors that run (X)Net
 
-*Approved on 1 January 2027, behind an option, and not built yet.  The
-rest of this document describes what packetd does today.*
-
 (X)Net speaks the routing link of FlexNet with differences, and a node
-that keeps the rules above never holds a link with one.  Its greeting
-has other octets where a FlexNet hello has two spaces, so the node
-ignores it, sees no hello for 600 ticks, and leaves the link.  If that
+that holds its neighbor to the rules above never keeps a link with one.
+Its greeting has other octets where a FlexNet hello has two spaces, so the
+node ignores it, sees no hello for 600 ticks, and leaves the link.  If that
 were mended, the link would fail soon after, because (X)Net sends routes,
 `+` and `-` without regard to who has the turn, and the node fails a link
 for each of those.
@@ -313,13 +310,15 @@ ceiling message may end without the space or the `!`.  It may send a link
 time or a probe under PID 0xF0, and sends frames under PID 0xCF that have
 nothing to do with the routing link.
 
-**The option.**  The operator says which neighbors run (X)Net, with
-`xnet=#true` on the neighbor's line in the `flexnet` block:
+**The option.**  packetd can be relaxed about the rules of "The link
+between two nodes" for one neighbor and not for another.  The option is
+meant for a neighbor that runs (X)Net, and the operator sets it with
+`relaxed=#true` on the neighbor's line in the `flexnet` block:
 
 ```kdl
 flexnet {
     id "N7LEM-3"
-    neighbor "VK2DOT" port="vhf" xnet=#true
+    neighbor "VK2DOT" port="vhf" relaxed=#true
 }
 ```
 
@@ -334,40 +333,60 @@ neighbor, and accepts more.
 - *Hello.*  A hello is `0`, an SSID character, any octets and the
   carriage return.  Its flags are its fifth octet, unless that is the
   carriage return, and a hello without flags is accepted, including by a
-  node that has the extended bit itself.  A second hello starts the
-  exchange over, as now.  packetd sends its own again in answer only if
-  600 ticks have passed since it last did, which keeps two nodes from
+  node that has the extended bit itself.  A hello that has flags is judged
+  by them, as any other neighbor's is.  A second hello starts the exchange
+  over, as it does with any neighbor.  packetd sends its own again in
+  answer only if 600 ticks have passed since it last sent one to this
+  neighbor, on this link or an earlier one, which keeps two nodes from
   greeting each other without end.
 - *Turns.*  No message out of turn fails the link.  Entries are learned
   whoever has the turn.  A `+` that arrives when packetd does not have the
   turn is answered with `-` and no entries; one that arrives while it
   waits for the answer to its own `+`, or while it is ending its turn, needs
   no answer of its own.  A `-` that arrives while packetd has the turn
-  changes nothing.  A `-` that nobody asked for is given straight back, as
-  now, but not more than once in 600 ticks, since two nodes that both gave
-  it back at once would pass it between them for as long as the link was up.
+  changes nothing.  A `-` that nobody asked for is given straight back with
+  what packetd has to send, as any neighbor's is, but not more than once in
+  600 ticks, since two nodes that both gave it back at once would pass it
+  between them for as long as the link was up.  One that comes sooner is
+  ignored, and is not given back later.
 - *Link time.*  A link time of 600 ticks or more from a neighbor whose
   hello had no flags is not used while packetd's own mean is under 300.
   packetd probes again after 300 ticks, five times at most, and then takes
-  what it is told.  Any link time above 4095 counts as 4095.
+  what it is told.  The time that each answer took is a sample for
+  packetd's own mean all the same.  Such a link time that answers no probe
+  is not used either, and brings no probe of its own.  Any link time above
+  4095 counts as 4095.
 - *Ceiling.*  A ceiling without its last character is read as one that
   ends in a space.  One above 10000 counts as 10000.
 - *Entries.*  An entry that cannot be read is skipped up to the next
-  space, and the rest of the message counts, its suffix included.  A cost
-  above 10000 withdraws the destination.
+  space, and the rest of the message counts, its suffix included.  The
+  space is looked for after the entry's eight octets of callsign and SSIDs,
+  because the callsign is padded with spaces.  If there is none, the rest
+  of the entries are skipped.  A cost above 10000 withdraws the
+  destination.
 - *PIDs.*  A link time or a probe under PID 0xF0 is read as if it came
   under 0xCE only where no user's session holds the text of the link,
   because packetd's links carry every network and PID 0xF0 is a user's
-  text.  PID 0xCF on the link goes to NET/ROM, as it does on any other.
+  text.  FlexNet also has to be using the link.  Any text that begins with
+  `2` is a probe there, as it is under 0xCE, and a line of `1` and a number
+  is a link time, so a session does not begin with such a line on this link.
+  PID 0xCF on the link goes to NET/ROM, as it does on any other.
 
 The probe and the wait for the turn still fail a link whose far end has
 stopped answering.
 
-**The model.**  `flexnet_link.tla` gets a second kind of neighbor, one
+**The model.**  `flexnet_link.tla` has a second kind of neighbor, one
 that may ask for the turn, give it away and send entries whenever it
-likes.  It checks that such a neighbor never fails the link, that
-each node still sends everything it has, and that the messages between
-the two come to an end once neither has anything to say.
+likes.  It checks that such a neighbor never fails the link of a node that
+is relaxed about it, that each node still sends everything it has, and
+that the messages between the two come to an end once neither has anything
+to say.  It also checks that two nodes that are relaxed about each other
+take turns as any two do.  Two configurations seed a fault.  In one the
+node is not relaxed, and the link fails.  In the other it gives back every
+`-` that it did not ask for, and the two never come to rest.  The model
+takes the neighbor's answer to a `-` to arrive within the 600 ticks.  On a
+link so slow that it does not, the two may go on passing the turn, once in
+600 ticks at most.
 
 **What is not in it.**  (X)Net's path queries, messages `6` and `7`, stay
 ignored: FluxNet does not know what a node should answer when the query
@@ -659,10 +678,22 @@ time as ticks since the caller's clock began.  `routes` is asked what it
 owes a neighbor, and whether new routes and lower costs may be among it,
 which `peer` knows from its probe and its queue.
 
+A neighbor's line in the configuration says whether it is held to the
+rules of "The link between two nodes" or packetd is relaxed about them, and
+`urf::flexnet::Rules` is that choice as a type.  The codec is given it and
+reads a message under it, so what a relaxed neighbor may write differently
+is known there and nowhere else.  A `peer` is given it when it is made, and
+judges the hello, the turns and the link time by it.  Nothing in `routes`
+or `discovery` depends on it.  The thread in packetd tells the switch which
+neighbors are relaxed, because a link thread has to know that before it
+gives FlexNet a frame of text.
+
 The states of `peer` are those of `flexnet_link.tla`, and its tests
 drive two of them joined by queues through that model's actions and
-check its invariants after each.  The tests of `routes` join several
-tables, take links down and bring them back, and check what
+check its invariants after each.  They do so once with two that hold each
+other to the rules and once with two that are relaxed.  Another test joins
+a relaxed `peer` to a neighbor that takes no heed of turns.  The tests of
+`routes` join several tables, take links down and bring them back, and check what
 `flexnet_routes.tla` checks when the tables are at rest.  Those of
 `discovery` drive two nodes on a channel through the actions of
 `flexnet_neighbors.tla`, check its invariants after each, and then check
@@ -723,7 +754,9 @@ that this station does with that neighbor.  Every I frame names its PID,
 and the link gives a frame to the user that takes its PID: one under 0xCE
 to FlexNet, one under 0xCF to NET/ROM, one under 0x01 to ROSE, and text to
 a text circuit ("The users of a link" in the
-[architecture](ax25-netrom-architecture.md)).  A frame under a PID that
+[architecture](ax25-netrom-architecture.md)).  The one exception is a link
+time or a probe that a relaxed neighbor sends as text ("Neighbors that run
+(X)Net").  A frame under a PID that
 nobody here takes is dropped and counted, and the link stays up.  AX.25
 endpoints may be bound at the node's address, as they may at the NET/ROM
 node's.
@@ -1078,8 +1111,9 @@ packetd never has a FlexNet node.  A port with the key announces nothing
 until an identity names a FlexNet node.
 
 What the node itself needs is its address, the highest SSID of its range,
-and the neighbors, each with its address, its port, and whether we place
-the link or only answer it.  These are station configuration and reach
+and the neighbors, each with its address, its port, whether we place
+the link or only answer it, and whether we are relaxed about the rules for
+it.  These are station configuration and reach
 packetd as those of NET/ROM and ROSE do, in a `flexnet` block:
 
 ```kdl
@@ -1090,12 +1124,14 @@ flexnet {
     highest_ssid 12
     neighbor "DB0FHN" port="vhf"
     neighbor "N7LEM-2" port="udp0" passive=#true
+    neighbor "VK2DOT" port="vhf" relaxed=#true
 }
 ```
 
 `id` is required.  `highest_ssid` may be left out, and is refused if it is
 below the SSID of `id`.  A neighbor may not be an address in the node's own
-range.
+range.  `passive` and `relaxed` are `#false` if left out, and a neighbor may
+have both.  "Neighbors that run (X)Net" says what `relaxed` changes.
 
 The neighbors are a part of the node's identity, so packetd is given the range
 and all the neighbors in one request, and FlexNet starts again when any of
@@ -1188,6 +1224,9 @@ and find each other by their announcements: one in
 one in `interop/tests/ours/packetd/flexnet.rs`, where two packetd programs
 are joined by ipmodemd.  `packetd/src/flexnet/tests/finding.rs` tests one
 node's announcements and what it does with those it hears.
+`packetd/src/flexnet/tests/relaxed.rs` has a neighbor that says what (X)Net
+says, by FluxNet's account, and checks that the link is kept with the
+option and left without it.
 
 The tests that say something about the protocol are against FluxNet,
 which runs in the Linux test guest and is joined to packetd over AXUDP.

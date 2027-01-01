@@ -1735,8 +1735,12 @@ one its links to its neighbors are from, and may be that address alone.
 Each of its neighbors is given by address and port, once, and need not be
 configured with `NeighborAdd`.  The provider places the link to a neighbor
 itself, unless the neighbor is marked `passive`; then it only answers the
-neighbor's call.  The provider may also find FlexNet neighbors that the
-identity does not name.
+neighbor's call.  A neighbor may also be marked `relaxed`.  The provider
+then does not fail the link when the neighbor breaks the rules about turns,
+and reads messages from it that it would otherwise refuse.  Without the mark
+it holds the neighbor to the rules of FlexNet.  The provider may also find
+FlexNet neighbors that the identity does not name, and it holds those to the
+rules.
 
 An identity is malformed if it gives a port twice, or if its ROSE node
 has no X.121 address.  It is malformed if its FlexNet node's highest SSID

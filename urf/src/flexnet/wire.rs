@@ -15,6 +15,7 @@ use super::Addresses;
 pub struct Neighbor {
     pub port: port::Name,
     pub passive: bool,
+    pub relaxed: bool,
 }
 
 pub type Neighbors = BTreeMap<Id, Neighbor>;
@@ -75,7 +76,7 @@ impl From<Addresses> for v1::flexnet::Addresses {
 fn neighbor(listed: v1::flexnet::Neighbor) -> Result<(Id, Neighbor), Malformed> {
     let address = required(listed.address, "address")?;
     let port = port_name("port", &listed.port)?;
-    Ok((address, Neighbor { port, passive: listed.passive }))
+    Ok((address, Neighbor { port, passive: listed.passive, relaxed: listed.relaxed }))
 }
 
 impl TryFrom<v1::flexnet::Node> for Node {
@@ -96,8 +97,13 @@ impl TryFrom<v1::flexnet::Node> for Node {
 impl From<Node> for v1::flexnet::Node {
     fn from(node: Node) -> Self {
         let neighbors = node.neighbors.into_iter().map(|(address, neighbor)| {
-            let Neighbor { port, passive } = neighbor;
-            v1::flexnet::Neighbor { address: Some(address.into()), port: port.into(), passive }
+            let Neighbor { port, passive, relaxed } = neighbor;
+            v1::flexnet::Neighbor {
+                address: Some(address.into()),
+                port: port.into(),
+                passive,
+                relaxed,
+            }
         });
         Self { addresses: Some(node.addresses.into()), neighbors: neighbors.collect() }
     }

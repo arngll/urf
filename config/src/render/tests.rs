@@ -856,8 +856,9 @@ fn rose_node() -> impl Strategy<Value = rose::wire::Node> {
 }
 
 fn flexnet_node() -> impl Strategy<Value = flexnet::wire::Node> {
-    let neighbor = (any::<station::Id>(), port_name(), any::<bool>())
-        .prop_map(|(id, port, passive)| (id, flexnet::wire::Neighbor { port, passive }));
+    let neighbor = (any::<station::Id>(), port_name(), any::<bool>(), any::<bool>()).prop_map(
+        |(id, port, passive, relaxed)| (id, flexnet::wire::Neighbor { port, passive, relaxed }),
+    );
     (any::<station::Id>(), any::<station::Id>(), vec(neighbor, 0..3)).prop_map(
         |(one, other, neighbors)| {
             let ssids = [one.ssid().min(other.ssid()), one.ssid().max(other.ssid())];
@@ -1244,7 +1245,8 @@ fn a_rose_block_is_written_with_its_named_nodes_and_its_far_ends_options_in_one_
 fn the_flexnet_node_is_written_with_its_highest_ssid_and_which_neighbors_are_passive() {
     let port = "vhf".parse::<port::Name>().unwrap();
     let id = |text: &str| text.parse::<station::Id>().unwrap();
-    let neighbor = |passive| flexnet::wire::Neighbor { port: port.clone(), passive };
+    let neighbor =
+        |passive| flexnet::wire::Neighbor { port: port.clone(), passive, relaxed: false };
     let node = flexnet::wire::Node {
         addresses: flexnet::Addresses {
             callsign: id("KZ2X").callsign(),
@@ -1258,6 +1260,32 @@ fn the_flexnet_node_is_written_with_its_highest_ssid_and_which_neighbors_are_pas
          neighbor \"DB0FHN\" port=\"vhf\" passive=#true\n    \
          neighbor \"N7LEM\" port=\"vhf\"\n}\n"
     );
+}
+
+#[test]
+fn a_relaxed_flexnet_neighbor_is_written_as_one_and_reads_back() {
+    let id = |text: &str| text.parse::<station::Id>().unwrap();
+    let neighbor = |passive| flexnet::wire::Neighbor {
+        port: "vhf".parse::<port::Name>().unwrap(),
+        passive,
+        relaxed: true,
+    };
+    let node = flexnet::wire::Node {
+        addresses: flexnet::Addresses {
+            callsign: id("N7LEM").callsign(),
+            ssids: station::Ssid::S3.into(),
+        },
+        neighbors: [(id("VK2DOT"), neighbor(false)), (id("DB0FHN"), neighbor(true))].into(),
+    };
+    let written = super::document(vec![super::flexnet(&node)]);
+    assert_eq!(
+        written,
+        "flexnet {\n    id \"N7LEM-3\"\n    \
+         neighbor \"DB0FHN\" port=\"vhf\" passive=#true relaxed=#true\n    \
+         neighbor \"VK2DOT\" port=\"vhf\" relaxed=#true\n}\n"
+    );
+    let read = urf::packet::identity::File::parse(&written).unwrap();
+    assert_eq!(read.identity.station.flexnet, Some(node));
 }
 
 #[test]

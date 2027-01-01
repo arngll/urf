@@ -43,7 +43,7 @@ impl Pair {
         let start = Instant::now();
         let node = |addresses, at, role| FlexnetNode {
             addresses,
-            neighbors: vec![FlexnetNeighbor { at, role }],
+            neighbors: vec![FlexnetNeighbor { at, role, rules: Rules::Strict }],
         };
         let caller = node(kz2x_3_to_9(), at("N7LEM", VHF), Role::Active);
         let called = node(n7lem_0_to_7(), neighbor_of_the_called, Role::Passive);
@@ -115,7 +115,7 @@ fn sabm_to_n7lem() -> Frame {
 #[test]
 fn the_link_to_a_neighbor_opens_with_sabm_when_flexnet_neighbors_are_said_to_speak_v20() {
     let start = Instant::now();
-    let n7lem = FlexnetNeighbor { at: at("N7LEM", VHF), role: Role::Active };
+    let n7lem = FlexnetNeighbor { at: at("N7LEM", VHF), role: Role::Active, rules: Rules::Strict };
     let node = FlexnetNode { addresses: kz2x_3_to_9(), neighbors: vec![n7lem] };
     let mut station = Station::on_ports(node, start, told_flexnet_neighbors_speak_v20);
     station.step(start);

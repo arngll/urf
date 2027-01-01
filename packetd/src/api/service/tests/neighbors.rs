@@ -115,7 +115,7 @@ async fn a_neighbor_the_flexnet_node_names_is_not_removed() {
     let station = station_with_flexnet_and(false, false);
     let client = station.registered().await;
     let vhf = "vhf".parse::<port::Name>().unwrap();
-    let w1aw = flexnet::wire::Neighbor { port: vhf, passive: true };
+    let w1aw = flexnet::wire::Neighbor { port: vhf, passive: true, relaxed: false };
     let node = flexnet::wire::Node { neighbors: [(id("W1AW"), w1aw)].into(), ..flexnet_node() };
     let identity = station_wire::Identity { flexnet: Some(node), ..Default::default() };
     station.configure(&client, identity, None).await.unwrap();

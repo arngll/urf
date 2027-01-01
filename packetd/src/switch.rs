@@ -1046,6 +1046,7 @@ struct Shared {
     /// The stations this node knows as neighbors, which a link from
     /// is admitted for the network layer rather than greeted.
     neighbors: Arc<RwLock<Neighbors>>,
+    relaxed_flexnet_neighbors: Arc<RwLock<BTreeSet<Via<port::Num>>>>,
     holds: Arc<AtomicU64>,
     discarded: Arc<Discarded>,
     ports_started: Arc<AtomicBool>,
@@ -1077,6 +1078,7 @@ impl Handle {
                 acks: Arc::new(crate::acks::Awaited::default()),
                 answers: Arc::default(),
                 neighbors: Arc::new(RwLock::new(Neighbors::default())),
+                relaxed_flexnet_neighbors: Arc::new(RwLock::new(BTreeSet::new())),
                 holds: Arc::new(AtomicU64::new(0)),
                 discarded: Arc::new(Discarded::default()),
                 rose_users: None,
@@ -1170,6 +1172,14 @@ impl Handle {
             let here = ranges.iter().filter(|(via, _)| via.port == port);
             mac.flexnet_ranges_are(here.map(|(via, range)| (via.id, *range)).collect());
         }
+    }
+
+    pub(crate) fn relaxed_flexnet_neighbors_are(&self, neighbors: BTreeSet<Via<port::Num>>) {
+        *self.shared.relaxed_flexnet_neighbors.write() = neighbors;
+    }
+
+    pub(crate) fn is_relaxed_flexnet_neighbor(&self, via: &Via<port::Num>) -> bool {
+        self.shared.relaxed_flexnet_neighbors.read().contains(via)
     }
 
     /// Whether `via` is a station this node knows as a neighbor.

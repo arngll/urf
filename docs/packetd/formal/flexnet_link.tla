@@ -23,12 +23,38 @@
 \* link: entries from a node while we hold the turn, a "+" from a node we
 \* did not expect one from, a "-" while we hold the turn.
 \*
+\* A node may be relaxed about its neighbor, as packetd is if the
+\* neighbor's line in the configuration says so (flexnet.md, "Neighbors
+\* that run (X)Net").  Relaxed has the nodes that are.  Nothing is a fault
+\* to such a node.  It learns entries whoever has the turn, and answers a "+"
+\* that comes when it does not have the turn with a "-" and no entry, which
+\* it owes while it is "granting".  It gives back a "-" that it did not ask
+\* for, but only once until the time for that has passed (recent).
+\*
+\* Heedless has the nodes that take no heed of turns.  Such a node greets
+\* at once, whichever end called, and may greet again until it has the
+\* other's hello.  It sends entries as it has them and never asks for the
+\* turn in order to send them.  It says "+" and "-" on a whim, and Whims
+\* bounds how many times it does that or greets again.  It answers every
+\* "+" with a "-", and gives back every "-" that it did not ask for.
+\*
+\* Two things are simpler here than in packetd.  A relaxed node here does
+\* not send its own hello again when it is greeted again.  And the time
+\* until it may give a "-" back once more passes only while nothing is on
+\* the link and neither node has a "-" to send, which takes the other's
+\* answer to be quicker than those 600 ticks.
+\*
 \* What is checked is safety: two nodes that follow the rules never see
 \* such a fault (NeverFails), never both hold the turn (OneHolder), and
 \* once both have begun there is exactly one turn, held or on its way
 \* (OneTurn).  And liveness, given that each node goes on doing what it
 \* can: both begin (BothBegin), a node that asked is given the turn
-\* (AskedIsGiven), and every change is sent and arrives (AllIsSent).
+\* (AskedIsGiven), and every change is sent and arrives, after which
+\* nothing more is said (AllIsSent).  Between a relaxed node and a heedless
+\* one the turn is nobody's for certain, so OneHolder and OneTurn are not
+\* asked of them.  A wait for the turn may also end because the neighbor
+\* greeted again, so of a relaxed node it is asked that every wait ends
+\* (WaitEnds), since a wait without end would fail the link too.
 \*
 \* Fault seeds bugs.  "BothStart": each node takes the turn when the
 \* exchange begins, whatever its address.  "KeepsTurn": a node that ends
@@ -36,7 +62,8 @@
 \* node greets first only if it did not call, so two nodes whose calls
 \* crossed both wait.  "Rehello": a node greets a second time on a link
 \* that is up, as nothing here does; routes already on their way then
-\* reach a node that has begun again.
+\* reach a node that has begun again.  "GivesAllBack": a relaxed node gives
+\* back every "-" that it did not ask for, however soon after the last.
 \*
 \* To check:
 \*   tlc -deadlock -config flexnet_link.cfg flexnet_link
@@ -45,15 +72,24 @@ EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS
     Changes,    \* how many route changes the two nodes have to send, in all
+    Relaxed,    \* the nodes that are relaxed about the other
+    Heedless,   \* the nodes that take no heed of turns
+    Whims,      \* how many times heedless nodes say what nothing calls for
     Fault       \* the seeded bug, or "None"
 
 ASSUME Changes \in Nat
-ASSUME Fault \in {"None", "BothStart", "KeepsTurn", "SilentCaller", "Rehello"}
+ASSUME Whims \in Nat
+ASSUME Fault \in {"None", "BothStart", "KeepsTurn", "SilentCaller", "Rehello",
+                  "GivesAllBack"}
 
 Nodes == {"lower", "higher"}
+
+ASSUME Relaxed \subseteq Nodes
+ASSUME Heedless \subseteq Nodes \ Relaxed
+
 Other(n) == IF n = "lower" THEN "higher" ELSE "lower"
 
-Turns == {"none", "accumulate", "need", "waiting", "ending"}
+Turns == {"none", "accumulate", "need", "granting", "waiting", "ending"}
 
 Hello == [kind |-> "hello"]
 Routes(entries, suffix) == [kind |-> "routes", entries |-> entries, suffix |-> suffix]
@@ -70,10 +106,12 @@ VARIABLES
     arrived,    \* entries the node has taken from the other
     wire,       \* what the node has sent and the other has not read
     failed,     \* a node saw a fault of the other end
-    regreeted   \* a node greeted a second time (Fault "Rehello")
+    regreeted,  \* a node greeted a second time (Fault "Rehello")
+    recent,     \* the node gave back a "-" it did not ask for, not long ago
+    whims       \* times a heedless node said what nothing called for
 
 vars == <<called, greeted, begun, turn, owed, changed, arrived, wire, failed,
-          regreeted>>
+          regreeted, recent, whims>>
 
 TypeOK ==
     /\ called \in [Nodes -> BOOLEAN]
@@ -86,6 +124,8 @@ TypeOK ==
     /\ wire \in [Nodes -> Seq(Messages)]
     /\ failed \in BOOLEAN
     /\ regreeted \in BOOLEAN
+    /\ recent \in [Nodes -> BOOLEAN]
+    /\ whims \in 0..Whims
 
 \* The link is up, set up by one node's SABM or by both.
 Init ==
@@ -99,14 +139,18 @@ Init ==
     /\ wire = [n \in Nodes |-> <<>>]
     /\ failed = FALSE
     /\ regreeted = FALSE
+    /\ recent = [n \in Nodes |-> FALSE]
+    /\ whims = 0
 
 Answered(n) == called[Other(n)]
 
 GreetsFirst(n) ==
-    IF Fault = "SilentCaller" THEN ~called[n] ELSE Answered(n)
+    \/ n \in Heedless
+    \/ IF Fault = "SilentCaller" THEN ~called[n] ELSE Answered(n)
 
 FirstTurn(n) ==
-    IF Fault = "BothStart" \/ n = "lower" THEN "accumulate" ELSE "need"
+    IF n \in Heedless THEN "need"
+    ELSE IF Fault = "BothStart" \/ n = "lower" THEN "accumulate" ELSE "need"
 
 Holds(n) == turn[n] \in {"accumulate", "ending"}
 
@@ -120,7 +164,8 @@ Greet(n) ==
     /\ GreetsFirst(n) \/ begun[n]
     /\ Send(n, Hello)
     /\ greeted' = [greeted EXCEPT ![n] = TRUE]
-    /\ UNCHANGED <<called, begun, turn, owed, changed, arrived, failed, regreeted>>
+    /\ UNCHANGED <<called, begun, turn, owed, changed, arrived, failed, regreeted,
+                   recent, whims>>
 
 \* A route changes at a node, which then has an entry to send.
 Change(n) ==
@@ -128,27 +173,32 @@ Change(n) ==
     /\ changed < Changes
     /\ changed' = changed + 1
     /\ owed' = [owed EXCEPT ![n] = @ + 1]
-    /\ UNCHANGED <<called, greeted, begun, turn, arrived, wire, failed, regreeted>>
+    /\ UNCHANGED <<called, greeted, begun, turn, arrived, wire, failed, regreeted,
+                   recent, whims>>
 
 \* A node without the turn asks for it.
 Ask(n) ==
     /\ ~failed
+    /\ n \notin Heedless
     /\ begun[n] /\ greeted[n]
     /\ turn[n] = "need"
     /\ owed[n] > 0
     /\ Send(n, Routes(0, "plus"))
     /\ turn' = [turn EXCEPT ![n] = "waiting"]
-    /\ UNCHANGED <<called, greeted, begun, owed, changed, arrived, failed, regreeted>>
+    /\ UNCHANGED <<called, greeted, begun, owed, changed, arrived, failed, regreeted,
+                   recent, whims>>
 
-\* A node with the turn sends an entry.
+\* A node with the turn sends an entry, and a heedless one does whoever has
+\* the turn.
 Offer(n) ==
     /\ ~failed
     /\ begun[n] /\ greeted[n]
-    /\ Holds(n)
+    /\ Holds(n) \/ n \in Heedless
     /\ owed[n] > 0
     /\ Send(n, Routes(1, "none"))
     /\ owed' = [owed EXCEPT ![n] = @ - 1]
-    /\ UNCHANGED <<called, greeted, begun, turn, changed, arrived, failed, regreeted>>
+    /\ UNCHANGED <<called, greeted, begun, turn, changed, arrived, failed, regreeted,
+                   recent, whims>>
 
 \* A node that was asked for the turn, or was given it unasked, ends its
 \* turn once it has at most one entry left to send, and sends that one
@@ -162,7 +212,46 @@ Finish(n) ==
     /\ owed' = [owed EXCEPT ![n] = 0]
     /\ turn' = [turn EXCEPT ![n] =
                     IF Fault = "KeepsTurn" THEN "accumulate" ELSE "need"]
-    /\ UNCHANGED <<called, greeted, begun, changed, arrived, failed, regreeted>>
+    /\ UNCHANGED <<called, greeted, begun, changed, arrived, failed, regreeted,
+                   recent, whims>>
+
+\* A relaxed node answers the "+" that came when it did not have the turn.
+Grant(n) ==
+    /\ ~failed
+    /\ begun[n] /\ greeted[n]
+    /\ turn[n] = "granting"
+    /\ Send(n, Routes(0, "minus"))
+    /\ turn' = [turn EXCEPT ![n] = "need"]
+    /\ UNCHANGED <<called, greeted, begun, owed, changed, arrived, failed, regreeted,
+                   recent, whims>>
+
+\* A heedless node greets again, which it does until it has the other's
+\* hello, or says "+" or "-" for no reason, which it does after that.
+Whim(n) ==
+    /\ ~failed
+    /\ n \in Heedless
+    /\ greeted[n]
+    /\ whims < Whims
+    /\ whims' = whims + 1
+    /\ \/ /\ ~begun[n]
+          /\ Send(n, Hello)
+          /\ UNCHANGED turn
+       \/ /\ begun[n]
+          /\ Send(n, Routes(0, "plus"))
+          /\ turn' = [turn EXCEPT ![n] = IF @ = "need" THEN "waiting" ELSE @]
+       \/ /\ begun[n]
+          /\ Send(n, Routes(0, "minus"))
+          /\ UNCHANGED turn
+    /\ UNCHANGED <<called, greeted, begun, owed, changed, arrived, failed, regreeted,
+                   recent>>
+
+\* The time passes after which a relaxed node may give a "-" back again.
+Later(n) ==
+    /\ recent[n]
+    /\ \A m \in Nodes : wire[m] = <<>> /\ turn[m] \notin {"granting", "ending"}
+    /\ recent' = [recent EXCEPT ![n] = FALSE]
+    /\ UNCHANGED <<called, greeted, begun, turn, owed, changed, arrived, wire, failed,
+                   regreeted, whims>>
 
 \* A node greets again on a link that is up, and begins again.
 Regreet(n) ==
@@ -173,7 +262,8 @@ Regreet(n) ==
     /\ Send(n, Hello)
     /\ turn' = [turn EXCEPT ![n] = FirstTurn(n)]
     /\ regreeted' = TRUE
-    /\ UNCHANGED <<called, greeted, begun, owed, changed, arrived, failed>>
+    /\ UNCHANGED <<called, greeted, begun, owed, changed, arrived, failed,
+                   recent, whims>>
 
 \* What a "+" or a "-" does to the node that reads it: the turn it is
 \* left with, or "fault".
@@ -183,6 +273,36 @@ After(now, suffix) ==
       [] suffix = "minus" /\ now = "waiting" -> "accumulate"
       [] suffix = "minus" /\ now = "need" -> "ending"
       [] OTHER -> "fault"
+
+\* A "-" that the node did not ask for.
+IsUnasked(n, suffix) ==
+    suffix = "minus" /\ turn[n] \in {"need", "granting"}
+
+\* What a "+" or a "-" does to a relaxed node, to which nothing is a fault.
+RelaxedAfter(n, suffix) ==
+    LET now == turn[n] IN
+    IF IsUnasked(n, suffix)
+    THEN IF recent[n] /\ Fault /= "GivesAllBack" THEN now ELSE "ending"
+    ELSE IF suffix = "plus" /\ now = "need" THEN "granting"
+    ELSE IF After(now, suffix) = "fault" THEN now
+    ELSE After(now, suffix)
+
+\* What a "+" or a "-" does to a heedless node, whose turn says only
+\* whether it waits for a "-" or has one to send.
+HeedlessAfter(now, suffix) ==
+    CASE suffix = "none" -> now
+      [] suffix = "plus" -> "ending"
+      [] suffix = "minus" -> IF now = "waiting" THEN "need" ELSE "ending"
+
+TurnAfter(n, suffix) ==
+    IF n \in Relaxed THEN RelaxedAfter(n, suffix)
+    ELSE IF n \in Heedless THEN HeedlessAfter(turn[n], suffix)
+    ELSE After(turn[n], suffix)
+
+IsFault(n, message) ==
+    /\ n \notin Relaxed \cup Heedless
+    /\ \/ message.entries > 0 /\ Holds(n)
+       \/ After(turn[n], message.suffix) = "fault"
 
 \* A node reads the next message from the other.
 Read(n) ==
@@ -195,22 +315,23 @@ Read(n) ==
     /\ IF message.kind = "hello"
        THEN /\ begun' = [begun EXCEPT ![n] = TRUE]
             /\ turn' = [turn EXCEPT ![n] = FirstTurn(n)]
-            /\ UNCHANGED <<arrived, failed>>
+            /\ UNCHANGED <<arrived, failed, recent>>
        ELSE IF ~begun[n]
-       THEN UNCHANGED <<begun, turn, arrived, failed>>
-       ELSE IF (message.entries > 0 /\ Holds(n))
-               \/ After(turn[n], message.suffix) = "fault"
+       THEN UNCHANGED <<begun, turn, arrived, failed, recent>>
+       ELSE IF IsFault(n, message)
        THEN /\ failed' = TRUE
-            /\ UNCHANGED <<begun, turn, arrived>>
+            /\ UNCHANGED <<begun, turn, arrived, recent>>
        ELSE /\ arrived' = [arrived EXCEPT ![n] = @ + message.entries]
-            /\ turn' = [turn EXCEPT ![n] = After(@, message.suffix)]
+            /\ turn' = [turn EXCEPT ![n] = TurnAfter(n, message.suffix)]
+            /\ recent' = [recent EXCEPT ![n] =
+                            @ \/ (n \in Relaxed /\ IsUnasked(n, message.suffix))]
             /\ UNCHANGED <<begun, failed>>
-    /\ UNCHANGED <<called, greeted, owed, changed, regreeted>>
+    /\ UNCHANGED <<called, greeted, owed, changed, regreeted, whims>>
 
 Next ==
     \E n \in Nodes :
         \/ Greet(n) \/ Change(n) \/ Ask(n) \/ Offer(n) \/ Finish(n)
-        \/ Regreet(n) \/ Read(n)
+        \/ Grant(n) \/ Whim(n) \/ Later(n) \/ Regreet(n) \/ Read(n)
 
 Fairness ==
     \A n \in Nodes :
@@ -218,6 +339,7 @@ Fairness ==
         /\ WF_vars(Ask(n))
         /\ WF_vars(Offer(n))
         /\ WF_vars(Finish(n))
+        /\ WF_vars(Grant(n))
         /\ WF_vars(Read(n))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
@@ -244,6 +366,9 @@ BothBegin == <>(\A n \in Nodes : begun[n] /\ greeted[n])
 
 AskedIsGiven ==
     \A n \in Nodes : (turn[n] = "waiting") ~> (turn[n] = "accumulate")
+
+WaitEnds ==
+    \A n \in Nodes \ Heedless : (turn[n] = "waiting") ~> (turn[n] /= "waiting")
 
 AllIsSent ==
     <>[](/\ \A n \in Nodes : owed[n] = 0 /\ wire[n] = <<>>

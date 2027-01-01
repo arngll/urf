@@ -48,7 +48,9 @@ impl Passer {
         let at = [at("DB0FHN", UHF), at("N7LEM", VHF)];
         let node = FlexnetNode {
             addresses: Addresses { callsign: who("KZ2X"), ssids: ssids(Ssid::S3, Ssid::S9) },
-            neighbors: at.map(|at| FlexnetNeighbor { at, role: Role::Passive }).to_vec(),
+            neighbors: at
+                .map(|at| FlexnetNeighbor { at, role: Role::Passive, rules: Rules::Strict })
+                .to_vec(),
         };
         let mut station = Station::new(node, start);
         let table = &mut station.flexnet.table;

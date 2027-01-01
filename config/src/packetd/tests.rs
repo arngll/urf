@@ -367,7 +367,11 @@ flexnet {
             callsign: id("N7LEM").callsign(),
             ssids: station::SsidRange::new(station::Ssid::S3, station::Ssid::S9).unwrap(),
         },
-        neighbors: [(id("VK2DOT"), flexnet::wire::Neighbor { port: vhf(), passive: true })].into(),
+        neighbors: [(
+            id("VK2DOT"),
+            flexnet::wire::Neighbor { port: vhf(), passive: true, relaxed: false },
+        )]
+        .into(),
     };
     let expected = Identity {
         station: station::wire::Identity { flexnet: Some(node), ..Default::default() },

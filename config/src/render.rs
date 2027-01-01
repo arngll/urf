@@ -118,6 +118,9 @@ fn flexnet(flexnet: &urf::flexnet::wire::Node) -> KdlNode {
         if neighbor.passive {
             line.push(prop("passive", true));
         }
+        if neighbor.relaxed {
+            line.push(prop("relaxed", true));
+        }
         line
     }));
     block("flexnet", c)

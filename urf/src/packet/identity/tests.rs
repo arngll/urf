@@ -216,7 +216,8 @@ flexnet {
 }
 "#,
     );
-    let neighbor_on_vhf = |passive| flexnet::wire::Neighbor { port: port("vhf"), passive };
+    let neighbor_on_vhf =
+        |passive| flexnet::wire::Neighbor { port: port("vhf"), passive, relaxed: false };
     let node = flexnet::wire::Node {
         addresses: flexnet::Addresses {
             callsign: id("KZ2X").callsign(),
@@ -229,6 +230,40 @@ flexnet {
     let neighbors = vec![neighbor("DB0FHN-2", None), neighbor("N7LEM", None)];
     assert_eq!(identity, Ok(Identity { station, neighbors, routes: vec![], rose_nodes: vec![] }));
     assert_eq!(flexnet_given("").unwrap().station.flexnet, None);
+}
+
+#[test]
+fn a_flexnet_neighbor_is_relaxed_only_if_its_line_says_so() {
+    let identity = flexnet_given(
+        r#"
+flexnet {
+    id "N7LEM-3"
+    neighbor "VK2DOT" port="vhf" relaxed=#true
+    neighbor "DB0FHN" port="vhf" passive=#true relaxed=#true
+    neighbor "HB9AK" port="vhf" relaxed=#false
+    neighbor "W1AW" port="vhf"
+}
+"#,
+    );
+    let given = identity.unwrap().station.flexnet.unwrap().neighbors;
+    let on_vhf = |passive, relaxed| flexnet::wire::Neighbor { port: port("vhf"), passive, relaxed };
+    let expected = [
+        (id("DB0FHN"), on_vhf(true, true)),
+        (id("HB9AK"), on_vhf(false, false)),
+        (id("VK2DOT"), on_vhf(false, true)),
+        (id("W1AW"), on_vhf(false, false)),
+    ];
+    assert_eq!(given, expected.into());
+}
+
+#[test]
+fn whether_a_flexnet_neighbor_is_relaxed_is_true_or_false() {
+    let flexnet = "flexnet {\n    id \"KZ2X-3\"\n    \
+                   neighbor \"N7LEM\" port=\"vhf\" relaxed=1\n}\n";
+    assert_eq!(
+        flexnet_given(flexnet).unwrap_err(),
+        "invalid value for flexnet neighbor: '1' (relaxed is #true or #false)"
+    );
 }
 
 #[test]

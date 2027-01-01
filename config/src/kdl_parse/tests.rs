@@ -2364,6 +2364,7 @@ flexnet {
     let on = |port: &str, passive| urf::flexnet::wire::Neighbor {
         port: port.parse::<urf::port::Name>().unwrap(),
         passive,
+        relaxed: false,
     };
     assert_eq!(
         config.flexnet,
@@ -2376,6 +2377,29 @@ flexnet {
         })
     );
     assert_eq!(accept("").flexnet, None);
+}
+
+#[test]
+fn a_station_gives_which_flexnet_neighbors_are_relaxed() {
+    let config = accept(
+        r#"
+flexnet {
+    id "N7LEM-3"
+    neighbor "VK2DOT" port="vhf" relaxed=#true
+    neighbor "G8BPQ-2" port="vhf"
+}
+"#,
+    );
+    let id = |text: &str| text.parse::<station::Id>().unwrap();
+    let on_vhf = |relaxed| urf::flexnet::wire::Neighbor {
+        port: "vhf".parse::<urf::port::Name>().unwrap(),
+        passive: false,
+        relaxed,
+    };
+    assert_eq!(
+        config.flexnet.unwrap().neighbors,
+        [(id("G8BPQ-2"), on_vhf(false)), (id("VK2DOT"), on_vhf(true))].into()
+    );
 }
 
 #[test]

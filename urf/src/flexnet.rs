@@ -9,6 +9,12 @@ pub mod codec;
 pub mod wire;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rules {
+    Strict,
+    Relaxed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Addresses {
     pub callsign: Callsign,
     pub ssids: SsidRange,

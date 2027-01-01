@@ -130,7 +130,8 @@ fn flexnet_lines(node: &flexnet::wire::Node) -> Vec<String> {
     let mut out = vec![format!("flexnet: {}", node.addresses)];
     out.extend(node.neighbors.iter().map(|(address, neighbor)| {
         let passive = if neighbor.passive { ", passive" } else { "" };
-        format!("flexnet neighbor {address}: on port {}{passive}", neighbor.port)
+        let relaxed = if neighbor.relaxed { ", relaxed" } else { "" };
+        format!("flexnet neighbor {address}: on port {}{passive}{relaxed}", neighbor.port)
     }));
     out
 }

@@ -84,7 +84,7 @@ pub(crate) fn config_with_every_network() -> urf_config::Config {
     use urf::flexnet::wire::Neighbor;
     let mut flexnet = urf::flexnet::wire::Node::new(flexnet_addresses("N7LEM-8", "N7LEM-9"));
     for (address, port) in [("DB0FHN", "inet"), ("DB0ODW", "vhf")] {
-        let neighbor = Neighbor { port: port.parse().unwrap(), passive: false };
+        let neighbor = Neighbor { port: port.parse().unwrap(), passive: false, relaxed: false };
         flexnet.add_neighbor(id(address), neighbor).unwrap();
     }
     let mut config = config();

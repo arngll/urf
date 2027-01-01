@@ -628,6 +628,25 @@ flexnet {
     );
 }
 
+#[test]
+fn a_flexnet_neighbor_that_is_relaxed_is_shown_as_one() {
+    let file = r#"
+flexnet {
+    id "N7LEM-3"
+    neighbor "VK2DOT" port="vhf" relaxed=#true
+    neighbor "DB0FHN" port="udp0" passive=#true relaxed=#true
+}
+"#;
+    assert_eq!(
+        check(file),
+        "flexnet node N7LEM 3-3\n\
+         flexnet neighbor DB0FHN port udp0 passive relaxed\n\
+         flexnet neighbor VK2DOT port vhf relaxed\n\
+         neighbor DB0FHN port udp0\n\
+         neighbor VK2DOT port vhf\n"
+    );
+}
+
 fn monitoring(words: &[&str]) -> monitor::Command {
     let Some(Command::Monitor(command)) = args(words).command else {
         panic!("the monitor command");

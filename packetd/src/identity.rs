@@ -6,6 +6,7 @@ use protocol::flexnet::peer::Role;
 use protocol::netrom::routing::Via;
 use urf::arngll;
 use urf::ax25::wire::Path;
+use urf::flexnet::Rules;
 use urf::netrom::Alias;
 use urf::netrom::routing::Quality;
 use urf::netrom::wire::{Inp3Settings, NeighborSettings};
@@ -73,6 +74,7 @@ impl FlexnetNode {
 pub(crate) struct FlexnetNeighbor {
     pub(crate) at: Via<port::Num>,
     pub(crate) role: Role,
+    pub(crate) rules: Rules,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

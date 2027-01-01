@@ -456,6 +456,26 @@ fn a_station_whose_only_address_is_the_ttylink_port_needs_no_descriptor_socket()
 }
 
 #[test]
+fn check_says_which_flexnet_neighbors_are_relaxed() {
+    let dir = tempfile::tempdir().unwrap();
+    let flexnet = "flexnet {\n    id \"N7LEM-3\"\n    \
+                   neighbor \"VK2DOT\" port=\"vhf0\" relaxed=#true\n    \
+                   neighbor \"G8BPQ\" port=\"udp0\" passive=#true relaxed=#true\n}\n";
+    let config = write_config(dir.path(), &station(flexnet, DESCRIPTORS));
+    let output = Installed::in_one_directory().check(&config);
+    assert_eq!(output.status.code(), Some(0));
+    let said = String::from_utf8(output.stdout).unwrap();
+    let said: Vec<&str> = said.lines().skip(2).take(2).collect();
+    assert_eq!(
+        said,
+        [
+            "flexnet neighbor G8BPQ: on port udp0, passive, relaxed",
+            "flexnet neighbor VK2DOT: on port vhf0, relaxed",
+        ]
+    );
+}
+
+#[test]
 fn check_says_what_the_flexnet_node_is_and_who_its_neighbors_are() {
     let dir = tempfile::tempdir().unwrap();
     let flexnet = "flexnet {\n    id \"N7LEM-3\"\n    highest_ssid 9\n    neighbor \"VK2DOT\" port=\"vhf0\"\n    \

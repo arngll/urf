@@ -301,6 +301,7 @@ flexnet {
     highest_ssid 9
     neighbor "DB0FHN" port="vhf1"
     neighbor "N7LEM" port="ka5d" passive=#true
+    neighbor "VK2DOT" port="vhf1" relaxed=#true
 }
 
 arngll {
@@ -329,7 +330,7 @@ port "vhf1" {
 | `rose { node X121 AX25 }` | A ROSE node that a caller can reach: its ten-digit X.121 address and its AX.25 address.  packetd gives the list to its clients and routes nothing by it, so a call to the node needs a `route` for its address.  An AX.25 address may be given only once, and two may name one X.121 address. |
 | `rose { prefix PREFIX mask= { options { NAME ... } } }` | A prefix block: the options for calls whose far end has an address that begins with the prefix, one name to a line.  Each is a workaround for an erratum in the ROSE implementation there: `long_data_packets`, `message_per_packet`, `nointerrupts`, `resend_after_reset` or `confirms_collisions` (linux-ax25-errata.md, "Options").  The prefix and `mask` are written as they are for a route, and a prefix may be given only once.  packetctl refuses an option that only a neighbor can have, a name packetd does not know, a prefix block without options, and an `options` block under a `route`. |
 | `flexnet { id; highest_ssid }` | The FlexNet node.  `id` is the address that its links to the neighbors come from, and may be the NET/ROM node's `id` or the ROSE node's `ax25`.  The node answers for the SSIDs from that of `id` to `highest_ssid`, which is 0 to 15 and not below it; without `highest_ssid` it answers for `id` alone.  Without this block packetd runs no FlexNet. |
-| `flexnet { neighbor NEIGHBOR port= passive= }` | A FlexNet node on the port, which `apply` also configures as a neighbor.  packetd places the link to it, or with `passive=#true` only answers it.  A neighbor may be given only once, and may not be an address in the node's own range. |
+| `flexnet { neighbor NEIGHBOR port= passive= relaxed= }` | A FlexNet node on the port, which `apply` also configures as a neighbor.  packetd places the link to it, or with `passive=#true` only answers it.  With `relaxed=#true` packetd is relaxed about the rules of the routing link for this neighbor, which is meant for one that runs (X)Net (flexnet.md, "Neighbors that run (X)Net").  Both are `#false` if left out.  A neighbor may be given only once, and may not be an address in the node's own range. |
 | `arngll { address }` | The station's ARNGLL address. |
 | `reserve { address netrom ADDRESS }` | A further NET/ROM address of the station's, with one line for each.  Every address where a program receives NET/ROM calls has to be listed here unless it is the node's `id`, because packetd refuses a program that binds any other.  packetd takes no NET/ROM route to it from a neighbor, whatever a broadcast says, and refuses a call to it while no program has it bound.  Adding an address does not restart NET/ROM.  Taking one away does, which ends every NET/ROM circuit, and packetd closes the endpoints bound there. |
 | `reserve { address rose ADDRESS }` | A further X.121 address of the station's, held for a program other than the node.  packetd adds it to those of the `rose` block, and a program can bind a ROSE endpoint only at one of them all. |

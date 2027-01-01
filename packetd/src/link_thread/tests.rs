@@ -5333,6 +5333,63 @@ fn a_link_flexnet_uses_gives_each_layer_its_frames_and_flexnet_only_its_own() {
     assert!(netrom_rx.try_recv().is_err());
 }
 
+fn called_by_flexnet_neighbor()
+-> (LinkThread, FrameTx, session::Session, crossbeam_channel::Receiver<switch::FromLink>) {
+    let (mut lt, frame_tx, _port_rx, _netrom_rx) = layer3_link();
+    let (flexnet_tx, flexnet_rx) = crossbeam_channel::unbounded();
+    lt.runs_with_tap(Owner::Flexnet, flexnet_tx);
+    let (attachment, flexnet) = session::attach();
+    lt.serve(switch::Served::Layer3(Owner::Flexnet, attachment));
+    (lt, frame_tx, flexnet, flexnet_rx)
+}
+
+#[test]
+fn flexnet_reads_a_relaxed_neighbors_timing_in_text_that_no_session_holds_and_no_other_text() {
+    let (mut lt, frame_tx, _flexnet, flexnet_rx) = called_by_flexnet_neighbor();
+    lt.switch.relaxed_flexnet_neighbors_are([n7lem()].into());
+    let calls = listening_at_nj7p(&lt);
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"1600\r"));
+    assert_eq!(&next_tapped(&flexnet_rx).data[..], b"1600\r");
+    deliver(&mut lt, &frame_tx, &i_frame(1, b"2  \r"));
+    assert_eq!(&next_tapped(&flexnet_rx).data[..], b"2  \r");
+    assert!(calls.try_take().is_none());
+
+    deliver(&mut lt, &frame_tx, &i_frame(2, b"3+\r"));
+    let mut session = riding(&calls);
+    assert_eq!(session.try_recv(), Some(up()));
+    assert_eq!(session.try_recv(), Some(under(0xF0, b"3+\r")));
+    deliver(&mut lt, &frame_tx, &i_frame(3, b"1600\r"));
+    assert_eq!(session.try_recv(), Some(under(0xF0, b"1600\r")));
+    assert!(flexnet_rx.try_recv().is_err());
+}
+
+#[test]
+fn timing_in_the_text_of_any_other_flexnet_neighbor_is_text() {
+    let (mut lt, frame_tx, _flexnet, flexnet_rx) = called_by_flexnet_neighbor();
+    let calls = listening_at_nj7p(&lt);
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"1600\r"));
+    let mut session = riding(&calls);
+    assert_eq!(session.try_recv(), Some(up()));
+    assert_eq!(session.try_recv(), Some(under(0xF0, b"1600\r")));
+    assert!(flexnet_rx.try_recv().is_err());
+}
+
+#[test]
+fn a_relaxed_neighbors_text_is_not_read_for_flexnet_once_flexnet_has_left_the_link() {
+    let (mut lt, frame_tx, flexnet, flexnet_rx) = called_by_flexnet_neighbor();
+    lt.switch.relaxed_flexnet_neighbors_are([n7lem()].into());
+    let calls = listening_at_nj7p(&lt);
+    let (attachment, _netrom) = session::attach();
+    lt.serve(switch::Served::Layer3(Owner::Netrom, attachment));
+    drop(flexnet);
+    stepped(&mut lt, Instant::now());
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"1600\r"));
+    let mut session = riding(&calls);
+    assert_eq!(session.try_recv(), Some(up()));
+    assert_eq!(session.try_recv(), Some(under(0xF0, b"1600\r")));
+    assert!(flexnet_rx.try_recv().is_err());
+}
+
 fn listening_at_nj7p(lt: &LinkThread) -> crate::listener::Arrivals {
     lt.switch
         .listeners()

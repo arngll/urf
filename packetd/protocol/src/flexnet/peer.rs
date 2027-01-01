@@ -3,8 +3,9 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 
+use urf::flexnet::Rules;
 use urf::flexnet::codec::{Ceiling, Entry, Flags, Hello, Message, Routes, Suffix, Ticks};
-use urf::station::{self, Callsign, SsidRange};
+use urf::station::{self, Callsign, Ssid, SsidRange};
 
 use super::Permits;
 
@@ -15,6 +16,12 @@ const LONGEST_WAIT_FOR_TURN: Ticks = Ticks(3000);
 const UNTIL_PLACED_AGAIN: Ticks = Ticks(1800);
 const UNTIL_CALLER_PROBES: Ticks = Ticks(50);
 const GATHERING: Ticks = Ticks(10);
+const UNTIL_ANSWERED_AGAIN: Ticks = Ticks(600);
+const UNTIL_ASKED_AGAIN: Ticks = Ticks(300);
+
+const SHORTEST_DOUBTED_LINK_TIME: Ticks = Ticks(600);
+const SHORTEST_CONFIRMING_MEAN: Ticks = Ticks(300);
+const TIMES_ASKED_AGAIN: u8 = 5;
 
 const MOST_FRAMES_WAITING: usize = 6;
 const SAMPLES_KEPT: usize = 16;
@@ -76,8 +83,11 @@ pub struct Peer {
     local: station::Id,
     remote: station::Id,
     role: Role,
+    rules: Rules,
     link: Link,
     hello_sent: bool,
+    last_hello_at: Option<Ticks>,
+    last_given_back_at: Option<Ticks>,
 }
 
 impl Peer {
@@ -94,9 +104,21 @@ impl Peer {
             local: station::Id::new(callsign, ssids.lowest()),
             remote,
             role,
+            rules: Rules::Strict,
             link: Link::down(role, now),
             hello_sent: false,
+            last_hello_at: None,
+            last_given_back_at: None,
         }
+    }
+
+    #[must_use]
+    pub fn held_to(self, rules: Rules) -> Self {
+        Self { rules, ..self }
+    }
+
+    pub fn rules(&self) -> Rules {
+        self.rules
     }
 
     pub fn link_is_new(&mut self) {
@@ -151,7 +173,12 @@ impl Peer {
     }
 
     pub fn tick(&mut self, tick: Tick<'_>) -> Effects {
-        self.advance(tick).unwrap_or_else(|Fault| self.fail(tick.now))
+        let had_sent_hello = self.hello_sent;
+        let effects = self.advance(tick).unwrap_or_else(|Fault| self.fail(tick.now));
+        if self.hello_sent && !had_sent_hello {
+            self.last_hello_at = Some(tick.now);
+        }
+        effects
     }
 
     fn fail(&mut self, now: Ticks) -> Effects {
@@ -170,7 +197,10 @@ impl Peer {
 
     fn news(&mut self, now: Ticks, message: &Message) -> Result<Vec<News>, Fault> {
         match (message, &mut self.link) {
-            (Message::Hello(theirs), _) => self.begin(now, *theirs),
+            (Message::Hello(Hello { highest, flags }), _) => {
+                self.begin(now, *highest, Some(*flags))
+            }
+            (Message::HelloWithoutFlags(highest), _) => self.begin(now, *highest, None),
             (
                 Message::Probe,
                 Link::Called { timing, .. }
@@ -181,9 +211,14 @@ impl Peer {
                 Ok(Vec::new())
             }
             (Message::LinkTime(mean), Link::Begun(exchange)) => {
-                Ok(vec![News::Cost(exchange.timed(now, *mean))])
+                Ok(exchange.timed(now, *mean).map(News::Cost).into_iter().collect())
             }
-            (Message::Routes(routes), Link::Begun(exchange)) => exchange.take(routes),
+            (Message::Routes(routes), Link::Begun(exchange)) => match self.rules {
+                Rules::Strict => exchange.take(routes),
+                Rules::Relaxed => {
+                    Ok(exchange.take_in_any_turn(now, routes, &mut self.last_given_back_at))
+                }
+            },
             (Message::Ceiling(ceiling), Link::Begun(_)) => Ok(vec![News::Ceiling(*ceiling)]),
             (
                 _,
@@ -195,23 +230,37 @@ impl Peer {
         }
     }
 
-    fn begin(&mut self, now: Ticks, theirs: Hello) -> Result<Vec<News>, Fault> {
-        if self.hello.flags.extended() && !theirs.flags.extended() {
+    fn begin(
+        &mut self,
+        now: Ticks,
+        highest: Ssid,
+        flags: Option<Flags>,
+    ) -> Result<Vec<News>, Fault> {
+        if self.hello.flags.extended() && flags.is_some_and(|flags| !flags.extended()) {
             return Err(Fault);
         }
         let (placer, timing) = match &mut self.link {
             Link::Down { .. } | Link::Placing { .. } => return Ok(Vec::new()),
             Link::Called { timing, .. } => (Placer::Local, timing),
             Link::Answered { timing, .. } => (Placer::Remote, timing),
-            Link::Begun(Exchange { placer, timing, .. }) => (*placer, timing),
+            Link::Begun(Exchange { placer, timing, .. }) => {
+                if self.rules == Rules::Relaxed && may_answer_again(self.last_hello_at, now) {
+                    self.hello_sent = false;
+                }
+                (*placer, timing)
+            }
         };
         let timing = std::mem::take(timing);
         let probe = Probe::Next { at: now + placer.until_first_probe() };
         let turn = Turn::first(self.local, self.remote);
-        self.link = Link::Begun(Exchange { placer, timing, probe, turn });
+        let doubts_left = match flags {
+            Some(_) => 0,
+            None => TIMES_ASKED_AGAIN,
+        };
+        self.link = Link::Begun(Exchange { placer, timing, probe, turn, doubts_left });
 
         let lowest = self.remote.ssid();
-        let range = SsidRange::new(lowest, theirs.highest).unwrap_or(SsidRange::from(lowest));
+        let range = SsidRange::new(lowest, highest).unwrap_or(SsidRange::from(lowest));
         Ok(vec![News::Forget, News::Range(range)])
     }
 
@@ -244,6 +293,10 @@ impl Peer {
 fn is_extended(callsign: Callsign) -> bool {
     let last_digit = callsign.as_bytes().iter().rposition(u8::is_ascii_digit);
     last_digit.is_none_or(|at| at >= 3)
+}
+
+fn may_answer_again(last: Option<Ticks>, now: Ticks) -> bool {
+    last.is_none_or(|last| now - last >= UNTIL_ANSWERED_AGAIN)
 }
 
 #[derive(Debug)]
@@ -289,19 +342,31 @@ struct Exchange {
     timing: Timing,
     probe: Probe,
     turn: Turn,
+    doubts_left: u8,
 }
 
 impl Exchange {
-    fn timed(&mut self, now: Ticks, theirs: Ticks) -> NonZeroU32 {
+    fn timed(&mut self, now: Ticks, theirs: Ticks) -> Option<NonZeroU32> {
         match self.probe {
-            Probe::Next { .. } => self.timing.cost(theirs),
+            Probe::Next { .. } => (!self.doubts(theirs)).then(|| self.timing.cost(theirs)),
             Probe::Unanswered { since } => {
                 self.timing.add(now - since);
+                if self.doubts(theirs) {
+                    self.doubts_left -= 1;
+                    self.probe = Probe::Next { at: now + UNTIL_ASKED_AGAIN };
+                    return None;
+                }
                 let cost = self.timing.cost(theirs);
                 self.probe = Probe::Next { at: now + until_next_probe(cost) };
-                cost
+                Some(cost)
             }
         }
+    }
+
+    fn doubts(&self, theirs: Ticks) -> bool {
+        self.doubts_left > 0
+            && theirs >= SHORTEST_DOUBTED_LINK_TIME
+            && self.timing.mean() < SHORTEST_CONFIRMING_MEAN
     }
 
     fn take(&mut self, routes: &Routes) -> Result<Vec<News>, Fault> {
@@ -310,7 +375,27 @@ impl Exchange {
             return Err(Fault);
         }
         self.turn = self.turn.after(routes.suffix())?;
+        Ok(Self::told_by(routes))
+    }
 
+    fn take_in_any_turn(
+        &mut self,
+        now: Ticks,
+        routes: &Routes,
+        last_given_back_at: &mut Option<Ticks>,
+    ) -> Vec<News> {
+        let is_unasked = routes.suffix() == Some(Suffix::GiveTurn) && self.turn.is_elsewhere();
+        if !is_unasked {
+            self.turn = self.turn.after_any(routes.suffix());
+        } else if may_answer_again(*last_given_back_at, now) {
+            *last_given_back_at = Some(now);
+            self.turn = Turn::Ending;
+        }
+        Self::told_by(routes)
+    }
+
+    fn told_by(routes: &Routes) -> Vec<News> {
+        let entries = routes.entries();
         let mut news = Vec::new();
         if !entries.is_empty() {
             news.push(News::Announced(entries.to_vec()));
@@ -320,7 +405,7 @@ impl Exchange {
             Some(Suffix::Resume) => news.push(News::Resume),
             Some(Suffix::AskForTurn | Suffix::GiveTurn) | None => {}
         }
-        Ok(news)
+        news
     }
 
     fn advance(
@@ -457,6 +542,7 @@ impl Probe {
 enum Turn {
     Accumulate { gathering_since: Option<Ticks> },
     Need,
+    Granting,
     Waiting { since: Ticks },
     Ending,
 }
@@ -470,6 +556,10 @@ impl Turn {
         matches!(self, Self::Accumulate { .. } | Self::Ending)
     }
 
+    fn is_elsewhere(self) -> bool {
+        matches!(self, Self::Need | Self::Granting)
+    }
+
     fn is_overdue(self, now: Ticks) -> bool {
         matches!(self, Self::Waiting { since } if now - since >= LONGEST_WAIT_FOR_TURN)
     }
@@ -481,9 +571,19 @@ impl Turn {
             (Some(Suffix::GiveTurn), Self::Waiting { .. }) => {
                 Ok(Self::Accumulate { gathering_since: None })
             }
-            (Some(Suffix::GiveTurn), Self::Need) => Ok(Self::Ending),
-            (Some(Suffix::AskForTurn), Self::Need | Self::Waiting { .. } | Self::Ending)
+            (Some(Suffix::GiveTurn), Self::Need | Self::Granting) => Ok(Self::Ending),
+            (
+                Some(Suffix::AskForTurn),
+                Self::Need | Self::Granting | Self::Waiting { .. } | Self::Ending,
+            )
             | (Some(Suffix::GiveTurn), Self::Accumulate { .. } | Self::Ending) => Err(Fault),
+        }
+    }
+
+    fn after_any(self, suffix: Option<Suffix>) -> Self {
+        match (suffix, self) {
+            (Some(Suffix::AskForTurn), Self::Need) => Self::Granting,
+            (suffix, now) => now.after(suffix).unwrap_or(now),
         }
     }
 
@@ -505,7 +605,11 @@ impl Turn {
                 *self = Self::Waiting { since: now };
                 Routes::pack([], Some(Suffix::AskForTurn))
             }
-            Self::Need | Self::Waiting { .. } => Vec::new(),
+            Self::Granting if room > 0 => {
+                *self = Self::Need;
+                Routes::pack([], Some(Suffix::GiveTurn))
+            }
+            Self::Need | Self::Granting | Self::Waiting { .. } => Vec::new(),
             Self::Ending => {
                 let mut messages = Routes::pack(owed.iter().copied(), Some(Suffix::GiveTurn));
                 messages.truncate(room);
@@ -520,5 +624,7 @@ impl Turn {
 
 #[cfg(test)]
 mod link_tests;
+#[cfg(test)]
+mod relaxed_tests;
 #[cfg(test)]
 mod tests;

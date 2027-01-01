@@ -27,6 +27,8 @@ use strum::VariantArray as _;
 use urf::ax25;
 use urf::ax25::codec::Addressed;
 use urf::ax25::wire::{ClientPid, OptionName, Setting};
+use urf::flexnet::Rules;
+use urf::flexnet::codec::Message;
 use urf::packet::wire::{Bounded, ResetRefused};
 use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind, UnnumberedKind};
 use urf_protocol::framing;
@@ -1993,6 +1995,9 @@ impl LinkThread {
 
     fn deliver(&mut self, pid: Pid, data: Bytes) -> bool {
         match self.taker(pid) {
+            Some(Writer::Text) if self.is_flexnet_timing_in_text(&data) => {
+                self.tap(Owner::Flexnet, data);
+            }
             Some(Writer::Text) => {
                 return self.deliver_text(session::Received::Data { pid, data });
             }
@@ -2000,6 +2005,16 @@ impl LinkThread {
             Some(Writer::Client(_)) | None => self.pass_to_circuit(pid, data),
         }
         true
+    }
+
+    fn is_flexnet_timing_in_text(&self, data: &[u8]) -> bool {
+        !self.has(Writer::Text)
+            && self.uses(Owner::Flexnet)
+            && self.switch.is_relaxed_flexnet_neighbor(&self.key.far_end())
+            && matches!(
+                Message::parse_under(Rules::Relaxed, data),
+                Ok(Message::LinkTime(_) | Message::Probe)
+            )
     }
 
     fn heard_for_a_peer(&mut self) {

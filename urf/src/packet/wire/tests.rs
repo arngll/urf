@@ -2213,6 +2213,7 @@ fn wire_flexnet_node(highest_ssid: u32, neighbors: &[&str]) -> v1::flexnet::Node
         address: Some(wire_id(call, 0)),
         port: "vhf".into(),
         passive: false,
+        relaxed: false,
     };
     v1::flexnet::Node {
         addresses: Some(v1::flexnet::Addresses { lowest: Some(wire_id("KZ2X", 3)), highest_ssid }),

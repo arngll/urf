@@ -82,7 +82,7 @@ static NETROM_NODE: Section =
 const FLEXNET_NEIGHBOR: Key = with(
     "neighbor",
     Type::Values,
-    Args { positional: Positional::Exactly(1), properties: &["port", "passive"] },
+    Args { positional: Positional::Exactly(1), properties: &["port", "passive", "relaxed"] },
 );
 
 pub static FLEXNET: Section =
@@ -382,7 +382,8 @@ pub fn flexnet(doc: &KdlDocument) -> Result<flexnet::wire::Node, Refused> {
         let address = station_id_of(NEIGHBOR, positional(node, NEIGHBOR)?)?;
         let port = port_named(NEIGHBOR, named_string(node, NEIGHBOR, "port")?)?;
         let passive = flag(node, NEIGHBOR, "passive")?;
-        let neighbor = flexnet::wire::Neighbor { port, passive };
+        let relaxed = flag(node, NEIGHBOR, "relaxed")?;
+        let neighbor = flexnet::wire::Neighbor { port, passive, relaxed };
         flexnet
             .add_neighbor(address, neighbor)
             .map_err(|why| invalid(NEIGHBOR, address, why.to_string()))?;

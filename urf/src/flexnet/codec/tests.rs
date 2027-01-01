@@ -311,3 +311,104 @@ fn an_error_says_what_is_wrong() {
     assert_eq!(Error::Unknown(b'6').to_string(), "unknown FlexNet message: first octet 0x36");
     assert_eq!(Error::Malformed { at: 9 }.to_string(), "FlexNet message cannot be read at octet 9");
 }
+
+fn relaxed(octets: &[u8]) -> Result<Message, Error> {
+    Message::parse_under(Rules::Relaxed, octets)
+}
+
+#[test]
+fn a_hello_without_flags_is_read_under_relaxed_rules_alone() {
+    let hello = Message::HelloWithoutFlags(Ssid::S15);
+    assert_eq!(hello.encode(), b"0?%!\r");
+    for octets in [&b"0?%!\r"[..], b"0?  \r", b"0?%\r", b"0?\r"] {
+        assert_eq!(relaxed(octets), Ok(hello.clone()));
+    }
+    assert_malformed(b"0?%!\r", 2);
+    assert_malformed(b"0?\r", 2);
+}
+
+#[test]
+fn the_flags_of_a_hello_are_its_fifth_octet_under_relaxed_rules() {
+    let hello =
+        |flags| Ok(Message::Hello(Hello { highest: Ssid::S15, flags: Flags::from_bits(flags) }));
+    assert_eq!(relaxed(b"0?%!\x22\r"), hello(0x22));
+    assert_eq!(relaxed(b"0?%!\x20 and more\r"), hello(0x20));
+    assert_eq!(relaxed(b"0?   \r"), hello(0x20));
+    assert_eq!(relaxed(b"0?   "), hello(0x20));
+    assert_malformed(b"0?%!\x22\r", 2);
+}
+
+#[test]
+fn a_hello_needs_its_ssid_and_its_carriage_return_under_relaxed_rules() {
+    assert_eq!(relaxed(b"0@%!\r"), Err(Error::Malformed { at: 1 }));
+    assert_eq!(relaxed(b"0?%!"), Err(Error::Malformed { at: 2 }));
+}
+
+#[test]
+fn a_link_time_above_4095_counts_as_4095_under_relaxed_rules() {
+    for octets in [&b"14095\r"[..], b"14096\r", b"14294967296\r"] {
+        assert_eq!(relaxed(octets), Ok(Message::LinkTime(Ticks(4095))));
+    }
+    assert_eq!(relaxed(b"14094\r"), Ok(Message::LinkTime(Ticks(4094))));
+    assert_eq!(Message::parse(b"14096\r"), Ok(Message::LinkTime(Ticks(4096))));
+}
+
+#[test]
+fn a_ceiling_may_lack_its_last_character_under_relaxed_rules() {
+    let ceiling = |resend| Ok(Message::Ceiling(Ceiling { highest_cost: 3000, resend }));
+    assert_eq!(relaxed(b"43000\r"), ceiling(false));
+    assert_eq!(relaxed(b"43000 \r"), ceiling(false));
+    assert_eq!(relaxed(b"43000!\r"), ceiling(true));
+    assert_eq!(relaxed(b"43000?\r"), Err(Error::Malformed { at: 5 }));
+}
+
+#[test]
+fn a_ceiling_above_10000_counts_as_10000_under_relaxed_rules() {
+    let highest = Ok(Message::Ceiling(Ceiling { highest_cost: 10_000, resend: true }));
+    assert_eq!(relaxed(b"410000!\r"), highest);
+    assert_eq!(relaxed(b"410001!\r"), highest);
+    assert_eq!(relaxed(b"44294967296!\r"), highest);
+    let as_it_came = Ok(Message::Ceiling(Ceiling { highest_cost: 10_001, resend: true }));
+    assert_eq!(Message::parse(b"410001!\r"), as_it_came);
+}
+
+#[test]
+fn an_entry_that_cannot_be_read_is_skipped_to_the_next_space_under_relaxed_rules() {
+    let asking = Ok(routes(vec![kz2x()], Some(Suffix::AskForTurn)));
+    assert_eq!(relaxed(b"3DB0FHN0? KZ2X  12450 +\r"), asking);
+    assert_eq!(relaxed(b"3W1AW  0?1x3 KZ2X  12450 +\r"), asking);
+    assert_eq!(relaxed(b"3KZ2X  12450 DB0FHN0? +\r"), asking);
+    assert_malformed(b"3DB0FHN0? KZ2X  12450 +\r", 9);
+    assert_malformed(b"3W1AW  0?1x3 KZ2X  12450 +\r", 10);
+}
+
+#[test]
+fn a_last_entry_without_its_space_is_skipped_and_the_suffix_counts_under_relaxed_rules() {
+    let giving = Ok(routes(vec![kz2x()], Some(Suffix::GiveTurn)));
+    assert_eq!(relaxed(b"3KZ2X  12450 DB0FHN0?123-\r"), giving);
+    assert_eq!(relaxed(b"3KZ2X  12450 DB0-\r"), giving);
+    assert_malformed(b"3KZ2X  12450 DB0FHN0?123-\r", 24);
+}
+
+#[test]
+fn an_entry_left_out_under_the_rules_is_left_out_under_relaxed_rules() {
+    let giving = Ok(routes(vec![kz2x()], Some(Suffix::GiveTurn)));
+    assert_eq!(relaxed(b"3DB0FHN/?123 KZ2X  12450 -\r"), giving);
+    assert_eq!(relaxed(b"3DB0FHN54123 KZ2X  12450 -\r"), giving);
+}
+
+#[test]
+fn a_routes_message_may_be_empty_and_needs_its_carriage_return_under_relaxed_rules() {
+    assert_eq!(relaxed(b"3\r"), Ok(routes(vec![], None)));
+    assert_eq!(relaxed(b"3+\r"), Ok(routes(vec![], Some(Suffix::AskForTurn))));
+    assert_eq!(relaxed(b"3KZ2X  12450 +"), Err(Error::Malformed { at: 1 }));
+}
+
+#[test]
+fn a_cost_above_10000_withdraws_the_destination_under_relaxed_rules() {
+    let withdrawn = entry("DB0FHN", Ssid::S0, Ssid::S15, Announcement::Withdrawal);
+    let dearest = entry("DB0FHN", Ssid::S0, Ssid::S15, cost(10_000));
+    assert_eq!(relaxed(b"3DB0FHN0?10000 \r"), Ok(routes(vec![dearest], None)));
+    assert_eq!(relaxed(b"3DB0FHN0?10001 \r"), Ok(routes(vec![withdrawn], None)));
+    assert_eq!(relaxed(b"3DB0FHN0?4294967296 \r"), Ok(routes(vec![withdrawn], None)));
+}

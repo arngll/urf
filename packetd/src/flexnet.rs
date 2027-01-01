@@ -14,8 +14,8 @@ use tokio::sync::oneshot;
 use tracing::{debug, info};
 use urf::ax25::codec::Frame;
 use urf::ax25::wire::Path;
-use urf::flexnet::Addresses;
 use urf::flexnet::codec::{FLXNET, Message, Ticks};
+use urf::flexnet::{Addresses, Rules};
 use urf::station;
 use urf_protocol::ax25::Pid;
 
@@ -165,8 +165,11 @@ impl Flexnet {
         let table = Table::new(callsign, ssids, neighbors, began);
         let peers = node.neighbors.iter().map(|neighbor| {
             let remote = neighbor.at.id;
-            (neighbor.at, Peer::new(callsign, ssids, remote, neighbor.role, began))
+            let peer = Peer::new(callsign, ssids, remote, neighbor.role, began);
+            (neighbor.at, peer.held_to(neighbor.rules))
         });
+        let relaxed = node.neighbors.iter().filter(|neighbor| neighbor.rules == Rules::Relaxed);
+        switch.relaxed_flexnet_neighbors_are(relaxed.map(|neighbor| neighbor.at).collect());
         let finds =
             |port: &port::Num| switch.mac(*port).is_some_and(|mac| mac.finds_flexnet_neighbors());
         let finding = switch.radio_ports().into_iter().filter(finds);
@@ -385,7 +388,10 @@ impl Flexnet {
             self.links.adopt(tapped.key, session);
         }
         self.poll_links();
-        match Message::parse(&tapped.data) {
+        let Some(rules) = self.peers.get(&via).map(Peer::rules) else {
+            return;
+        };
+        match Message::parse_under(rules, &tapped.data) {
             Ok(message) => {
                 debug!(from = %via.id, ?message, "FlexNet message");
                 self.drive(via, |peer, now| peer.read(now, &message));

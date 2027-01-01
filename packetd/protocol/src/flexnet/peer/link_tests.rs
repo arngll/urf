@@ -151,6 +151,11 @@ impl Model {
         }
     }
 
+    fn relaxed(self) -> Self {
+        let relaxed = |end: End| End { peer: end.peer.held_to(Rules::Relaxed), ..end };
+        Self { now: self.now, lower: relaxed(self.lower), higher: relaxed(self.higher) }
+    }
+
     fn end(&mut self, node: Node) -> &mut End {
         match node {
             Node::Lower => &mut self.lower,
@@ -281,6 +286,21 @@ proptest! {
         actions in prop::collection::vec(action(), 0..200),
     ) {
         let mut model = Model::init(called);
+        for action in actions {
+            model.next(action);
+        }
+        model.run_to_rest();
+        model.both_begin();
+        model.asked_is_given();
+        model.all_is_sent();
+    }
+
+    #[test]
+    fn two_peers_relaxed_about_each_other_keep_the_invariants_of_flexnet_link(
+        called in called(),
+        actions in prop::collection::vec(action(), 0..200),
+    ) {
+        let mut model = Model::init(called).relaxed();
         for action in actions {
             model.next(action);
         }

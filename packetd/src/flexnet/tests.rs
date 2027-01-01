@@ -17,6 +17,7 @@ use crate::switch::{Command as Asked, Served};
 
 mod finding;
 mod passing;
+mod relaxed;
 mod stations;
 mod two_nodes;
 
@@ -103,6 +104,14 @@ impl Node {
         neighbors: &[(Via<port::Num>, Role)],
         set: impl Fn(port::Num, port::Mac) -> port::Mac,
     ) -> Self {
+        let strict = |&(at, role)| FlexnetNeighbor { at, role, rules: Rules::Strict };
+        Self::waiting_for(neighbors.iter().map(strict).collect(), set)
+    }
+
+    fn waiting_for(
+        neighbors: Vec<FlexnetNeighbor>,
+        set: impl Fn(port::Num, port::Mac) -> port::Mac,
+    ) -> Self {
         let range = Addresses { callsign: who("KZ2X"), ssids: ssids(Ssid::S3, Ssid::S9) };
         let port = |(num, name)| {
             let (wire_tx, wire) = crossbeam_channel::unbounded();
@@ -122,10 +131,7 @@ impl Node {
         let (tap_tx, tap) = crossbeam_channel::unbounded();
         let taps = switch::Taps([(Owner::Flexnet, tap_tx.into())].into());
         let switch = switch.with_taps(taps);
-        let node = FlexnetNode {
-            addresses: range,
-            neighbors: neighbors.iter().map(|&(at, role)| FlexnetNeighbor { at, role }).collect(),
-        };
+        let node = FlexnetNode { addresses: range, neighbors };
         let start = Instant::now();
         let (handle, flexnet) =
             build(Setup { switch: switch.clone(), node, neighbors: Vec::new(), tap }, start);

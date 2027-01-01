@@ -438,6 +438,7 @@ impl Inner {
         };
         stop(running.take(), "flexnet", flexnet::Handle::shutdown);
         self.switch.flexnet_neighbors_are(&BTreeMap::new());
+        self.switch.relaxed_flexnet_neighbors_are(BTreeSet::new());
         let Some(node) = node else {
             return;
         };

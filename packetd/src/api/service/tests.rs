@@ -1767,7 +1767,7 @@ fn identity() -> station_wire::Identity {
 fn flexnet_node() -> flexnet::wire::Node {
     let on_uhf = |passive| {
         let port = "uhf".parse::<port::Name>().unwrap();
-        flexnet::wire::Neighbor { port, passive }
+        flexnet::wire::Neighbor { port, passive, relaxed: false }
     };
     flexnet::wire::Node {
         addresses: flexnet::Addresses {
@@ -1837,6 +1837,19 @@ async fn the_identity_is_replaced_whole_and_read_back_as_it_was_stated() {
     let read = station.service.configuration(from(&client, v1::ConfigurationRequest {}));
     let read = Configuration::try_from(read.await.unwrap().into_inner()).unwrap();
     assert_eq!(read, Configuration { generation: 2, identity: nothing() });
+}
+
+#[tokio::test]
+async fn the_identity_read_back_says_which_flexnet_neighbors_are_relaxed() {
+    let station = station_with_flexnet_and(false, false);
+    let client = station.registered().await;
+    let mut node = flexnet_node();
+    node.neighbors.get_mut(&id("VK2DOT")).unwrap().relaxed = true;
+    let identity = || station_wire::Identity { flexnet: Some(node.clone()), ..Default::default() };
+    assert_eq!(station.configure(&client, identity(), None).await.unwrap(), 1);
+    let read = station.service.configuration(from(&client, v1::ConfigurationRequest {}));
+    let read = Configuration::try_from(read.await.unwrap().into_inner()).unwrap();
+    assert_eq!(read, Configuration { generation: 1, identity: identity() });
 }
 
 #[tokio::test]

@@ -8184,6 +8184,9 @@ SABM rings only an endpoint that lists no PID.
 and then dispatched by the PID within, 0xF0 to the link's text circuit,
 and a PID an AX.25 endpoint lists to that PID's circuit on the link.  On
 a node that does no FlexNet, 0xCE is a PID that an endpoint may list.  A
+FlexNet neighbor marked `relaxed` may send a link time or a probe under
+0xF0, and that goes to FlexNet while the link has no text circuit
+([flexnet.md](flexnet.md), "Neighbors that run (X)Net").  A
 frame under any other PID is dropped and counted.  A link carries at
 most one text circuit, at most one circuit for each listed PID, and any
 number of layer 3 circuits.  A circuit under a listed PID never holds

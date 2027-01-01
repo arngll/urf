@@ -1347,8 +1347,9 @@ fn identity() -> impl Strategy<Value = Identity> {
             far_ends,
         },
     );
-    let neighbor = (any::<station::Id>(), port_name(), any::<bool>())
-        .prop_map(|(id, port, passive)| (id, flexnet::wire::Neighbor { port, passive }));
+    let neighbor = (any::<station::Id>(), port_name(), any::<bool>(), any::<bool>()).prop_map(
+        |(id, port, passive, relaxed)| (id, flexnet::wire::Neighbor { port, passive, relaxed }),
+    );
     let flexnet = (flexnet_addresses(), few(neighbor)).prop_map(|(addresses, neighbors)| {
         let others = neighbors.into_iter().filter(|(id, _)| !addresses.contains(*id));
         flexnet::wire::Node { addresses, neighbors: others.collect() }

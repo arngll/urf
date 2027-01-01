@@ -17,7 +17,7 @@ use urf::station::wire::{NeighborOptions, Step};
 use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, Seq, SupervisoryKind};
 
 use protocol::flexnet::peer::Role;
-use urf::flexnet::Addresses;
+use urf::flexnet::{Addresses, Rules};
 use urf::station::{Ssid, SsidRange};
 
 use super::*;
@@ -859,7 +859,7 @@ fn flexnet_node(lowest: Ssid, role: Role) -> Identity {
             callsign: who("NJ7P"),
             ssids: SsidRange::new(lowest, Ssid::S9).expect("the lowest first"),
         },
-        neighbors: vec![FlexnetNeighbor { at: vk2aaa(), role }],
+        neighbors: vec![FlexnetNeighbor { at: vk2aaa(), role, rules: Rules::Strict }],
     };
     Identity { flexnet: Some(node), ..answering_on_vhf(None) }
 }

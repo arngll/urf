@@ -343,6 +343,7 @@ flexnet {
     highest_ssid 9
     neighbor "DB0FHN" port="vhf"
     neighbor "N7LEM-2" port="udp0" passive=#true
+    neighbor "VK2DOT" port="vhf" relaxed=#true
 }
 ```
 
@@ -350,7 +351,7 @@ flexnet {
 | --- | --- | --- | --- |
 | `flexnet.id` | station ID | required in the block | The node's address, which its links to the neighbors come from.  It may be `netrom.id`, `rose.ax25` or the address of a service.  A call that goes by FlexNet from an address outside the node's range passes through this address. |
 | `flexnet.highest_ssid` | integer 0 to 15 | the SSID of `flexnet.id` | The highest SSID the node answers for; the lowest is that of `flexnet.id`, and this may not be below it.  The FlexNet network sends the station every call for an address in the range. |
-| `flexnet.neighbor` | station ID, `port=`, `passive=`, repeats | none | A FlexNet node on the port.  packetd places the link to it and places it again after it fails, or with `passive=#true` only answers it.  Each neighbor may appear only once, and none may be an address in the node's own range. |
+| `flexnet.neighbor` | station ID, `port=`, `passive=`, `relaxed=`, repeats | none | A FlexNet node on the port.  packetd places the link to it and places it again after it fails, or with `passive=#true` only answers it.  With `relaxed=#true` packetd is relaxed about the rules of the routing link for this neighbor, which is meant for one that runs (X)Net; leave it out for any other.  Each neighbor may appear only once, and none may be an address in the node's own range. |
 
 ## `arngll` (stationd)
 
