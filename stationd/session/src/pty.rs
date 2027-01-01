@@ -20,17 +20,7 @@ pub struct Settings {
 }
 
 pub fn open(settings: Settings) -> io::Result<(Master, OwnedFd)> {
-    use rustix::fs::{Mode, OFlags};
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
-    grantpt(&master)?;
-    unlockpt(&master)?;
-    let name = ptsname(&master, Vec::new())?;
-    let slave = rustix::fs::open(
-        name.as_c_str(),
-        OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?;
+    let urf::pty::Pty { master, slave, .. } = urf::pty::open()?;
     set(&slave, settings)?;
     Ok((Master::new(master)?, slave))
 }

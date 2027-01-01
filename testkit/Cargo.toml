@@ -34,7 +34,7 @@ services = [
 [dependencies]
 camino.workspace = true
 port-file.workspace = true
-urf = { path = "../urf", default-features = false, features = ["dial", "packet-api", "port-file"] }
+urf = { path = "../urf", default-features = false, features = ["dial", "packet-api", "port-file", "pty"] }
 tempfile.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
 anstream.workspace = true

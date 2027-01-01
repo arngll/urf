@@ -14,8 +14,6 @@ use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use rustix::fs::{Mode, OFlags};
-use rustix::pty::OpenptFlags;
 use rustix::termios::OptionalActions;
 
 /// A pseudo-terminal whose master is connected to a TCP connection.
@@ -36,21 +34,11 @@ impl SerialLine {
     /// Connect a line to the TCP listener on `port`, retrying for up to
     /// `timeout`.
     pub fn to_port(port: u16, timeout: Duration) -> Self {
-        let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)
-            .expect("open a pseudo-terminal");
-        rustix::pty::grantpt(&master).expect("grant the pseudo-terminal");
-        rustix::pty::unlockpt(&master).expect("unlock the pseudo-terminal");
-        let slave = PathBuf::from(
-            rustix::pty::ptsname(&master, Vec::new())
-                .expect("name the slave")
-                .into_string()
-                .expect("a slave name in UTF-8"),
-        );
-        let held = rustix::fs::open(&slave, OFlags::RDWR | OFlags::NOCTTY, Mode::empty())
-            .expect("open the slave");
-        let mut termios = rustix::termios::tcgetattr(&held).expect("read the slave's modes");
+        let urf::pty::Pty { master, slave, path } =
+            urf::pty::open().expect("open a pseudo-terminal");
+        let mut termios = rustix::termios::tcgetattr(&slave).expect("read the slave's modes");
         termios.make_raw();
-        rustix::termios::tcsetattr(&held, OptionalActions::Now, &termios)
+        rustix::termios::tcsetattr(&slave, OptionalActions::Now, &termios)
             .expect("make the slave raw");
 
         let stream = super::wait::connect(port, timeout);
@@ -60,7 +48,7 @@ impl SerialLine {
             stream.try_clone().expect("clone the stream"),
         );
         copy(stream, master);
-        Self { slave, _held: held }
+        Self { slave: path, _held: slave }
     }
 
     /// The slave's path, `/dev/pts/N`.

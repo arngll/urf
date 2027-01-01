@@ -324,16 +324,9 @@ fn a_port_opened_again_that_can_be_neither_unkeyed_nor_claimed_is_still_keyed() 
 
 #[test]
 fn a_claimed_terminal_lowers_its_lines_on_close_whatever_it_did_before() {
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    use std::os::unix::ffi::OsStrExt;
+    let terminal = urf::pty::open().unwrap();
 
-    let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-    grantpt(&controller).unwrap();
-    unlockpt(&controller).unwrap();
-    let name = ptsname(&controller, Vec::new()).unwrap();
-    let path = Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()));
-
-    let mut port = SerialLinePtt::new(path, SerialLine::Rts).unwrap();
+    let mut port = SerialLinePtt::new(&terminal.path, SerialLine::Rts).unwrap();
     let mut before = tcgetattr(&port.port).unwrap();
     before.control_modes.remove(ControlModes::HUPCL);
     before.control_modes.insert(ControlModes::CRTSCTS);

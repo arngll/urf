@@ -58,6 +58,8 @@ pub mod listen;
 pub mod packet;
 #[cfg(feature = "port-file")]
 pub mod port_file;
+#[cfg(feature = "pty")]
+pub mod pty;
 #[cfg(feature = "retry")]
 pub mod retry;
 #[cfg(feature = "shutdown")]

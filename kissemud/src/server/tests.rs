@@ -35,9 +35,9 @@ async fn read_until(terminal: std::fs::File, needle: &'static str) -> (std::fs::
         .unwrap()
 }
 
-fn tnc(dir: &std::path::Path) -> (OwnedFd, Port) {
+fn tnc(dir: &std::path::Path) -> (Pty, Port) {
     let pty_path = dir.join("tnc0");
-    let master = open_pty(&PtyConfig { symlink_path: pty_path.clone() }).unwrap();
+    let pty = open_pty(&PtyConfig { symlink_path: pty_path.clone() }).unwrap();
     let port = Port {
         enabled: true,
         pty_path,
@@ -46,7 +46,7 @@ fn tnc(dir: &std::path::Path) -> (OwnedFd, Port) {
         port: "vhf".into(),
         mode: Mode::Tnc2,
     };
-    (master, port)
+    (pty, port)
 }
 
 fn open(pty_path: &std::path::Path) -> std::fs::File {
@@ -57,9 +57,9 @@ fn open(pty_path: &std::path::Path) -> std::fs::File {
 async fn three_ctrl_c_with_a_pause_on_each_side_leave_transparent_mode() {
     let (address, _overheard) = serve().await;
     let dir = tempfile::tempdir().unwrap();
-    let (master, config) = tnc(dir.path());
+    let (pty, config) = tnc(dir.path());
     let pty_path = config.pty_path.clone();
-    let emulating = tokio::spawn(tnc_emu_loop(master, config, address));
+    let emulating = tokio::spawn(tnc_emu_loop(pty, config, address));
 
     let (mut terminal, _) = read_until(open(&pty_path), "cmd: ").await;
     std::io::Write::write_all(&mut terminal, b"TRANS\r").unwrap();
@@ -73,9 +73,9 @@ async fn three_ctrl_c_with_a_pause_on_each_side_leave_transparent_mode() {
 async fn the_tnc_asks_packetd_for_no_listener_at_its_callsign_or_at_a_new_mycall() {
     let (address, mut overheard) = serve().await;
     let dir = tempfile::tempdir().unwrap();
-    let (master, config) = tnc(dir.path());
+    let (pty, config) = tnc(dir.path());
     let pty_path = config.pty_path.clone();
-    let emulating = tokio::spawn(tnc_emu_loop(master, config, address));
+    let emulating = tokio::spawn(tnc_emu_loop(pty, config, address));
 
     let (mut terminal, _) = read_until(open(&pty_path), "cmd: ").await;
     std::io::Write::write_all(&mut terminal, b"ECHO OFF\rMYCALL W1AW\rMON ON\r").unwrap();
@@ -87,6 +87,24 @@ async fn the_tnc_asks_packetd_for_no_listener_at_its_callsign_or_at_a_new_mycall
         called.push(what);
     }
     assert_eq!(called, ["register", "monitor"]);
+    emulating.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_finds_the_tnc_as_the_program_before_it_did() {
+    let (address, _overheard) = serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (pty, config) = tnc(dir.path());
+    let pty_path = config.pty_path.clone();
+    let emulating = tokio::spawn(tnc_emu_loop(pty, config, address));
+
+    let (first, _) = read_until(open(&pty_path), "cmd: ").await;
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut second = open(&pty_path);
+    std::io::Write::write_all(&mut second, b"ECHO OFF\r").unwrap();
+    let (_second, seen) = read_until(second, "cmd: ").await;
+    assert_eq!(seen, "ECHO OFFcmd: ");
     emulating.abort();
 }
 
@@ -133,10 +151,10 @@ async fn host_modes_l_reports_what_packetd_says_is_outstanding_on_the_call() {
     }));
     let address = urf::packet::double::serve_at(double).await;
     let dir = tempfile::tempdir().unwrap();
-    let (master, config) = tnc(dir.path());
+    let (pty, config) = tnc(dir.path());
     let config = Port { mode: Mode::Wa8ded, ..config };
     let mut terminal = open(&config.pty_path);
-    let emulating = tokio::spawn(tnc_emu_loop(master, config, address));
+    let emulating = tokio::spawn(tnc_emu_loop(pty, config, address));
 
     std::io::Write::write_all(&mut terminal, b"\x1bJHOST1\r").unwrap();
     let (mut terminal, mut reply) = host_command(terminal, "C W1AW").await;
@@ -156,9 +174,9 @@ async fn each_line_typed_to_a_connected_stream_is_sent_and_flushed() {
     recorder.circuits_as(Some(established()));
     let address = urf::packet::double::serve_at(double).await;
     let dir = tempfile::tempdir().unwrap();
-    let (master, config) = tnc(dir.path());
+    let (pty, config) = tnc(dir.path());
     let pty_path = config.pty_path.clone();
-    let emulating = tokio::spawn(tnc_emu_loop(master, config, address));
+    let emulating = tokio::spawn(tnc_emu_loop(pty, config, address));
 
     let (mut terminal, _) = read_until(open(&pty_path), "cmd: ").await;
     std::io::Write::write_all(&mut terminal, b"ECHO OFF\rC W1AW\r").unwrap();

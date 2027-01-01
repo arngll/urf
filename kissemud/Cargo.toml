@@ -21,7 +21,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["full"] }
 tokio-stream = { workspace = true, features = ["sync"] }
 tracing.workspace = true
-urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl", "retry"] }
+urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "pty", "kdl", "retry"] }
 
 [dev-dependencies]
 urf = { path = "../urf", features = ["test-util"] }

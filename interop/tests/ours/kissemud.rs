@@ -61,11 +61,7 @@ fn expect(terminal: &mut std::fs::File, seen: &mut String, needle: &str, within:
 
 #[test]
 fn a_silent_pty_fails_the_expectation_by_its_deadline() {
-    use rustix::pty::{OpenptFlags, openpt, ptsname, unlockpt};
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-    unlockpt(&master).unwrap();
-    let name = ptsname(&master, Vec::new()).unwrap().into_string().unwrap();
-    let slave = OpenOptions::new().read(true).write(true).open(name).unwrap();
+    let urf::pty::Pty { master, slave, .. } = urf::pty::open().unwrap();
     let mut terminal = std::fs::File::from(master);
     let (failed, failure) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

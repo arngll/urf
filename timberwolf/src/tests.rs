@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use twaudio::backend::{AudioInput, AudioOutput, BackendError, Channels, DeviceInfo, StreamConfig};
 
 use super::*;
@@ -186,12 +185,9 @@ fn a_ptt_port_that_cannot_be_opened_is_refused_with_the_systems_reason() {
 #[test]
 fn a_ptt_port_whose_line_cannot_be_set_is_refused_with_the_systems_reason() {
     for (line, name) in [("serial_rts", "RTS"), ("serial_dtr", "DTR")] {
-        let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-        grantpt(&controller).unwrap();
-        unlockpt(&controller).unwrap();
-        let without_modem_lines = ptsname(&controller, Vec::new()).unwrap().into_string().unwrap();
+        let without_modem_lines = urf::pty::open().unwrap();
         assert_eq!(
-            ptt_refusal(line, &without_modem_lines),
+            ptt_refusal(line, without_modem_lines.path.to_str().unwrap()),
             format!(
                 "channel 'vhf': {name} PTT: clearing RTS and DTR: \
                  Inappropriate ioctl for device (os error 25)"

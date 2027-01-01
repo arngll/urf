@@ -16,6 +16,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{StreamExt, StreamMap};
 use tracing::{debug, error, info, trace, warn};
 use urf::monitor;
+use urf::pty::Pty;
 
 use crate::config::{Mode, Port};
 use crate::packetd::{self, Circuit, Event, Outstanding, Paclen, Uplink};
@@ -23,7 +24,6 @@ use crate::pty::{PtyConfig, open_pty};
 use crate::tnc::{Action, FrontEnd};
 use crate::{hostmode, tnc2};
 
-const NO_PROGRAM_POLL: Duration = Duration::from_millis(200);
 const COMMAND_PAUSE: Duration = Duration::from_secs(1);
 const QUEUE: usize = 64;
 
@@ -41,7 +41,7 @@ pub(crate) fn start_tnc_emulator(
     }
 
     let pty_config = PtyConfig { symlink_path: config.pty_path.clone() };
-    let master = open_pty(&pty_config)?;
+    let pty = open_pty(&pty_config)?;
 
     info!(
         "TNC emulator started: pty={}, streams={}, call={}, mode={:?}",
@@ -54,7 +54,7 @@ pub(crate) fn start_tnc_emulator(
     let config = config.clone();
     let packetd = packetd.clone();
     tokio::spawn(async move {
-        if let Err(e) = tnc_emu_loop(master, config, packetd).await {
+        if let Err(e) = tnc_emu_loop(pty, config, packetd).await {
             error!("TNC emulator exited: {e}");
         }
     });
@@ -71,20 +71,17 @@ enum Error {
 }
 
 /// Main async event loop for a TNC emulator instance.
-async fn tnc_emu_loop(
-    master: OwnedFd,
-    config: Port,
-    address: urf::dial::Address,
-) -> Result<(), Error> {
-    // SAFETY: `master` is an open `OwnedFd` that we give to the `AsyncFd`, so
-    // it stays open as long as the `AsyncFd` does and always names the same
+async fn tnc_emu_loop(pty: Pty, config: Port, address: urf::dial::Address) -> Result<(), Error> {
+    // SAFETY: `pty.master` is an open `OwnedFd` that we give to the `AsyncFd`,
+    // so it stays open as long as the `AsyncFd` does and always names the same
     // terminal.
-    let pty = unsafe { AsyncFd::register(master) }.map_err(std::io::Error::from)?;
+    let master = unsafe { AsyncFd::register(pty.master) }.map_err(std::io::Error::from)?;
     let client = packetd::dial(&address).await;
     let (hearing, mut heard) = mpsc::channel(QUEUE);
     let (placing, mut placed) = mpsc::channel(4);
     let mut emulator = Emulator {
-        pty,
+        master,
+        _slave: pty.slave,
         session: match config.mode {
             Mode::Tnc2 => Box::new(tnc2::Session::new(config.id, config.streams)),
             Mode::Wa8ded => Box::new(hostmode::Session::new(config.id, config.streams)),
@@ -109,29 +106,18 @@ async fn tnc_emu_loop(
 
     loop {
         tokio::select! {
-            readable = emulator.pty.readable() => {
+            readable = emulator.master.readable() => {
                 let mut guard = readable?;
                 match guard.try_io(|inner| {
                     Ok(rustix::io::read(inner.get_ref(), &mut read_buf)?)
                 }) {
-                    Ok(Ok(0)) => {
-                        info!("TNC emulator: PTY closed");
-                        break;
-                    }
-                    Ok(Ok(n)) => {
+                    Ok(read) => {
+                        let n = read?;
                         trace!("TNC emulator: {n} bytes from the program: {:?}", String::from_utf8_lossy(&read_buf[..n]));
                         pause.as_mut().reset(tokio::time::Instant::now() + COMMAND_PAUSE);
                         awaiting_pause = true;
                         let actions = emulator.session.process_input(&read_buf[..n]);
                         emulator.dispatch(actions).await?;
-                    }
-                    Ok(Err(e)) if e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) => {
-                        trace!("TNC emulator: no program at the TNC");
-                        tokio::time::sleep(NO_PROGRAM_POLL).await;
-                    }
-                    Ok(Err(e)) => {
-                        debug!("TNC emulator: read error: {e}");
-                        break;
                     }
                     Err(_would_block) => {}
                 }
@@ -159,12 +145,11 @@ async fn tnc_emu_loop(
             }
         }
     }
-
-    Ok(())
 }
 
 struct Emulator {
-    pty: AsyncFd<OwnedFd>,
+    master: AsyncFd<OwnedFd>,
+    _slave: OwnedFd,
     session: Box<dyn FrontEnd>,
     port: String,
     client: packetd::Client,
@@ -308,7 +293,7 @@ impl Emulator {
     async fn pty_write(&self, data: &[u8]) -> Result<(), Error> {
         let mut written = 0;
         while written < data.len() {
-            let mut guard = self.pty.writable().await?;
+            let mut guard = self.master.writable().await?;
             match guard.try_io(|inner| {
                 rustix::io::write(inner.get_ref(), &data[written..]).map_err(std::io::Error::from)
             }) {

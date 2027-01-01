@@ -4,10 +4,7 @@
 //!
 //! Portable across Unix platforms (Linux, FreeBSD).
 
-use std::ffi::OsString;
-use std::os::fd::OwnedFd;
-use std::os::unix::ffi::OsStringExt;
-use std::path::PathBuf;
+use urf::pty::Pty;
 
 /// PTY configuration.
 #[derive(Debug, Clone)]
@@ -18,30 +15,23 @@ pub struct PtyConfig {
 
 /// Open a PTY, and create a symlink to its slave device at
 /// `config.symlink_path`, where external software can open it.
-///
-/// Returns the PTY's master.
-pub fn open_pty(config: &PtyConfig) -> std::io::Result<OwnedFd> {
+pub fn open_pty(config: &PtyConfig) -> std::io::Result<Pty> {
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
 
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
-    grantpt(&master)?;
-    unlockpt(&master)?;
+    let pty = urf::pty::open()?;
 
-    let mut raw = tcgetattr(&master)?;
+    let mut raw = tcgetattr(&pty.slave)?;
     raw.make_raw();
-    tcsetattr(&master, OptionalActions::Now, &raw)?;
+    tcsetattr(&pty.slave, OptionalActions::Now, &raw)?;
 
-    fcntl_setfl(&master, fcntl_getfl(&master)? | OFlags::NONBLOCK)?;
-
-    let slave_path = PathBuf::from(OsString::from_vec(ptsname(&master, Vec::new())?.into_bytes()));
+    fcntl_setfl(&pty.master, fcntl_getfl(&pty.master)? | OFlags::NONBLOCK)?;
 
     let _ = std::fs::remove_file(&config.symlink_path);
-    std::os::unix::fs::symlink(&slave_path, &config.symlink_path)?;
-    tracing::info!("TNC PTY: {} -> {}", config.symlink_path.display(), slave_path.display());
+    std::os::unix::fs::symlink(&pty.path, &config.symlink_path)?;
+    tracing::info!("TNC PTY: {} -> {}", config.symlink_path.display(), pty.path.display());
 
-    Ok(master)
+    Ok(pty)
 }
 
 #[cfg(test)]
@@ -51,11 +41,11 @@ mod tests {
     #[test]
     fn what_the_tnc_says_is_not_read_back_as_if_the_program_typed_it() {
         let link = std::env::temp_dir().join(format!("kissemud-pty-{}", std::process::id()));
-        let master = open_pty(&PtyConfig { symlink_path: link.clone() }).unwrap();
-        rustix::io::write(&master, b"cmd: ").unwrap();
+        let pty = open_pty(&PtyConfig { symlink_path: link.clone() }).unwrap();
+        rustix::io::write(&pty.master, b"cmd: ").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(100));
         let mut buf = [0u8; 16];
-        assert_eq!(rustix::io::read(&master, &mut buf), Err(rustix::io::Errno::AGAIN));
+        assert_eq!(rustix::io::read(&pty.master, &mut buf), Err(rustix::io::Errno::AGAIN));
         let _ = std::fs::remove_file(link);
     }
 }

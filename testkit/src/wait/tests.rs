@@ -75,15 +75,14 @@ fn panic_message(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
 #[test]
 fn waiting_on_a_port_nothing_answers_names_it() {
     let [port] = crate::free_ports::<1>();
+    let refused = std::io::Error::from(rustix::io::Errno::CONNREFUSED);
     assert_eq!(
         panic_message(|| wait_for_port("the modem", port, Duration::from_millis(60))),
-        format!(
-            "the modem is not listening on port {port} after 60ms: Connection refused (os error 111)"
-        )
+        format!("the modem is not listening on port {port} after 60ms: {refused}")
     );
     assert_eq!(
         panic_message(|| drop(connect(port, Duration::from_millis(60)))),
-        format!("no listener on port {port} within 60ms: Connection refused (os error 111)")
+        format!("no listener on port {port} within 60ms: {refused}")
     );
 }
 
