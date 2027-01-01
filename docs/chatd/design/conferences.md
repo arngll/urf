@@ -76,6 +76,51 @@ does not fit without telling anyone.  A subscriber also misses whatever
 is published before its connection is up, which is a moment after it
 subscribes.  Joining a topic returns its members for that reason.
 
+### Events on the stream of the seat
+
+*Proposed on 1 January 2027, and neither approved nor built.*
+
+ZeroMQ is a second connection between `ubbnode` and `chatd`.  The first is
+the gRPC stream that `Sit` returns, which stays open for as long as the
+session has its seat and carries one message, the seat's number.
+`Seated::next` already waits on both.  The proposal is that `chatd` sends
+the events on that stream, and that ZeroMQ goes.
+
+After the seat's number, each message on the stream is a `Down`.  `chatd`
+sends an event to every seat that is joined to its topic, and a private
+line or an invitation to the seats of the callsign or name it is for and to
+the speaker's.  A session therefore gets what concerns it and nothing else,
+where today it gets the events of every room in the conference and drops
+those of the others.  A session that has joined a topic misses no event
+after the list of members in the answer to `Join`, because there is no
+subscription that has still to take effect.
+
+Each seat has a queue in `chatd` of 1000 events, as each subscriber has
+today.  A session falls behind when its caller's link is slower than the
+talk in the room.  When the queue is full, `chatd` drops the new event for
+that seat alone, and the other seats are not delayed.  `chatd` never waits
+for a seat.  An event's position in the order of its topic shows a session
+that it has missed some, as it does now.
+
+What is removed is the `PUB` socket and `conferences.sock`, `Endpoint`, the
+`to/<CALLSIGN>/` topics, the publisher's thread in `chatd`, the
+subscriber's thread in each `ubbnode`, and the `zmq` crate with the copy of
+ZeroMQ that it compiles.  stationd, `webd` and `ubbnode` link that copy
+because all of `chatd-client` is one library, although of the three only
+`ubbnode` subscribes.  The copy does not compile on FreeBSD or OpenBSD, so
+none of those programs can be built there.
+
+Two other ways were considered.  The `zeromq` crate, which is written in
+Rust, would build on those systems and change the least, but it would leave
+two connections where one is enough.  Dividing `chatd-client` in two, so
+that stationd does not link the subscriber, would let stationd build, but
+not `chatd` or `ubbnode`.
+
+ZeroMQ would be the better choice if programs that hold no seat had to hear
+everything that is said, or if programs on other machines did.  There are
+none today.  A program that only listens could be served by a request of its
+own that returns a stream.
+
 ## Asking for something
 
 The interface is `api/chat`, package `chat.v1`, and its one service is
