@@ -215,6 +215,13 @@ limitations and Breaking loops, below).
 `chat_links_liveness.cfg` is the same cycle with no moves and three
 dials, and holds EventuallyQuiet, the one property it checks.
 
+`chat_links_redial.cfg` is the same cycle with a user at each node, no
+moves and four dials, and checks the same invariants as
+`chat_links.cfg`.  Three dials call each link once.  The fourth is an
+end calling again on the link that closes the cycle, after its first
+call was refused or the loop rule closed the circuit, and this
+configuration checks what the users are shown across that second call.
+
 `chat_links_two_users.cfg` is the same cycle with two users: one at `n1`
 in chat from the start, and one at `n3` who can join as the move.  It
 checks the same invariants as `chat_links.cfg`, on a state space small
