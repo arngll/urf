@@ -27,7 +27,9 @@ They describe the algorithm and the node, but not the frames.
 
 The frames come from FluxNet (github.com/dg1yfe/FluxNet), a
 reimplementation of FlexNet in Elixir under the BSD 3-Clause license.
-We read it at its release candidate 26-12-01-rc.3.  FluxNet has no
+We read it at its release candidate 26-12-01-rc.3, and read what changed
+up to 26-12-01-rc.5, which is where "Neighbors that run (X)Net" comes
+from.  FluxNet has no
 protocol document.  What it knows is in its source, its tests and its
 notes on decisions, and the second part of this document is that
 knowledge written out in our words.  FluxNet's authors say that they
@@ -281,6 +283,83 @@ routes.
 The model `docs/packetd/formal/flexnet_link.tla` checks the hello and
 the turns: two nodes that follow these rules never see a fault, never
 both have the turn, and each sends everything it has.
+
+## Neighbors that run (X)Net
+
+*Proposed on 1 January 2027, and not built.  The rest of this document
+describes what packetd does today.*
+
+(X)Net speaks the routing link of FlexNet with differences, and packetd
+as it stands would never hold a link with one.  Its greeting has other
+octets where a FlexNet hello has two spaces, so packetd ignores it, sees
+no hello for 600 ticks, and leaves the link.  If that were mended, the
+link would fail soon after, because (X)Net sends routes, `+` and `-`
+without regard to who has the turn, and packetd fails a link for each of
+those.
+
+What follows is FluxNet's account, in its decision FD-31.  FluxNet
+worked from a description of (X)Net's behavior and has tested it only
+against a program that plays the part, never against a real (X)Net.  We
+have none to test against either.
+
+**What (X)Net does.**  It sends its greeting at once whichever end placed
+the link: `0`, an SSID character, `%`, `!` and a carriage return, which
+is one octet shorter than a FlexNet hello and has no flags.  It repeats
+the greeting about every 1890 ticks until it has ours, and until then it
+sends no probe and no route.  It probes first within 210 ticks and then
+about every 1890.  It looks for routes to send about every 210 ticks.  It
+reports a link time of 600 ticks or more before it has measured one.  Its
+ceiling message may end without the space or the `!`.  It may send a link
+time or a probe under PID 0xF0, and sends frames under PID 0xCF that have
+nothing to do with the routing link.
+
+**What packetd would do.**  There would be no setting for the kind of
+neighbor.  packetd would send what it sends now and accept more.
+
+- *Hello.*  A hello is `0`, an SSID character, any octets and the
+  carriage return.  Its flags are its fifth octet, unless that is the
+  carriage return, and a hello without flags is accepted from any
+  neighbor, including by a node that has the extended bit itself.  A
+  second hello starts the exchange over, as now.  packetd sends its own
+  again in answer only if 600 ticks have passed since it last did, which
+  keeps two nodes from greeting each other without end.
+- *Turns.*  No message out of turn fails the link.  Entries are learned
+  whoever has the turn.  A `+` that arrives when packetd does not have the
+  turn is answered with `-` and no entries; one that arrives while it
+  waits for the answer to its own `+`, or while it is ending its turn, needs
+  no answer of its own.  A `-` that arrives while packetd has the turn
+  changes nothing.  A `-` that nobody asked for is given straight back, as
+  now, but not more than once in 600 ticks, since two nodes that both gave
+  it back at once would pass it between them for as long as the link was up.
+- *Link time.*  A link time of 600 ticks or more from a neighbor whose
+  hello had no flags is not used while packetd's own mean is under 300.
+  packetd probes again after 300 ticks, five times at most, and then takes
+  what it is told.  Any link time above 4095 counts as 4095.
+- *Ceiling.*  A ceiling without its last character is read as one that
+  ends in a space.  One above 10000 counts as 10000.
+- *Entries.*  An entry that cannot be read is skipped up to the next
+  space, and the rest of the message counts, its suffix included.  A cost
+  above 10000 withdraws the destination.
+- *PIDs.*  A link time or a probe under PID 0xF0 from a FlexNet neighbor
+  would be read as if it came under 0xCE only where no user's session holds
+  the text of the link, because packetd's links carry every network and
+  PID 0xF0 is a user's text.  PID 0xCF on a link to a FlexNet neighbor goes
+  to NET/ROM, as it does now.
+
+A neighbor that runs FlexNet sees no difference, because it sends none of
+this.  What is lost is that packetd would no longer notice a neighbor that
+breaks FlexNet's rules by mistake.  The probe and the wait for the turn
+still fail a link whose far end has stopped answering.
+
+**The model.**  `flexnet_link.tla` would have a second kind of neighbor,
+one that may ask for the turn, give it away and send entries whenever it
+likes.  It would check that such a neighbor never fails the link, that
+each node still sends everything it has, and that the messages between
+the two come to an end once neither has anything to say.
+
+**What is not in it.**  (X)Net's path queries, messages `6` and `7`, stay
+ignored: FluxNet does not know what a node should answer when the query
+is for the node itself.
 
 ## Choosing and announcing routes
 
