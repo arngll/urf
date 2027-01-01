@@ -42,80 +42,54 @@ pub fn format_wx_fields(report: &WeatherReport) -> String {
     format!("{direction}/{speed}{}", format_after_wind(report))
 }
 
-fn three_digits(value: Option<u16>) -> String {
-    value.map_or_else(|| "...".to_owned(), |value| format!("{value:03}"))
+fn digits(value: impl Into<i64>, width: usize) -> Option<String> {
+    let digits = format!("{:0width$}", value.into());
+    (digits.len() == width).then_some(digits)
+}
+
+fn three_digits(value: Option<impl Into<i64>>) -> String {
+    value.and_then(|value| digits(value, 3)).unwrap_or_else(|| "...".to_owned())
+}
+
+fn field(prefix: char, value: Option<impl Into<i64>>, width: usize) -> String {
+    match value.and_then(|value| digits(value, width)) {
+        Some(digits) => format!("{prefix}{digits}"),
+        None => String::new(),
+    }
 }
 
 fn format_after_wind(report: &WeatherReport) -> String {
-    let mut out = String::with_capacity(80);
-
-    // Gust: g + 3 digits
-    if let Some(g) = report.wind_gust {
-        out.push_str(&format!("g{g:03}"));
-    }
-
-    // Temperature: t + 3 chars (may be negative)
-    match report.temperature {
-        Some(t) => {
-            if t < 0 {
-                out.push_str(&format!("t{t:03}")); // -01, -10, etc.
-            } else {
-                out.push_str(&format!("t{t:03}"));
-            }
-        }
-        None => out.push_str("t..."),
-    }
-
-    // Rain last hour: r + 3 digits (hundredths inch)
-    if let Some(r) = report.rain_1h {
-        out.push_str(&format!("r{r:03}"));
-    }
-
-    // Rain 24h: p + 3 digits
-    if let Some(p) = report.rain_24h {
-        out.push_str(&format!("p{p:03}"));
-    }
-
-    // Rain since midnight: P + 3 digits
-    if let Some(p) = report.rain_midnight {
-        out.push_str(&format!("P{p:03}"));
-    }
-
     // Humidity: h + 2 digits (00 = 100%)
-    if let Some(h) = report.humidity {
-        let hval = match h {
-            0 => 1,
-            100 => 0,
-            h => h,
-        };
-        out.push_str(&format!("h{hval:02}"));
-    }
-
-    // Barometric pressure: b + 5 digits (tenths mbar)
-    if let Some(b) = report.pressure {
-        out.push_str(&format!("b{b:05}"));
-    }
-
-    // Luminosity
-    if let Some(l) = report.luminosity {
-        if l < 1000 {
-            out.push_str(&format!("L{l:03}"));
-        } else {
-            out.push_str(&format!("l{:03}", l - 1000));
-        }
-    }
-
-    // Snowfall: s + 3 digits (inches)
-    if let Some(s) = report.snow {
-        out.push_str(&format!("s{s:03}"));
-    }
-
-    // Raw rain counter: # + 3 digits
-    if let Some(r) = report.raw_rain {
-        out.push_str(&format!("#{r:03}"));
-    }
-
-    out
+    let humidity = report.humidity.map(|h| match h {
+        0 => 1,
+        100 => 0,
+        h => h,
+    });
+    let luminosity = match report.luminosity {
+        Some(l) if l >= 1000 => field('l', Some(l - 1000), 3),
+        l => field('L', l, 3),
+    };
+    [
+        // Gust: g + 3 digits
+        field('g', report.wind_gust, 3),
+        // Temperature: t + 3 chars (may be negative)
+        format!("t{}", three_digits(report.temperature)),
+        // Rain last hour: r + 3 digits (hundredths inch)
+        field('r', report.rain_1h, 3),
+        // Rain 24h: p + 3 digits
+        field('p', report.rain_24h, 3),
+        // Rain since midnight: P + 3 digits
+        field('P', report.rain_midnight, 3),
+        field('h', humidity, 2),
+        // Barometric pressure: b + 5 digits (tenths mbar)
+        field('b', report.pressure, 5),
+        luminosity,
+        // Snowfall: s + 3 digits (inches)
+        field('s', report.snow, 3),
+        // Raw rain counter: # + 3 digits
+        field('#', report.raw_rain, 3),
+    ]
+    .concat()
 }
 
 /// Format a positionless weather packet info field.
@@ -144,7 +118,12 @@ pub fn format_wx_position(pos: &Position, report: &WeatherReport) -> String {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+    use crate::parse::parse_aprs_payload;
+    use crate::parse::weather::parse_weather_fields;
+    use crate::types::Payload;
 
     #[test]
     fn the_weather_servers_report_is_in_aprs_units() {
@@ -298,5 +277,114 @@ mod tests {
         };
         let s = format_wx_position(&Position::new(42.0, -72.0), &report);
         assert_eq!(s, "!4200.00N/07200.00W_180/005t072");
+    }
+
+    #[test]
+    fn ten_inches_of_rain_do_not_fit_their_field_and_are_left_out() {
+        let report = WeatherReport {
+            temperature: Some(72),
+            rain_1h: Some(999),
+            rain_24h: Some(1000),
+            humidity: Some(65),
+            ..Default::default()
+        };
+        assert_eq!(format_wx_fields(&report), ".../...t072r999h65");
+    }
+
+    #[test]
+    fn a_wind_or_temperature_that_does_not_fit_its_field_is_sent_as_missing() {
+        let report = WeatherReport {
+            wind_dir: Some(270),
+            wind_speed: Some(1000),
+            temperature: Some(-100),
+            ..Default::default()
+        };
+        assert_eq!(format_wx_fields(&report), "270/...t...");
+    }
+
+    prop_compose! {
+        fn wind_and_rain()(
+            wind_dir in any::<Option<u16>>(),
+            wind_speed in any::<Option<u16>>(),
+            wind_gust in any::<Option<u16>>(),
+            rain_1h in any::<Option<u16>>(),
+            rain_24h in any::<Option<u16>>(),
+            rain_midnight in any::<Option<u16>>(),
+        ) -> WeatherReport {
+            WeatherReport {
+                wind_dir, wind_speed, wind_gust, rain_1h, rain_24h, rain_midnight,
+                ..Default::default()
+            }
+        }
+    }
+
+    prop_compose! {
+        fn report()(
+            wind_and_rain in wind_and_rain(),
+            temperature in any::<Option<i16>>(),
+            humidity in prop::option::of(1u8..=100),
+            pressure in prop::option::of(0u32..200_000),
+            luminosity in any::<Option<u16>>(),
+            snow in any::<Option<u16>>(),
+            raw_rain in any::<Option<u16>>(),
+        ) -> WeatherReport {
+            WeatherReport {
+                temperature, humidity, pressure, luminosity, snow, raw_rain,
+                ..wind_and_rain
+            }
+        }
+    }
+
+    fn small_report() -> impl Strategy<Value = WeatherReport> {
+        report().prop_map(|report| WeatherReport {
+            wind_speed: report.wind_speed.map(|v| v % 1100),
+            wind_gust: report.wind_gust.map(|v| v % 1100),
+            temperature: report.temperature.map(|v| v % 150),
+            rain_1h: report.rain_1h.map(|v| v % 1100),
+            rain_24h: report.rain_24h.map(|v| v % 1100),
+            rain_midnight: report.rain_midnight.map(|v| v % 1100),
+            luminosity: report.luminosity.map(|v| v % 2200),
+            snow: report.snow.map(|v| v % 1100),
+            raw_rain: report.raw_rain.map(|v| v % 1100),
+            ..report
+        })
+    }
+
+    fn what_fits(report: &WeatherReport) -> WeatherReport {
+        let three_digits = |value: Option<u16>| value.filter(|v| *v <= 999);
+        WeatherReport {
+            wind_dir: report.wind_dir.map(|degrees| degrees.min(360)),
+            wind_speed: three_digits(report.wind_speed),
+            wind_gust: three_digits(report.wind_gust),
+            temperature: report.temperature.filter(|v| (-99..=999).contains(v)),
+            rain_1h: three_digits(report.rain_1h),
+            rain_24h: three_digits(report.rain_24h),
+            rain_midnight: three_digits(report.rain_midnight),
+            humidity: report.humidity,
+            pressure: report.pressure.filter(|v| *v <= 99_999),
+            luminosity: report.luminosity.filter(|v| *v <= 1999),
+            snow: three_digits(report.snow),
+            raw_rain: three_digits(report.raw_rain),
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+
+        #[test]
+        fn a_report_is_read_back_as_what_of_it_fits(
+            report in prop_oneof![report(), small_report()],
+        ) {
+            let fits = what_fits(&report);
+            let fields = format_wx_fields(&report);
+            prop_assert_eq!(parse_weather_fields(fields.as_bytes()).ok(), Some(fits.clone()));
+
+            let at: jiff::Timestamp = "2026-06-15T12:30:59Z".parse().unwrap();
+            let positionless = format_positionless_wx(&report, at);
+            prop_assert_eq!(
+                parse_aprs_payload(b"APRS", positionless.as_bytes()).ok(),
+                Some(Payload::Weather { pos: None, symbol: None, report: fits })
+            );
+        }
     }
 }
