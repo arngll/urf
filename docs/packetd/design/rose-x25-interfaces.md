@@ -263,6 +263,65 @@ from what follows.  Nothing yet marks where the old link's packets end:
 one that the link gives twice, or that was still waiting to be sent, is
 read as the new link's (urf-knn.68.655).
 
+**Proposal: a link that starts over always begins the interface again
+(urf-knn.68.655).**  This waits for the owner's approval, and nothing of
+it is built.
+
+Today ROSE begins again only when the link was let go with DISC and
+asked for anew.  When a SABM or SABME arrives on a link that is up, or
+this node sends one after an FRMR, the link gives the neighbor again
+what it had not acknowledged, and ROSE changes nothing.  If the neighbor
+had taken those packets and only the acknowledgments were lost, it is
+given them twice.  A second RESTART REQUEST looks like a new one, so the
+end that receives it clears its calls and becomes the DCE, and the other
+end may already be the DCE.  Both ends then give way when two calls
+collide, and neither call stands until the link is next restarted.
+
+The proposal is that ROSE treats every link that starts over as it now
+treats one that was let go.  The calls on the neighbor are lost, and
+ROSE asks for a restart at once.  Nothing it wrote for the old link goes
+on the new one, whether it was sent and not acknowledged or was still
+waiting to be sent.  X.25 4.6.1 asks for the packet layer to be told of
+any recovery that may have lost or duplicated data, and 4.6.2 names the
+reset of the data link layer among the conditions that a network may
+take for out of order.
+
+The link drops what ROSE wrote by closing ROSE's end of it, as it does
+for any user that leaves, and ROSE takes a new end before it asks for
+the restart.  An end then belongs to one link only.  A packet that ROSE
+writes before it has read that the link started over goes to the closed
+end and is lost with the rest, so the time between the two needs no rule
+of its own.  The tap already has the start of the new link in its place
+among the frames that arrive.  NET/ROM and FlexNet keep their present
+handling, and what they wrote still goes again.
+
+The cost is that an AX.25 reset ends the ROSE calls through that
+neighbor, where most of them now survive it.  A narrower rule would keep
+them: begin again only if a restart packet of ours was unacknowledged
+when the link started over.  It is enough between two packetd nodes, but
+not beside Linux, which sends its own unacknowledged frames again after
+a reset and does not tell its ROSE layer.  Its old RESTART REQUEST then
+reaches a node that has nothing of its own outstanding, and makes it the
+DCE beside a DCE.
+
+The three rules were tried in a copy of `rose_restart.tla` in which a
+packet can be delivered and not yet acknowledged, and a reset sends such
+packets again.  Each row was run with up to four RESTART REQUESTs from
+each end and two links that start over.  The Linux column is for a Linux
+node at the lower address, with `dce_when_restarts_cross` set for it
+here, and for one at the higher address without the option.
+
+| When the link starts over | Two packetd nodes | packetd and Linux |
+|---|---|---|
+| What is unacknowledged goes again, as built | both can be the DCE | both can be the DCE |
+| ROSE begins again if its restart was not settled | the roles differ | both can be the DCE |
+| ROSE always begins again | the roles differ | the roles differ |
+
+If this is approved, `rose_restart.tla` gains the unacknowledged packets
+and the reset, with a configuration for each of the first two rows that
+fails, and "The users of a link" in ax25-netrom-architecture.md says that
+ROSE, like text, loses what it had on the air.
+
 ## A switched call
 
 A CALL REQUEST for another node is answered as any call is, and held
