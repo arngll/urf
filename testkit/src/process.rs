@@ -194,6 +194,9 @@ impl ChildGuard {
     pub fn comes_up(&mut self, saying: &str) {
         loop {
             let ended = self.try_wait();
+            if ended.is_some() {
+                self.read_to_the_end();
+            }
             let text = self.output_so_far();
             if text.contains(saying) {
                 return;
@@ -202,6 +205,12 @@ impl ChildGuard {
                 panic!("{} ended ({status}) before it said {saying:?}:\n{text}", self.name);
             }
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn read_to_the_end(&mut self) {
+        for reader in self.readers.drain(..) {
+            reader.join().ok();
         }
     }
 
@@ -250,9 +259,7 @@ impl ChildGuard {
                 None if Instant::now() >= deadline => {
                     child.kill().ok();
                     child.wait().ok();
-                    for reader in self.readers.drain(..) {
-                        reader.join().ok();
-                    }
+                    self.read_to_the_end();
                     panic!(
                         "{} did not exit within {timeout:?}; stdout: {} stderr: {}",
                         self.name,
@@ -263,9 +270,7 @@ impl ChildGuard {
                 None => std::thread::sleep(Duration::from_millis(20)),
             }
         };
-        for reader in self.readers.drain(..) {
-            reader.join().ok();
-        }
+        self.read_to_the_end();
         Output { status, stdout: self.told().into_bytes(), stderr: self.said().into_bytes() }
     }
 }
