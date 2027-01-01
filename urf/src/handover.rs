@@ -92,6 +92,7 @@ fn receive_part(socket: BorrowedFd<'_>, into: &mut [u8]) -> io::Result<Part> {
 }
 
 pub fn stream(connection: OwnedFd) -> io::Result<UnixStream> {
+    rustix::net::sockopt::socket_type(&connection)?;
     let connection = std::os::unix::net::UnixStream::from(connection);
     connection.set_nonblocking(true)?;
     UnixStream::from_std(connection)

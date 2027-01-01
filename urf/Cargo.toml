@@ -104,6 +104,7 @@ hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 kdl = { workspace = true, optional = true }
+libc.workspace = true
 log = { workspace = true, optional = true }
 num_enum.workspace = true
 opentelemetry = { workspace = true, optional = true }
@@ -133,9 +134,6 @@ tracing-subscriber = { workspace = true, optional = true }
 urf-protocol.workspace = true
 winnow.workspace = true
 station-api = { workspace = true, optional = true }
-
-[target.'cfg(any(target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
-libc.workspace = true
 
 [target.'cfg(urf_loom)'.dependencies]
 loom = "0.7.2"

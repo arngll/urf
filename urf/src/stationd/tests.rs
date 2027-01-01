@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixListener;
 use std::process::Command;
 
@@ -21,6 +22,16 @@ fn a_program_that_does_not_exist_is_an_error_when_descriptor_3_was_free() {
     super::pass(socket, &mut command).unwrap();
     let error = command.spawn().unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[test]
+fn only_an_open_socket_passes_for_an_inherited_one() {
+    let checked = |number| super::descriptors::check(number).map_err(|why| why.raw_os_error());
+    let (socket, _far_end) = std::os::unix::net::UnixStream::pair().unwrap();
+    assert_eq!(checked(socket.as_raw_fd()), Ok(()));
+    let file = std::fs::File::open("/dev/null").unwrap();
+    assert_eq!(checked(file.as_raw_fd()), Err(Some(libc::ENOTSOCK)));
+    assert_eq!(checked(-1), Err(Some(libc::EBADF)));
 }
 
 fn stationd_on(dir: &tempfile::TempDir, router: Router) -> (Address, Listening) {

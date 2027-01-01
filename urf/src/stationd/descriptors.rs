@@ -2,7 +2,6 @@
 
 use std::mem::ManuallyDrop;
 use std::os::fd::{AsFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::FileTypeExt;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
@@ -18,10 +17,23 @@ struct Passed {
 }
 
 pub(crate) fn check(number: i32) -> std::io::Result<()> {
-    if std::fs::metadata(format!("/dev/fd/{number}"))?.file_type().is_socket() {
-        Ok(())
-    } else {
-        Err(rustix::io::Errno::NOTSOCK.into())
+    let mut kind: libc::c_int = 0;
+    let mut length = size_of_val(&kind) as libc::socklen_t;
+    // SAFETY: `SO_TYPE` gives an `int`. `kind` is one, and `length` says how
+    // large it is. The kernel answers with an error if `number` is not open or
+    // is not a socket.
+    let read = unsafe {
+        libc::getsockopt(
+            number,
+            libc::SOL_SOCKET,
+            libc::SO_TYPE,
+            (&raw mut kind).cast(),
+            &raw mut length,
+        )
+    };
+    match read {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
     }
 }
 
