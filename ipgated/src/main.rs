@@ -14,7 +14,10 @@ mod interface;
 mod ip;
 mod lines;
 mod netrom;
-#[cfg(all(test, any(target_os = "freebsd", target_os = "linux", target_os = "openbsd")))]
+#[cfg(all(
+    test,
+    any(target_os = "freebsd", target_os = "linux", target_os = "netbsd", target_os = "openbsd")
+))]
 mod operator;
 mod resolve;
 mod rose;
@@ -50,6 +53,7 @@ fn main() -> anyhow::Result<()> {
 #[cfg(any(
     target_os = "linux",
     target_os = "freebsd",
+    target_os = "netbsd",
     target_os = "openbsd",
     target_os = "macos",
     target_os = "illumos"
@@ -71,6 +75,7 @@ async fn open(name: &Name, kind: device::Kind) -> anyhow::Result<Linux> {
 
 #[cfg(any(
     target_os = "freebsd",
+    target_os = "netbsd",
     target_os = "openbsd",
     target_os = "macos",
     target_os = "illumos"
@@ -80,6 +85,7 @@ type Route =
 
 #[cfg(any(
     target_os = "freebsd",
+    target_os = "netbsd",
     target_os = "openbsd",
     target_os = "macos",
     target_os = "illumos"
@@ -95,6 +101,7 @@ async fn open(name: &Name, kind: device::Kind) -> anyhow::Result<Route> {
 #[cfg(any(
     target_os = "linux",
     target_os = "freebsd",
+    target_os = "netbsd",
     target_os = "openbsd",
     target_os = "macos",
     target_os = "illumos"
@@ -130,6 +137,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
 #[cfg(not(any(
     target_os = "linux",
     target_os = "freebsd",
+    target_os = "netbsd",
     target_os = "openbsd",
     target_os = "macos",
     target_os = "illumos"

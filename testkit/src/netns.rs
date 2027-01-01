@@ -30,6 +30,14 @@ fn own_network() -> Command {
     jail
 }
 
+#[cfg(target_os = "netbsd")]
+fn own_network() -> Command {
+    panic!(
+        "NetBSD gives no process a network of its own; set {INSIDE}=1 and run one test at a time \
+         on a machine whose network the tests may change"
+    )
+}
+
 #[cfg(target_os = "openbsd")]
 fn own_network() -> Command {
     const IN_A_ROUTING_DOMAIN: &str = "ifconfig lo9 destroy 2>/dev/null; ifconfig lo9 create rdomain 9 && exec route -T 9 exec \"$@\"";

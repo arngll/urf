@@ -1062,7 +1062,8 @@ async fn an_answered_call_from_a_host_is_its_circuit() {
     recorder.rose_circuits_as(Some(rose_established()));
     recorder.rose_rings(0, rose_caller("2403110200"));
     until(|| (recorder.answers().len() == 1).then_some(())).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    recorder.send_on(0, packet(HERE));
+    assert_eq!(written(&running.kernel).await, vec![packet(HERE)]);
     running.kernel.sends(packet(ROSE_HOST));
     until(|| (recorder.written(0) == [packet(ROSE_HOST)]).then_some(())).await;
     assert_eq!(recorder.rose_connects(), vec![]);
@@ -1694,7 +1695,9 @@ async fn a_datagram_whose_fragments_do_not_all_arrive_is_counted_after_sixty_sec
     let frames =
         crate::sixlowpan::fragment::cut(&reply, ham("N6DRC"), to_station("KZ2X"), 128, 7).unwrap();
     recorder.arngll_hears(0, heard_under(6, "N6DRC", Bytes::from(frames[0].clone())));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let whole = Bytes::from(crate::ip::ipv6::write(n6drc6(), here6(), 64, 58, &[129, 0, 0, 0]));
+    recorder.arngll_hears(0, heard_under(5, "N6DRC", whole.clone()));
+    assert_eq!(written(&running.kernel).await, vec![whole]);
     assert_eq!(running.handle.counts().await, Some(Counts::default()));
     running.clock.step(Duration::from_secs(60));
     counted(&running.handle, Counts { lost: 1, ..Counts::default() }).await;

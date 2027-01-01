@@ -18,7 +18,7 @@ use crate::fib;
 
 const LINK_LOCAL_PREFIX: u8 = 64;
 const LINK_LOCAL_MASK: Ipv6Addr = Ipv6Addr::from_bits(u128::MAX << (128 - LINK_LOCAL_PREFIX));
-#[cfg(any(target_os = "freebsd", target_os = "illumos"))]
+#[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "illumos"))]
 const RETRANS_MS: u32 = 5000;
 const MESSAGE: usize = 4096;
 
@@ -31,10 +31,17 @@ const RTM_ADD: u8 = 0x1;
 const RTM_DELETE: u8 = 0x2;
 const RTM_CHANGE: u8 = 0x3;
 const RTM_GET: u8 = 0x4;
+#[cfg(not(target_os = "netbsd"))]
 const RTM_NEWADDR: u8 = 0xc;
+#[cfg(not(target_os = "netbsd"))]
 const RTM_DELADDR: u8 = 0xd;
+#[cfg(target_os = "netbsd")]
+const RTM_NEWADDR: u8 = 0x16;
+#[cfg(target_os = "netbsd")]
+const RTM_DELADDR: u8 = 0x17;
 const RTA_DST: i32 = 0x1;
 const RTA_GATEWAY: i32 = 0x2;
+const RTF_UP: i32 = 0x1;
 const RTF_GATEWAY: i32 = 0x2;
 
 const SOCKADDR_IN: usize = 16;
@@ -53,6 +60,18 @@ mod rtm {
     pub(super) const HEADER: usize = 32 + 15 * size_of::<libc::c_ulong>();
     pub(super) const HDRLEN: Option<usize> = None;
     pub(super) const ALIGN: usize = size_of::<libc::c_long>();
+}
+
+#[cfg(target_os = "netbsd")]
+mod rtm {
+    pub(super) const VERSION: u8 = 4;
+    pub(super) const FLAGS: usize = 8;
+    pub(super) const PID: usize = 16;
+    pub(super) const SEQ: usize = 20;
+    pub(super) const ERRNO: usize = 24;
+    pub(super) const HEADER: usize = 120;
+    pub(super) const HDRLEN: Option<usize> = None;
+    pub(super) const ALIGN: usize = size_of::<u64>();
 }
 
 #[cfg(target_os = "openbsd")]
@@ -184,7 +203,7 @@ struct Request<T> {
 const PARAMETER_MASK: u32 = 0x1fff;
 #[cfg(target_os = "illumos")]
 const PARAMETER_MASK: u32 = 0xff;
-#[cfg(any(target_os = "freebsd", target_os = "illumos"))]
+#[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "illumos"))]
 const IOC_OUT: u32 = 0x4000_0000;
 const IOC_IN: u32 = 0x8000_0000;
 
@@ -197,7 +216,7 @@ const unsafe fn iow<T>(group: u8, number: u8) -> Request<T> {
     Request { number: ioc(IOC_IN, group, number, size_of::<T>()), argument: PhantomData }
 }
 
-#[cfg(any(target_os = "freebsd", target_os = "illumos"))]
+#[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "illumos"))]
 const unsafe fn iowr<T>(group: u8, number: u8) -> Request<T> {
     Request { number: ioc(IOC_IN | IOC_OUT, group, number, size_of::<T>()), argument: PhantomData }
 }
@@ -361,6 +380,7 @@ fn request(destination: IpAddr, index: u32, asked: Asked) -> Vec<u8> {
     }
     #[cfg(target_os = "openbsd")]
     put(&mut message, rtm::TABLE, &routing_table().to_ne_bytes());
+    put(&mut message, rtm::FLAGS, &RTF_UP.to_ne_bytes());
     put(&mut message, ADDRS, &RTA_DST.to_ne_bytes());
     put(&mut message, rtm::PID, &asked.pid.to_ne_bytes());
     put(&mut message, rtm::SEQ, &asked.seq.to_ne_bytes());
@@ -612,7 +632,7 @@ mod link_local {
 
     const INFINITE: u32 = u32::MAX;
 
-    #[cfg(any(target_os = "freebsd", target_os = "openbsd"))]
+    #[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
     const IFREQ_UNION: usize = 272;
     #[cfg(target_os = "macos")]
     const IFREQ_UNION: usize = size_of::<libc::in6_ifreq>() - libc::IFNAMSIZ;
@@ -648,6 +668,10 @@ mod link_local {
     // SAFETY: The request takes a pointer to the system's structure that
     // `Aliasreq` is laid out as.
     const SIOCAIFADDR_IN6: Request<Aliasreq> = unsafe { iow::<Aliasreq>(b'i', 27) };
+    #[cfg(target_os = "netbsd")]
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Aliasreq` is laid out as.
+    const SIOCAIFADDR_IN6: Request<Aliasreq> = unsafe { iow::<Aliasreq>(b'i', 107) };
     #[cfg(any(target_os = "openbsd", target_os = "macos"))]
     // SAFETY: The request takes a pointer to the system's structure that
     // `Aliasreq` is laid out as.
@@ -678,7 +702,7 @@ mod link_local {
     }
 }
 
-#[cfg(target_os = "freebsd")]
+#[cfg(any(target_os = "freebsd", target_os = "netbsd"))]
 mod nd6 {
     use std::io;
     use std::os::fd::OwnedFd;
@@ -687,6 +711,7 @@ mod nd6 {
 
     pub(super) const AUTO_LINKLOCAL: u32 = 0x20;
 
+    #[cfg(target_os = "freebsd")]
     #[repr(C)]
     struct Info {
         linkmtu: u32,
@@ -703,18 +728,36 @@ mod nd6 {
         randomid: [u8; 8],
     }
 
+    #[cfg(target_os = "netbsd")]
+    #[repr(C)]
+    struct Info {
+        chlim: u8,
+        basereachable: u32,
+        retrans: u32,
+        flags: u32,
+    }
+
     #[repr(C)]
     struct Ndireq {
         name: [libc::c_char; libc::IFNAMSIZ],
         info: Info,
     }
 
+    #[cfg(target_os = "freebsd")]
+    const GET: u8 = 108;
+    #[cfg(target_os = "freebsd")]
+    const SET: u8 = 109;
+    #[cfg(target_os = "netbsd")]
+    const GET: u8 = 113;
+    #[cfg(target_os = "netbsd")]
+    const SET: u8 = 114;
+
     // SAFETY: The request takes a pointer to the system's structure that
     // `Ndireq` is laid out as.
-    const SIOCGIFINFO_IN6: Request<Ndireq> = unsafe { iowr::<Ndireq>(b'i', 108) };
+    const SIOCGIFINFO_IN6: Request<Ndireq> = unsafe { iowr::<Ndireq>(b'i', GET) };
     // SAFETY: The request takes a pointer to the system's structure that
     // `Ndireq` is laid out as.
-    const SIOCSIFINFO_IN6: Request<Ndireq> = unsafe { iowr::<Ndireq>(b'i', 109) };
+    const SIOCSIFINFO_IN6: Request<Ndireq> = unsafe { iowr::<Ndireq>(b'i', SET) };
 
     pub(super) fn flags(control: &OwnedFd, name: &str) -> io::Result<u32> {
         // SAFETY: `Ndireq` holds only integers and arrays of integers, and all
@@ -736,7 +779,7 @@ mod nd6 {
     }
 }
 
-#[cfg(target_os = "freebsd")]
+#[cfg(any(target_os = "freebsd", target_os = "netbsd"))]
 mod generation {
     use std::io;
 
@@ -749,7 +792,7 @@ mod generation {
     }
 }
 
-#[cfg(target_os = "freebsd")]
+#[cfg(any(target_os = "freebsd", target_os = "netbsd"))]
 mod neighbors {
     use std::io;
 

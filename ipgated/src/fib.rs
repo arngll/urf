@@ -8,6 +8,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 pub(crate) mod linux;
 #[cfg(any(
     target_os = "freebsd",
+    target_os = "netbsd",
     target_os = "openbsd",
     target_os = "macos",
     target_os = "illumos"
@@ -106,9 +107,9 @@ impl<K: Kernel> Fib<K> {
     }
 
     pub(crate) fn changed(&mut self, change: Change) {
-        match change {
-            Change::Routes => self.next_hops.clear(),
-            Change::Addresses => self.addresses = None,
+        self.addresses = None;
+        if change == Change::Routes {
+            self.next_hops.clear();
         }
     }
 
@@ -121,5 +122,8 @@ impl<K: Kernel> Fib<K> {
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, any(target_os = "freebsd", target_os = "linux", target_os = "openbsd")))]
+#[cfg(all(
+    test,
+    any(target_os = "freebsd", target_os = "linux", target_os = "netbsd", target_os = "openbsd")
+))]
 mod kernel_tests;

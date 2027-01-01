@@ -10,7 +10,7 @@ use super::{Kind, Mtu, builder};
 pub(super) type Opened = AsyncDevice;
 
 pub(super) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Opened> {
-    let device = builder(name, mtu, kind).build_async().map_err(other_kind)?;
+    let device = builder(name, kind).mtu(mtu.get()).build_async().map_err(other_kind)?;
     device.persist()?;
     Ok(device)
 }

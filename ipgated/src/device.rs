@@ -53,9 +53,14 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux as system;
 
-#[cfg(not(any(target_os = "freebsd", target_os = "illumos", target_os = "linux")))]
+#[cfg(target_os = "netbsd")]
+mod netbsd;
+#[cfg(target_os = "netbsd")]
+use netbsd as system;
+
+#[cfg(any(target_os = "macos", target_os = "openbsd"))]
 mod other;
-#[cfg(not(any(target_os = "freebsd", target_os = "illumos", target_os = "linux")))]
+#[cfg(any(target_os = "macos", target_os = "openbsd"))]
 use other as system;
 
 pub(crate) struct Tun(system::Opened);
@@ -67,12 +72,9 @@ impl Tun {
 }
 
 #[cfg(not(any(target_os = "freebsd", target_os = "illumos")))]
-fn builder(name: &Name, mtu: Mtu, kind: Kind) -> tun_rs::DeviceBuilder {
-    let builder = tun_rs::DeviceBuilder::new()
-        .name(name.as_str())
-        .mtu(mtu.get())
-        .enable(true)
-        .packet_information(false);
+fn builder(name: &Name, kind: Kind) -> tun_rs::DeviceBuilder {
+    let builder =
+        tun_rs::DeviceBuilder::new().name(name.as_str()).enable(true).packet_information(false);
     match kind {
         Kind::Tun => builder,
         Kind::Tap(address) => builder.layer(tun_rs::Layer::L2).mac_addr(address.0),
@@ -217,5 +219,8 @@ impl Kernel {
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, any(target_os = "freebsd", target_os = "linux", target_os = "openbsd")))]
+#[cfg(all(
+    test,
+    any(target_os = "freebsd", target_os = "linux", target_os = "netbsd", target_os = "openbsd")
+))]
 mod kernel_tests;

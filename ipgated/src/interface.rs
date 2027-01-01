@@ -445,7 +445,6 @@ where
         tracing::warn!("{}: the kernel no longer says when routes change", self.name);
         self.changes = None;
         self.fib.changed(Change::Routes);
-        self.fib.changed(Change::Addresses);
     }
 
     async fn arngll(&mut self, handle: urf::packet::Handle, config: config::Arngll) {

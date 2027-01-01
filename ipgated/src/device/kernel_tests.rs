@@ -38,7 +38,8 @@ async fn a_tun_device_is_made_its_mtu_is_set_and_it_carries_packets() {
     }
     let name = Name::parse(TUN).unwrap();
     let device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun).unwrap();
-    assert_eq!(operator::mtu(TUN), "256");
+    let least = if cfg!(target_os = "netbsd") { "576" } else { "256" };
+    assert_eq!(operator::mtu(TUN), least);
     operator::add_address(TUN, "44.0.0.1/24");
 
     let socket = UdpSocket::bind("44.0.0.1:0").unwrap();

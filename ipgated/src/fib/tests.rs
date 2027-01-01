@@ -73,12 +73,15 @@ async fn a_next_hop_is_asked_once_and_kept() {
 }
 
 #[tokio::test]
-async fn a_route_change_forgets_every_next_hop() {
+async fn a_route_change_forgets_every_next_hop_and_the_addresses() {
     let mut fib = fib();
     fib.next_hop(FAR).await.unwrap();
+    fib.addresses().await.unwrap();
     fib.changed(Change::Routes);
     fib.next_hop(FAR).await.unwrap();
+    fib.addresses().await.unwrap();
     assert_eq!(*fib.kernel().asked.next_hops.lock().unwrap(), [FAR, FAR]);
+    assert_eq!(*fib.kernel().asked.addresses.lock().unwrap(), 2);
 }
 
 #[tokio::test]

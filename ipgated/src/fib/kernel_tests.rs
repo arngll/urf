@@ -41,6 +41,32 @@ async fn the_kernel_says_the_next_hop_and_the_devices_addresses() {
     assert_eq!(fib.next_hop(FAR).await.unwrap(), near);
 }
 
+async fn ipv4_addresses<K: Kernel>(fib: &mut Fib<K>) -> Vec<Address> {
+    let addresses = fib.addresses().await.unwrap();
+    addresses.into_iter().filter(|ours| ours.address.is_ipv4()).collect()
+}
+
+#[tokio::test]
+#[ignore = "makes a TUN device in a network of its own; tools/interop.sh runs it"]
+async fn an_address_that_the_operator_gives_the_device_later_is_seen() {
+    if !testkit::netns::inside() {
+        return;
+    }
+    let name = Name::parse(TUN).unwrap();
+    let _device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun).unwrap();
+    let (kernel, mut changes) = kernel(&name).await;
+    let mut fib = Fib::new(kernel);
+    assert_eq!(ipv4_addresses(&mut fib).await, []);
+    operator::add_address(TUN, "44.0.0.1/24");
+    let seen = async {
+        while ipv4_addresses(&mut fib).await.is_empty() {
+            fib.changed(changes.next().await.unwrap());
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), seen).await.expect("seen in time");
+    assert_eq!(ipv4_addresses(&mut fib).await, [here()]);
+}
+
 #[tokio::test]
 #[ignore = "makes a TUN device in a network of its own; tools/interop.sh runs it"]
 async fn the_kernel_says_an_ipv6_next_hop_and_the_devices_ipv6_addresses() {
@@ -130,7 +156,7 @@ async fn the_kernel_keeps_packet_radios_neighbor_times_for_the_device() {
     assert_eq!(kept("ipv6"), ["5000", "3", "3", "1"]);
 }
 
-#[cfg(target_os = "freebsd")]
+#[cfg(any(target_os = "freebsd", target_os = "netbsd"))]
 #[tokio::test]
 #[ignore = "makes a TAP device in a network of its own; tools/interop.sh runs it"]
 async fn the_kernel_keeps_packet_radios_neighbor_time_for_the_device() {

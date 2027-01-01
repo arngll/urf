@@ -15,7 +15,12 @@ pub mod linbpq;
 pub mod logs;
 #[cfg(feature = "services")]
 pub mod messagesd;
-#[cfg(any(target_os = "freebsd", target_os = "linux", target_os = "openbsd"))]
+#[cfg(any(
+    target_os = "freebsd",
+    target_os = "linux",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
 pub mod netns;
 pub mod packetd;
 pub mod ports;
