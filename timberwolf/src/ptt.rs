@@ -16,6 +16,7 @@ use libc::c_int;
 use linux_embedded_hal::CdevPin;
 use linux_embedded_hal::gpio_cdev::{Chip, LineRequestFlags};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock};
+use rustix::io::Errno;
 use rustix::ioctl::{Opcode, Setter, ioctl};
 use rustix::termios::{
     ControlModes, OptionalActions, ioctl_tiocexcl, ioctl_tiocnxcl, speed, tcgetattr, tcsetattr,
@@ -52,11 +53,14 @@ pub(crate) struct PortSettings {
     pub(crate) hardware_flow_control: bool,
 }
 
-const BAUD_THAT_KEEPS_LINES_DOWN_AT_NEXT_OPEN: u32 = speed::B0;
+#[cfg(target_os = "linux")]
+const PTT_BAUD: u32 = speed::B0;
+#[cfg(not(target_os = "linux"))]
+const PTT_BAUD: u32 = speed::B9600;
 
 const PTT_SETTINGS: PortSettings = PortSettings {
-    input_baud: BAUD_THAT_KEEPS_LINES_DOWN_AT_NEXT_OPEN,
-    output_baud: BAUD_THAT_KEEPS_LINES_DOWN_AT_NEXT_OPEN,
+    input_baud: PTT_BAUD,
+    output_baud: PTT_BAUD,
     lowers_lines_on_close: true,
     ignores_modem_lines: true,
     hardware_flow_control: false,
@@ -114,7 +118,9 @@ impl SerialPtt {
     fn open_unkeyed(&mut self) -> Result<Box<dyn SerialPort>> {
         let mut port = (self.open)(&self.path)?;
         let cleared = port.clear_lines();
-        let claimed = claim(port.as_mut());
+        let claimed = port.claim(PTT_SETTINGS);
+        let cleared = cleared.and(port.clear_lines());
+        let claimed = claimed.and_then(|()| check_settings(port.as_mut()));
         match (cleared, claimed) {
             (Ok(()), Ok(())) => Ok(port),
             (Ok(()), Err(error)) => Err(error),
@@ -166,8 +172,7 @@ impl SerialPtt {
     }
 }
 
-fn claim(port: &mut dyn SerialPort) -> Result<()> {
-    port.claim(PTT_SETTINGS)?;
+fn check_settings(port: &mut dyn SerialPort) -> Result<()> {
     let settings = port.settings()?;
     ensure!(
         settings == PTT_SETTINGS,
@@ -255,8 +260,10 @@ impl SerialPort for SerialLinePtt {
 
     fn claim(&mut self, settings: PortSettings) -> Result<()> {
         ioctl_tiocexcl(&self.port).context("taking exclusive use of the serial port")?;
-        flock(&self.port, FlockOperation::NonBlockingLockExclusive)
-            .context("locking the serial port")?;
+        match flock(&self.port, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) | Err(Errno::OPNOTSUPP) => {}
+            Err(error) => return Err(error).context("locking the serial port"),
+        }
         let mut termios = tcgetattr(&self.port).context("reading the serial port's settings")?;
         termios.make_raw();
         termios

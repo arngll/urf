@@ -39,6 +39,7 @@ struct Usb {
     times_unplugged: usize,
     keyed: bool,
     settings: Option<PortSettings>,
+    settings_raise_lines: bool,
     reads_back: Option<PortSettings>,
     opened: Vec<PathBuf>,
     calls: Vec<Call>,
@@ -123,7 +124,9 @@ impl SerialPort for FakePort {
     }
 
     fn claim(&mut self, settings: PortSettings) -> Result<()> {
-        self.call(Call::Claimed(settings))?.settings = Some(settings);
+        let mut usb = self.call(Call::Claimed(settings))?;
+        usb.settings = Some(settings);
+        usb.keyed |= usb.settings_raise_lines;
         Ok(())
     }
 
@@ -210,22 +213,35 @@ fn a_port_that_does_not_lower_its_lines_on_close_is_refused_and_left_unkeyed() {
         SerialPtt::open("vhf", Path::new("/dev/ttyVHF0"), move |path| opened_by.open(path));
     assert_eq!(
         opened.err().unwrap().to_string(),
-        "the serial port did not take the settings that PTT needs: it has PortSettings { \
-         input_baud: 0, output_baud: 0, lowers_lines_on_close: false, ignores_modem_lines: true, hardware_flow_control: false }"
+        format!(
+            "the serial port did not take the settings that PTT needs: it has PortSettings {{ \
+             input_baud: {BAUD}, output_baud: {BAUD}, lowers_lines_on_close: false, \
+             ignores_modem_lines: true, hardware_flow_control: false }}"
+        )
     );
     assert!(!interface.is_keyed());
 }
 
+#[cfg(target_os = "linux")]
+const BAUD: u32 = 0;
+#[cfg(not(target_os = "linux"))]
+const BAUD: u32 = 9600;
+
 const LINES_KEPT_DOWN: PortSettings = PortSettings {
-    input_baud: 0,
-    output_baud: 0,
+    input_baud: BAUD,
+    output_baud: BAUD,
     lowers_lines_on_close: true,
     ignores_modem_lines: true,
     hardware_flow_control: false,
 };
 
-const OPENED_UNKEYED: [Call; 4] =
-    [Call::Opened, Call::LinesCleared, Call::Claimed(LINES_KEPT_DOWN), Call::ReadBack];
+const OPENED_UNKEYED: [Call; 5] = [
+    Call::Opened,
+    Call::LinesCleared,
+    Call::Claimed(LINES_KEPT_DOWN),
+    Call::LinesCleared,
+    Call::ReadBack,
+];
 
 #[test]
 fn opening_a_port_clears_its_lines_before_anything_else() {
@@ -235,7 +251,33 @@ fn opening_a_port_clears_its_lines_before_anything_else() {
 }
 
 #[test]
-fn opening_a_port_that_is_at_baud_0_already_clears_its_lines_all_the_same() {
+fn a_port_whose_lines_rise_with_its_settings_is_left_unkeyed() {
+    let interface = Interface::default();
+    interface.usb().settings_raise_lines = true;
+    let mut ptt = interface.ptt();
+    assert!(!interface.is_keyed());
+    interface.unplug();
+    interface.plug_in();
+    ptt.key().unwrap_err();
+    ptt.key().unwrap();
+    ptt.unkey().unwrap();
+    assert!(!interface.is_keyed());
+}
+
+#[test]
+fn a_port_whose_lines_rise_with_settings_it_does_not_keep_is_refused_and_left_unkeyed() {
+    let interface = Interface::default();
+    interface.usb().settings_raise_lines = true;
+    interface.usb().reads_back = Some(PortSettings { output_baud: 1200, ..LINES_KEPT_DOWN });
+    let opened_by = interface.clone();
+    SerialPtt::open("vhf", Path::new("/dev/ttyVHF0"), move |path| opened_by.open(path))
+        .err()
+        .unwrap();
+    assert!(!interface.is_keyed());
+}
+
+#[test]
+fn opening_a_port_that_has_its_settings_already_clears_its_lines_all_the_same() {
     let interface = Interface::default();
     interface.usb().settings = Some(LINES_KEPT_DOWN);
     let _ptt = interface.ptt();
@@ -251,22 +293,23 @@ fn a_port_opened_again_is_opened_as_the_first_time_and_then_keyed() {
     ptt.key().unwrap_err();
     interface.usb().calls.clear();
     ptt.key().unwrap();
-    let [opened, cleared, claimed, read_back] = OPENED_UNKEYED;
-    assert_eq!(interface.usb().calls, [opened, cleared, claimed, read_back, Call::Raised]);
+    assert_eq!(interface.usb().calls, [&OPENED_UNKEYED[..], &[Call::Raised]].concat());
 }
 
 #[test]
-fn a_port_that_does_not_stay_at_baud_0_is_refused_and_left_unkeyed() {
+fn a_port_that_does_not_take_its_baud_rate_is_refused_and_left_unkeyed() {
     let interface = Interface::default();
-    interface.usb().reads_back = Some(PortSettings { output_baud: 9600, ..LINES_KEPT_DOWN });
+    interface.usb().reads_back = Some(PortSettings { output_baud: 1200, ..LINES_KEPT_DOWN });
     let opened_by = interface.clone();
     let opened =
         SerialPtt::open("vhf", Path::new("/dev/ttyVHF0"), move |path| opened_by.open(path));
     assert_eq!(
         opened.err().unwrap().to_string(),
-        "the serial port did not take the settings that PTT needs: it has PortSettings { \
-         input_baud: 0, output_baud: 9600, lowers_lines_on_close: true, \
-         ignores_modem_lines: true, hardware_flow_control: false }"
+        format!(
+            "the serial port did not take the settings that PTT needs: it has PortSettings {{ \
+             input_baud: {BAUD}, output_baud: 1200, lowers_lines_on_close: true, \
+             ignores_modem_lines: true, hardware_flow_control: false }}"
+        )
     );
     assert!(!interface.is_keyed());
 }

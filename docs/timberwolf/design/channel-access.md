@@ -370,7 +370,7 @@ applies to it.
 Linux raises RTS and DTR when a serial port is opened, so an interface whose
 PTT is one of those lines keys the radio as soon as timberwolf opens the port.
 No setting of the open call prevents this.  timberwolf does two things about
-it, and neither depends on the other.
+it on Linux, and neither depends on the other.
 
 The first call after the open clears both lines, before the port is locked or
 any setting is read.  This limits the pulse to the time between two system
@@ -415,10 +415,13 @@ timberwolf does not start.  A port that is opened again after a failure is
 opened when a transmission is about to key.  It goes through the same steps,
 and its line is raised only after them.
 
+Some systems raise the lines when a port's settings are changed, as they do at
+an open.  timberwolf therefore clears both lines a second time, in the first
+call after the one that sets the port's settings.
+
 ### Other systems
 
-timberwolf is built for Linux.  Other systems differ in what they do when a
-serial port is opened:
+Other systems differ in what they do when a serial port is opened:
 
 | System | At open | A way to keep the lines down |
 |--------|---------|------------------------------|
@@ -432,13 +435,33 @@ Clearing the lines in the first call after the open works on every one of these
 systems, and so does keying, because the calls that set RTS and DTR work at any
 baud rate.  The rate of 0 is a step for Linux only.  All of the others return
 the port to its default settings at each first open, and the CP210x drivers of
-FreeBSD, OpenBSD and DragonFly refuse a rate of 0.  In the code that step is the
-constant `BAUD_THAT_KEEPS_LINES_DOWN_AT_NEXT_OPEN`, which a port of timberwolf
-to another system would replace.  On a system that has no way to keep the lines
-down, the protections that remain are those of the first open on Linux (the
-lines are cleared by the first call after the open, and the port is opened once
-each time timberwolf runs) and an interface wired to key only when RTS is
-raised and DTR is not.
+FreeBSD, OpenBSD and DragonFly refuse a rate of 0.  On those systems timberwolf
+sets the port to 9600 baud, which every driver takes.
+
+Setting the port's settings raises the lines again on some of them.  This was
+measured at an emulated 16550 port, whose registers were watched from outside
+the system:
+
+| System | When the settings are set after the lines were cleared |
+|--------|--------------------------------------------------------|
+| FreeBSD 15.2 | Raised both lines in one run and neither in another. |
+| DragonFly BSD 6.4 | Raises DTR. |
+| illumos (OmniOS r151060) | Raises RTS and DTR. |
+| OpenBSD 8.0, NetBSD 11.1 | Leaves both down. |
+
+The second clearing lowers them on every one.  Where it is needed there are two
+short pulses at each start, one at the open and one at the settings.  On a
+system that has no way to keep the lines down, the protections that remain are
+those of the first open on Linux (each pulse lasts only until the next system
+call, and the port is opened once each time timberwolf runs) and an interface
+wired to key only when RTS is raised and DTR is not.
+
+timberwolf also locks the port with `flock`, so that a second timberwolf that
+runs as root, which the exclusive use described below does not keep out, finds
+it taken.  Serial ports on DragonFly BSD have no such locks.  timberwolf goes
+on without one there, and two that run as root can open the same port.
+
+No USB serial adapter has been tried on these systems yet.
 
 ## When the serial port that keys PTT fails
 
