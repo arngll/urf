@@ -62,6 +62,30 @@ async fn a_tun_device_is_made_its_mtu_is_set_and_it_carries_packets() {
     assert_eq!((&heard[..n], from.to_string()), (&b"ho"[..], "44.0.0.9:9".to_owned()));
 }
 
+#[tokio::test]
+#[ignore = "makes a TUN device in a network of its own; tools/interop.sh runs it"]
+async fn a_device_opens_again_after_the_process_that_had_it_was_killed() {
+    const DIES: &str = "URF_IPGATED_TEST_DIES";
+    if !testkit::netns::inside() {
+        return;
+    }
+    let open = || Tun::open(&Name::parse(TUN).unwrap(), Mtu::new(256).unwrap(), Kind::Tun);
+    if std::env::var_os(DIES).is_some() {
+        let _device = open().unwrap();
+        rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::KILL)
+            .unwrap();
+        std::future::pending::<()>().await;
+    }
+    let name = std::thread::current().name().unwrap().to_owned();
+    let killed = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([&name, "--exact", "--include-ignored"])
+        .env(DIES, "1")
+        .status()
+        .unwrap();
+    assert_eq!(std::os::unix::process::ExitStatusExt::signal(&killed), Some(9));
+    open().unwrap();
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "makes a TUN device in a network of its own; tools/interop.sh runs it"]
