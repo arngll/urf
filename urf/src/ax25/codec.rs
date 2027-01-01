@@ -443,9 +443,13 @@ impl Path {
 
     /// Whether a DAMA master sent the frame, which its source address
     /// says: a master clears the low reserved bit of its SSID byte,
-    /// where every other station sets both.
+    /// which every other station sets.
     pub fn from_dama_master(&self) -> bool {
         self.src.reserved & 0b01 == 0
+    }
+
+    pub fn marks_modulo_128(&self) -> bool {
+        self.src.reserved & 0b10 == 0
     }
 }
 

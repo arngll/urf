@@ -7842,7 +7842,10 @@ modulus.  The modulus is that of the last SABM or SABME the link sent or
 accepted.  It is recorded before that SABM or SABME goes out, or before
 the UA to the peer's does, so the table has it before the peer can send
 a frame numbered by it.  A frame that no link of ours sends or receives is read modulo
-8 and says that its modulus is not known.  What cannot be decoded is
+128 if bit 0x40 of the SSID octet of its source address is clear, which
+is how Linux marks the frames of a modulo-128 link
+(`Path::marks_modulo_128`), and it is long enough to be read so.  Any
+other is read modulo 8 and says that its modulus is not known.  What cannot be decoded is
 given as its bytes, and so is an ARNGLL frame the interface has no
 message for: a beacon, a MAC command, or an acknowledgment.  The
 stations heard are a received frame's source, each AX.25 digipeater

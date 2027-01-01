@@ -29,14 +29,17 @@ information, its protocol identifier and length follow: `pid=F0 len=12`.
 
 A link set up by `SABME` numbers its information and supervisory frames
 modulo 128, in two control octets, while a link set up by `SABM` numbers
-them modulo 8, in one.  Nothing in an information or supervisory frame
-says which.  packetd remembers it for each link, and decodes the frame
-before it sends it to those watching, so the monitor page's log, the
-heard list and each session's `LISTEN` keep no state of their own, and a
-`LISTEN` begun in the middle of a link reads it correctly.  packetd reads
-the frames of a link whose modulus it does not know modulo 8 and marks
-them so (`modulus_known`).  The numbers of such a frame are then a guess,
-and the first line ends by saying so: `RR r5 modulo 8 assumed`.
+them modulo 8, in one.  The standard gives an information or supervisory
+frame nothing that says which.  packetd remembers it for each link, and
+decodes the frame before it sends it to those watching, so the monitor
+page's log, the heard list and each session's `LISTEN` keep no state of
+their own, and a `LISTEN` begun in the middle of a link reads it
+correctly.  Of a link between two other stations packetd does not know
+the modulus, but Linux clears one of the reserved bits of its source
+address in every frame of a modulo-128 link, and packetd reads a frame
+so marked modulo 128.  It reads any other frame of such a link modulo 8
+and marks it so (`modulus_known`).  The numbers of such a frame are then
+a guess, and the first line ends by saying so: `RR r5 modulo 8 assumed`.
 
 Text is printed under the line, indented four spaces, one line per line
 of the text.  Any character that is not printable is shown as a dot.

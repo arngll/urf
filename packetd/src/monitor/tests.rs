@@ -7,7 +7,7 @@ use urf::arngll::{Group, HamAddr};
 use urf::ax25;
 use urf::station::Pattern;
 use urf::station::testing::id;
-use urf_protocol::ax25::Pid;
+use urf_protocol::ax25::{Pid, Poll, PollFinal, Seq, SupervisoryKind};
 
 use super::*;
 use crate::subscribers::Wants;
@@ -62,6 +62,84 @@ fn a_numbered_frame_is_read_by_its_links_modulus_and_says_when_that_is_not_known
         panic!("not a supervisory frame of an unknown modulus");
     };
     assert_eq!(nr.value(), 0);
+}
+
+const TO_W1AW: &[u8] = b"\xAE\x62\x82\xAE\x40\x40\xE0";
+const FROM_N7LEM: &[u8] = b"\x9C\x6E\x98\x8A\x9A\x40\x61";
+const FROM_N7LEM_MARKED_MODULO_128: &[u8] = b"\x9C\x6E\x98\x8A\x9A\x40\x21";
+const FROM_N7LEM_A_DAMA_MASTER: &[u8] = b"\x9C\x6E\x98\x8A\x9A\x40\x41";
+
+fn control_seen(source: &[u8], rest: &[u8], modulus: Option<Modulus>) -> (ControlField, bool) {
+    let raw = Bytes::from([TO_W1AW, source, rest].concat());
+    match decode(&raw, modulus) {
+        Decoded::Ax25(seen) => (seen.frame.control, seen.modulus_known),
+        other => panic!("not decoded: {other:?}"),
+    }
+}
+
+fn ready(nr: u8, modulus: Modulus) -> ControlField {
+    ControlField::S {
+        kind: SupervisoryKind::Rr,
+        nr: Seq::new(nr, modulus).unwrap(),
+        poll_final: PollFinal::Poll(Poll::NoPoll),
+    }
+}
+
+#[test]
+fn a_supervisory_frame_of_no_known_link_is_read_at_modulo_128_if_its_source_is_marked_so() {
+    let marked = control_seen(FROM_N7LEM_MARKED_MODULO_128, &[0x01, 0x06], None);
+    assert_eq!(marked, (ready(3, Modulus::Mod128), true));
+}
+
+#[test]
+fn an_information_frame_of_no_known_link_is_read_at_modulo_128_if_its_source_is_marked_so() {
+    let raw = [TO_W1AW, FROM_N7LEM_MARKED_MODULO_128, b"\x04\x07\xF0hi"].concat();
+    let Decoded::Ax25(seen) = decode(&raw.into(), None) else { panic!("not AX.25") };
+    let information = Ax25Frame {
+        src: id("N7LEM"),
+        dst: id("W1AW"),
+        via: vec![],
+        control: ControlField::I {
+            ns: Seq::new(2, Modulus::Mod128).unwrap(),
+            nr: Seq::new(3, Modulus::Mod128).unwrap(),
+            poll: Poll::Poll,
+        },
+        pid: Some(Pid::NoLayer3),
+        info: Bytes::from_static(b"hi"),
+    };
+    assert_eq!(seen, Seen { frame: information, modulus_known: true });
+}
+
+#[test]
+fn a_links_modulus_is_taken_over_the_mark_in_the_source_address() {
+    let marked = control_seen(FROM_N7LEM_MARKED_MODULO_128, &[0x61], Some(Modulus::Mod8));
+    assert_eq!(marked, (ready(3, Modulus::Mod8), true));
+}
+
+#[test]
+fn a_marked_frame_too_short_for_modulo_128_is_read_at_modulo_8_which_is_not_known() {
+    let marked = control_seen(FROM_N7LEM_MARKED_MODULO_128, &[0x61], None);
+    assert_eq!(marked, (ready(3, Modulus::Mod8), false));
+}
+
+#[test]
+fn a_marked_unnumbered_frame_has_no_modulus() {
+    let sabme =
+        ControlField::U { kind: UnnumberedKind::Sabme, poll_final: PollFinal::Poll(Poll::Poll) };
+    assert_eq!(control_seen(FROM_N7LEM_MARKED_MODULO_128, &[0x7F], None), (sabme, false));
+}
+
+#[test]
+fn a_dama_masters_mark_is_not_that_of_modulo_128() {
+    let polled = control_seen(FROM_N7LEM_A_DAMA_MASTER, &[0x61], None);
+    assert_eq!(polled, (ready(3, Modulus::Mod8), false));
+    let two_octets = control_seen(FROM_N7LEM_A_DAMA_MASTER, &[0x01, 0x06], None);
+    assert_eq!(two_octets, (ready(0, Modulus::Mod8), false));
+}
+
+#[test]
+fn an_unmarked_frame_of_no_known_link_is_read_at_modulo_8_which_is_not_known() {
+    assert_eq!(control_seen(FROM_N7LEM, &[0x61], None), (ready(3, Modulus::Mod8), false));
 }
 
 #[test]

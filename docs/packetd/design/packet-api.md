@@ -2138,9 +2138,15 @@ goes as it was written, on a circuit under that PID and on one that
 carries every PID alike.  Data that cannot be decompressed is reported
 as a `Loss`, as is a segmented packet that cannot be put back together.
 
-On a monitored frame, the modulus is absent when the provider has no
-link from which to know it.  On a raw frame it must be given for I and S
-frames, and an I frame must be a command.
+On a monitored I or S frame, the modulus is that of the provider's own
+link between the two stations.  If the provider has no such link, it
+looks at bit 0x40 of the SSID octet in the frame's source address, one
+of the two that AX.25 reserves and has every station set.  Linux clears
+that bit in every frame of a modulo-128 link, so a frame in which it is
+clear is given with modulus 128, unless it is too short to be one.  In
+every other case the modulus is absent, and the frame has been read at
+modulo 8.  On a raw frame the modulus must be given for I and S frames, and an
+I frame must be a command.
 
 A far end that has no link with this station says so with a DM, which
 ends a circuit that is up.  The reason in `Closed` then says whether the

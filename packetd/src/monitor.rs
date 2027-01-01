@@ -39,6 +39,16 @@ pub(crate) enum Event {
 }
 
 fn ax25(frame: &Addressed, modulus: Option<Modulus>) -> Option<Seen> {
+    if modulus.is_none()
+        && frame.path().marks_modulo_128()
+        && let Some(seen) = read_at(frame, Some(Modulus::Mod128))
+    {
+        return Some(seen);
+    }
+    read_at(frame, modulus)
+}
+
+fn read_at(frame: &Addressed, modulus: Option<Modulus>) -> Option<Seen> {
     let parsed = frame.clone().into_frame(modulus.unwrap_or(Modulus::Mod8)).ok()?;
     let frame = Ax25Frame::from(parsed);
     let numbered = !matches!(frame.control, ControlField::U { .. });
