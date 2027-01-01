@@ -6,17 +6,18 @@
 # module among them, and a twgpu and a
 # twmodem psk_clean whose ignored tests fail if anything runs them.
 # The fixture's tests check that PACKETD_BIN holds the built packetd and
-# that LINBPQ_BIN, JNOS2_BIN and DIREWOLF_BIN name what they should, and
-# one writes a file where PACKETD_TEST_LOGS says.  LinBPQ,
-# JNOS2 and Direwolf are stubs: found in the cache, built from a stub
-# LINBPQ_SRC or DIREWOLF_SRC, named by LINBPQ_BIN, JNOS2_BIN and
-# DIREWOLF_BIN, or missing.  No LinBPQ, JNOS2, Direwolf or packetd is
-# started.
+# that LINBPQ_BIN, JNOS2_BIN, DIREWOLF_BIN and RAX25_BIN name what they
+# should, and one writes a file where PACKETD_TEST_LOGS says.  LinBPQ,
+# JNOS2, Direwolf and rax25 are stubs: found in the cache, built from a
+# stub LINBPQ_SRC, DIREWOLF_SRC or RAX25_SRC, named by LINBPQ_BIN,
+# JNOS2_BIN and DIREWOLF_BIN, or missing.  No LinBPQ, JNOS2, Direwolf,
+# rax25 or packetd is started.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked, 1 = this
 # script failed.
 cd "$(dirname "$0")/.." || exit 1
 
 unset GIT_DIR GIT_WORK_TREE LINBPQ_BIN LINBPQ_SRC JNOS2_BIN JNOS2_SRC DIREWOLF_BIN DIREWOLF_SRC \
+  RAX25_BIN RAX25_SRC \
   LINUX_VM FIXTURE_VM PACKETD_TEST_LOGS FIXTURE_FAILS_WITH
 fixture=$(mktemp -d) || exit 1
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
@@ -176,6 +177,17 @@ mod packetd {
     }
 }
 EOF
+cat >"$f/interop/tests/rax25.rs" <<'EOF'
+mod packetd {
+    #[test]
+    fn runs_the_examples_of_rax25() {
+        let dir = std::env::var("RAX25_BIN").unwrap();
+        for program in ["async_client", "async_server", "kiss_loss_proxy"] {
+            assert!(std::path::Path::new(&dir).join(program).is_file());
+        }
+    }
+}
+EOF
 cat >"$f/interop/tests/linux.rs" <<'EOF'
 mod packetd {
     #[test]
@@ -309,6 +321,9 @@ stub_libraries() {
   for b in $ax25tools_programs; do
     install -D "$f/stubs/jnos" "$c/$ax25tools_prefix/$b" &&
       install -D "$f/stubs/jnos" "$c/$ax25tools_librax25_prefix/$b" || exit 1
+  done
+  for b in async_client async_server kiss_loss_proxy; do
+    install -D "$f/stubs/jnos" "$c/rax25-interop-8e81f8f/target/debug/examples/$b" || exit 1
   done
   install -D "$f/stubs/jnos" "$c/fpac-interop-v4.2.2-a98e2af/sbin/fpad" &&
     install -D "$f/stubs/jnos" "$c/fpac-interop-v4.2.2-librax25-$headers/sbin/fpad" || exit 1
@@ -446,6 +461,25 @@ librax25_fails=$(run librax25-fails LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/s
   FIXTURE_FAILS_WITH=librax25)
 no_librax25_fpac=$(run no-librax25-fpac LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" \
   FPAC_SRC="$f/nonexistent")
+mkdir -p "$f/stubs/rax25-src/src" "$f/stubs/rax25-src/examples" || exit 1
+printf '[package]\nname = "rax25"\nversion = "0.0.0"\nedition = "2021"\n[features]\nasync = []\n[workspace]\n' \
+  >"$f/stubs/rax25-src/Cargo.toml"
+: >"$f/stubs/rax25-src/src/lib.rs"
+for b in async_client async_server kiss_loss_proxy; do
+  echo 'fn main() {}' >"$f/stubs/rax25-src/examples/$b.rs"
+done
+(cd "$f/stubs/rax25-src" && cargo generate-lockfile --offline 2>/dev/null) &&
+  git -C "$f/stubs/rax25-src" init -q && git -C "$f/stubs/rax25-src" add . &&
+  git -C "$f/stubs/rax25-src" -c user.name=fixture -c user.email=fixture@localhost \
+    -c commit.gpgsign=false commit -qm sources &&
+  git -C "$f/stubs/rax25-src" -c tag.gpgsign=false tag 8e81f8f || exit 1
+rax25() {
+  stub_libraries "$1"
+  rm -r "$f/tmp-$1/rax25-interop-8e81f8f" || exit 1
+  run "$1" LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" RAX25_SRC="$2"
+}
+rax25_built=$(rax25 rax25-built "$f/stubs/rax25-src")
+rax25_absent=$(rax25 rax25-absent "$f/nonexistent")
 direwolf() {
   name=$1
   shift
@@ -499,6 +533,7 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   --argjson ax_librax25 "$ax_librax25" --argjson ax_no_librax25 "$ax_no_librax25" \
   --argjson both_builds "$both_builds" --argjson librax25_fails "$librax25_fails" \
   --argjson no_librax25_fpac "$no_librax25_fpac" \
+  --argjson rax25_built "$rax25_built" --argjson rax25_absent "$rax25_absent" \
   --argjson two_peers "$two_peers" --argjson fpac_only "$fpac_only" \
   --argjson no_such_peer "$no_such_peer" \
   --arg headers "$headers" \
@@ -524,6 +559,9 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   def direwolf: {status, passed: .report.tests.passed, failed: .report.tests.failed,
                  direwolf: .report.direwolf, missing: .report.missing.direwolf,
                  missing_dependency: [.report.tests.missing_dependency[]? | select(.needs == "direwolf")]};
+  def rax25: {status, passed: .report.tests.passed, failed: .report.tests.failed,
+              rax25: .report.rax25, missing: .report.missing,
+              missing_dependency: .report.tests.missing_dependency};
   def two_passes: {status, blocked: .report.blocked, missing: .report.missing,
                    passed: .report.tests.passed, failed: .report.tests.failed,
                    built_with_libax25: (.report.built_with_libax25
@@ -540,14 +578,14 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
               "sbin/kissparms", "sbin/mheardd", "sbin/netrom_call", "sbin/netromd",
               "sbin/nrattach", "sbin/nrparms", "sbin/rose_call", "sbin/rsattach",
               "sbin/rsdwnlnk", "sbin/rsparms", "sbin/rxecho", "sbin/ttylinkd"];
-  def direwolf_runs($bin): {status: 0, passed: 42, failed: 0, direwolf: $bin, missing: null,
+  def direwolf_runs($bin): {status: 0, passed: 43, failed: 0, direwolf: $bin, missing: null,
                             missing_dependency: []};
-  def direwolf_waits($why): {status: 2, passed: 41, failed: 0, direwolf: null, missing: $why,
+  def direwolf_waits($why): {status: 2, passed: 42, failed: 0, direwolf: null, missing: $why,
                              missing_dependency: [needs("interop::direwolf"; "packetd::stands_direwolf_up"; "direwolf")]};
   [
     {name: "every test of interop and every ignored test runs but the skipped, which are named",
      got: ($cached | counts + {skipped: .report.tests.skipped}),
-     want: {status: 0, blocked: false, passed: 42, failed: 0, nextest: 0,
+     want: {status: 0, blocked: false, passed: 43, failed: 0, nextest: 0,
             skipped: skipped}},
     {name: "of the ignored tests, those that ran are not counted as ignored",
      got: ($cached | {ignored: .report.tests.ignored, not_run: .report.tests.not_run}),
@@ -569,29 +607,29 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
      want: {source: $corrected, sudo: false}},
     {name: "a LinBPQ cached without the correction is built again with it",
      got: {source: $stale_source, linbpq: $stale.report.linbpq, passed: $stale.report.tests.passed},
-     want: {source: $corrected, linbpq: "\($f)/tmp-stale/linbpq-interop-build", passed: 42}},
+     want: {source: $corrected, linbpq: "\($f)/tmp-stale/linbpq-interop-build", passed: 43}},
     {name: "LinBPQ is built from LINBPQ_SRC into the cache",
      got: ($built | counts + found),
-     want: {status: 0, blocked: false, passed: 42, failed: 0, nextest: 0,
+     want: {status: 0, blocked: false, passed: 43, failed: 0, nextest: 0,
             packetd: "\($f)/target/debug",
             linbpq: "\($f)/tmp-built/linbpq-interop-build",
             jnos2: "\($f)/stubs/jnos", missing: {}, missing_dependency: []}},
     {name: "no LinBPQ source blocks its tests as a missing dependency, and the rest run",
      got: ($no_linbpq | counts + found),
-     want: {status: 2, blocked: true, passed: 38, failed: 0, nextest: 0,
+     want: {status: 2, blocked: true, passed: 39, failed: 0, nextest: 0,
             packetd: "\($f)/target/debug", linbpq: null, jnos2: "\($f)/stubs/jnos",
             missing: {linbpq: "no LinBPQ source at \($f)/nonexistent (set LINBPQ_SRC or LINBPQ_BIN)"},
             missing_dependency: linbpq_tests}},
     {name: "a LINBPQ_BIN with nothing built and no JNOS2 source block both",
      got: ($neither | counts + found),
-     want: {status: 2, blocked: true, passed: 35, failed: 0, nextest: 0,
+     want: {status: 2, blocked: true, passed: 36, failed: 0, nextest: 0,
             packetd: "\($f)/target/debug", linbpq: null, jnos2: null,
             missing: {linbpq: "LINBPQ_BIN=\($f)/stubs/empty holds no built linbpq",
                       jnos2: "no JNOS2 source at \($f)/nonexistent (set JNOS2_SRC or JNOS2_BIN)"},
             missing_dependency: (linbpq_tests + jnos2_tests)}},
     {name: "a nextest killed partway blocks with its status",
      got: ($killed | counts),
-     want: {status: 2, blocked: true, passed: 41, failed: 0, nextest: 137}},
+     want: {status: 2, blocked: true, passed: 42, failed: 0, nextest: 137}},
     {name: "a nextest config nextest rejects blocks and says why",
      got: ($rejected | counts
            + {why: (.report.nextest.stderr // "" | split("\n")
@@ -600,7 +638,7 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
             why: "  profile.default.fail-fast: invalid type: string \"sometimes\", expected a boolean or { max-fail = ... }"}},
     {name: "a Linux VM that cannot be brought up leaves its tests unrun, listed with the reason",
      got: ($vm_absent | vm),
-     want: {status: 2, passed: 39, failed: 0, linux_vm: null,
+     want: {status: 2, passed: 40, failed: 0, linux_vm: null,
             missing: "no Linux VM at \($f)/no-vm (set LINUX_VM)",
             missing_dependency: [needs("interop::direwolf"; "packetd::audio::stands_the_linux_vm_up"; "linux_vm"),
                                  needs("interop::fluxnet"; "packetd::stands_the_linux_vm_up"; "linux_vm"),
@@ -608,11 +646,11 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
             calls: ["start"]}},
     {name: "a Linux VM interop.sh starts is named to its tests and stopped at the end",
      got: ($vm_cold | vm),
-     want: {status: 0, passed: 42, failed: 0, linux_vm: "\($f)/vm", missing: null,
+     want: {status: 0, passed: 43, failed: 0, linux_vm: "\($f)/vm", missing: null,
             missing_dependency: [], calls: ["start", "stop"]}},
     {name: "a Linux VM that was already running is named to its tests and left running",
      got: ($vm_warm | vm),
-     want: {status: 0, passed: 42, failed: 0, linux_vm: "\($f)/vm", missing: null,
+     want: {status: 0, passed: 43, failed: 0, linux_vm: "\($f)/vm", missing: null,
             missing_dependency: [], calls: ["start"]}},
     {name: "ax25-apps and ax25-tools cached without one of their programs are built again with them all",
      got: ($ax_stale | ax25),
@@ -660,19 +698,19 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
                       fpac_librax25: "FPAC needs librax25, which is missing"}}},
     {name: "the tests of ax25-apps, ax25-tools and FPAC run twice, built with libax25 and built with librax25, and each run is reported apart",
      got: ($both_builds | two_passes),
-     want: {status: 0, blocked: false, missing: {}, passed: 42, failed: 0,
+     want: {status: 0, blocked: false, missing: {}, passed: 43, failed: 0,
             built_with_libax25: {passed: 25, failed: 0, failures: []},
             built_with_librax25: {passed: 25, failed: 0, failures: [], nextest: 0}}},
     {name: "a program test that fails only when built with librax25 blocks, and leaves the first pass clean",
      got: ($librax25_fails | two_passes),
-     want: {status: 2, blocked: true, missing: {}, passed: 42, failed: 0,
+     want: {status: 2, blocked: true, missing: {}, passed: 43, failed: 0,
             built_with_libax25: {passed: 25, failed: 0, failures: []},
             built_with_librax25: {passed: 24, failed: 1, failures: ["interop::libax25$lsockemud::call::runs_a_program"], nextest: 100}}},
     {name: "with one of the packages not built with librax25, the second pass does not run",
      got: ($no_librax25_fpac | two_passes),
      want: {status: 2, blocked: true,
             missing: {fpac_librax25: "no FPAC v4.2.2 at \($f)/nonexistent (set FPAC_SRC)"},
-            passed: 42, failed: 0,
+            passed: 43, failed: 0,
             built_with_libax25: {passed: 25, failed: 0, failures: []},
             built_with_librax25: null}},
     {name: "the peers named are the only ones whose tests run, and with none of the programs among them there is no second pass",
@@ -687,7 +725,17 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
     {name: "a peer that is not one of them blocks and says which there are",
      got: $no_such_peer,
      want: {status: 2, report: {blocked: true,
-            error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, linux, fluxnet, libax25, fpac or ours"}}},
+            error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, rax25, linux, fluxnet, libax25, fpac or ours"}}},
+    {name: "the examples of rax25 are built from RAX25_SRC into the cache",
+     got: ($rax25_built | rax25),
+     want: {status: 0, passed: 43, failed: 0,
+            rax25: "\($f)/tmp-rax25-built/rax25-interop-8e81f8f/target/debug/examples",
+            missing: {}, missing_dependency: []}},
+    {name: "no rax25 source leaves its tests unrun, listed with the reason",
+     got: ($rax25_absent | rax25),
+     want: {status: 2, passed: 42, failed: 0, rax25: null,
+            missing: {rax25: "no rax25 8e81f8f at \($f)/nonexistent (set RAX25_SRC)"},
+            missing_dependency: [needs("interop::rax25"; "packetd::runs_the_examples_of_rax25"; "rax25")]}},
     {name: "a corrected Direwolf already in the cache is used",
      got: ($dw_cached | direwolf),
      want: direwolf_runs("\($f)/tmp-dw-cached/direwolf-interop-build/build/src/direwolf")},

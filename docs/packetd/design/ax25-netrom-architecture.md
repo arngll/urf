@@ -6053,6 +6053,21 @@ it takes an AGW port no higher than 49151, and it cuts a configuration
 file's path short at about a hundred characters, so the file goes in a
 short directory in `/tmp`.
 
+`interop/tests/rax25/packetd.rs` puts packetd against rax25, an AX.25
+link layer in Rust written from the same standard.  rax25's example
+programs connect as a KISS host over TCP to `ipmodemd`'s `kiss listen`
+route.  packetd calls `async_server`, which sends back what it reads,
+and answers `async_client`, and about 7 KB crosses each way, all of
+which has to arrive in order.  The tests assert the unnumbered frames of
+each call: a call at version 2.0, one that settles modulo 128 or modulo 8
+by XID first, and one that sends its XID once the link is up.  Five
+calls go through `kiss_loss_proxy`, which drops a tenth of the frames
+each way by a fixed seed, so that both ends recover by REJ or by SREJ.
+rax25 sends no acknowledgment of its own accord for a frame that does
+not poll: it waits until it has data to send or is polled.  A call on
+which it only receives therefore moves one window for each T1 of
+packetd's, which is why these tests set a T1 of two seconds.
+
 The tests in `interop/tests/direwolf/packetd/audio.rs` put the two on
 the same audio instead.  packetd's port is a channel of timberwolf, and
 timberwolf and Direwolf both run in the Linux guest, so that the tests

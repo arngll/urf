@@ -1,8 +1,8 @@
 #!/bin/sh
 # interop.sh — the live tests: build the workspace's binaries, build or
-# find LinBPQ, JNOS2, Direwolf, libax25, ax25-apps, ax25-tools and FPAC,
+# find LinBPQ, JNOS2, Direwolf, rax25, libax25, ax25-apps, ax25-tools and FPAC,
 # then run every test of the package interop, which stands them up --
-# packetd against LinBPQ, JNOS2, Direwolf, and Linux and FluxNet in a
+# packetd against LinBPQ, JNOS2, Direwolf, rax25, and Linux and FluxNet in a
 # virtual machine, lsockemud against programs built with libax25, and
 # the workspace's daemons (stationd, ubbnode, kissemud, aprsd, ipgated)
 # against a live packetd -- and the workspace's `#[ignore]`d unit tests.
@@ -10,7 +10,7 @@
 #   tools/interop.sh [PEER]...
 #
 # PEER is one of interop's test binaries: linbpq, jnos2, direwolf,
-# linux, fluxnet, libax25, fpac or ours.  With any named, only their
+# rax25, linux, fluxnet, libax25, fpac or ours.  With any named, only their
 # tests run.
 #
 # Emits the same JSON shape as test.sh, nextest's status included, with
@@ -74,6 +74,7 @@ needs_linbpq='binary_id(interop::linbpq)'
 needs_jnos2='binary_id(interop::jnos2)'
 over_audio='(binary_id(interop::direwolf) & test(/^packetd::audio::/))'
 needs_direwolf="(binary_id(interop::direwolf) & not $over_audio)"
+needs_rax25='binary_id(interop::rax25)'
 built_with_libax25='(binary_id(interop::libax25) & test(/^lsockemud::built_with_libax25::/))'
 needs_libax25='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_libax25|built_with_librax25|libax25|answer|datagram)::/))'
 needs_ax25apps='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_libax25|call|listen|netrom|rose|axctl|ax25mond|ax25rtd)::/))'
@@ -84,13 +85,13 @@ needs_ax25apps_librax25='(binary_id(interop::libax25) & test(/^lsockemud::built_
 needs_linux_vm="(binary_id(interop::linux) | binary_id(interop::fluxnet) | $over_audio)"
 
 usage() {
-  jq -nc '{blocked: true, error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, linux, fluxnet, libax25, fpac or ours"}'
+  jq -nc '{blocked: true, error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, rax25, linux, fluxnet, libax25, fpac or ours"}'
   exit 2
 }
 selected=
 for peer in "$@"; do
   case $peer in
-    linbpq | jnos2 | direwolf | linux | fluxnet | libax25 | fpac | ours)
+    linbpq | jnos2 | direwolf | rax25 | linux | fluxnet | libax25 | fpac | ours)
       selected="${selected:+$selected | }binary_id(interop::$peer)" ;;
     *) usage ;;
   esac
@@ -218,6 +219,7 @@ libax25_pin=a98e2af
 ax25apps_pin=0ebb5a1
 ax25tools_pin=5b4b17b
 fpac_pin=v4.2.2
+rax25_pin=8e81f8f
 
 libax25_missing=
 src=${LIBAX25_SRC:-/home/cross/reference/libax25}
@@ -245,6 +247,30 @@ else
   }
 fi
 [ -n "$libax25_missing" ] || export LIBAX25_PREFIX="$prefix"
+
+rax25_missing=
+src=${RAX25_SRC:-/home/cross/reference/rax25}
+build=$cache/rax25-interop-$rax25_pin
+rax25_programs='async_client async_server kiss_loss_proxy'
+if [ -z "$(unbuilt "$build/target/debug/examples" $rax25_programs)" ]; then
+  :
+elif ! git -C "$src" cat-file -e "$rax25_pin^{commit}" 2>/dev/null; then
+  rax25_missing="no rax25 $rax25_pin at $src (set RAX25_SRC)"
+else
+  rm -rf "$build" && mkdir "$build" || exit 1
+  (
+    git -C "$src" archive "$rax25_pin" | tar x -C "$build" &&
+      cd "$build" &&
+      cargo build --locked --features async --target-dir "$build/target" \
+        --example async_client --example async_server --example kiss_loss_proxy
+  ) >"$build.log" 2>&1
+  missing=$(unbuilt "$build/target/debug/examples" $rax25_programs)
+  [ -z "$missing" ] || {
+    rax25_missing="rax25 did not build ${missing% }; see $build.log"
+    tail -n 20 "$build.log" >&2
+  }
+fi
+[ -n "$rax25_missing" ] || export RAX25_BIN="$build/target/debug/examples"
 
 librax25_missing=
 librax25_prefix=$cache/librax25-interop
@@ -446,6 +472,7 @@ trap '[ "$linux_vm_started" != true ] || LINUX_VM_FOR=$$ tools/linux-vm.sh stop 
 [ -z "$linbpq_missing" ] || unset LINBPQ_BIN
 [ -z "$jnos2_missing" ] || unset JNOS2_BIN
 [ -z "$direwolf_missing" ] || unset DIREWOLF_BIN
+[ -z "$rax25_missing" ] || unset RAX25_BIN
 [ -z "$libax25_missing" ] || unset LIBAX25_PREFIX
 [ -z "$ax25apps_missing" ] || unset AX25APPS_PREFIX
 [ -z "$ax25tools_missing" ] || unset AX25TOOLS_PREFIX
@@ -462,6 +489,7 @@ waiting=
 [ -z "$linbpq_missing" ] || waiting=$needs_linbpq
 [ -z "$jnos2_missing" ] || waiting="${waiting:+$waiting | }$needs_jnos2"
 [ -z "$direwolf_missing" ] || waiting="${waiting:+$waiting | }$needs_direwolf"
+[ -z "$rax25_missing" ] || waiting="${waiting:+$waiting | }$needs_rax25"
 [ -z "$libax25_missing" ] || waiting="${waiting:+$waiting | }$needs_libax25"
 [ -z "$ax25apps_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25apps"
 [ -z "$ax25tools_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25tools"
@@ -551,6 +579,7 @@ unit_tests() {
   [ -z "$linbpq_missing" ] || list_live missing_dependency linbpq "$needs_linbpq"
   [ -z "$jnos2_missing" ] || list_live missing_dependency jnos2 "$needs_jnos2"
   [ -z "$direwolf_missing" ] || list_live missing_dependency direwolf "$needs_direwolf"
+  [ -z "$rax25_missing" ] || list_live missing_dependency rax25 "$needs_rax25"
   [ -z "$libax25_missing" ] || list_live missing_dependency libax25 "$needs_libax25"
   [ -z "$ax25apps_missing" ] || list_live missing_dependency ax25apps "$needs_ax25apps"
   [ -z "$ax25tools_missing" ] || list_live missing_dependency ax25tools "$needs_ax25tools"
@@ -560,7 +589,7 @@ unit_tests() {
     list_live missing_dependency ax25apps_librax25 "$needs_ax25apps_librax25"
   [ -z "$linux_vm_missing" ] || list_live missing_dependency linux_vm "$needs_linux_vm"
 } | jq -s -L tools --arg linbpq "$linbpq_missing" --arg jnos2 "$jnos2_missing" \
-  --arg direwolf "$direwolf_missing" \
+  --arg direwolf "$direwolf_missing" --arg rax25 "$rax25_missing" \
   --arg libax25 "$libax25_missing" --arg ax25apps "$ax25apps_missing" \
   --arg ax25tools "$ax25tools_missing" --arg fakeroot "$fakeroot_missing" \
   --arg fpac "$fpac_missing" --arg linux_vm "$linux_vm_missing" \
@@ -574,13 +603,13 @@ unit_tests() {
   | [.[] | select(.reason == "built_with_libax25") | .test | sub(" "; "$")] as $with_libax25
   | ([.[] | select(.reason == "build")] | first) as $build
   | {packetd: env.PACKETD_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
-     direwolf: env.DIREWOLF_BIN,
+     direwolf: env.DIREWOLF_BIN, rax25: env.RAX25_BIN,
      libax25: env.LIBAX25_PREFIX, ax25apps: env.AX25APPS_PREFIX, ax25tools: env.AX25TOOLS_PREFIX,
      fpac: env.FPAC_PREFIX, linux_vm: env.LINUX_VM,
      librax25: env.LIBRAX25_PREFIX, ax25apps_librax25: env.AX25APPS_LIBRAX25_PREFIX,
      ax25tools_librax25: env.AX25TOOLS_LIBRAX25_PREFIX, fpac_librax25: env.FPAC_LIBRAX25_PREFIX,
      test_logs: env.PACKETD_TEST_LOGS,
-     missing: ({linbpq: $linbpq, jnos2: $jnos2, direwolf: $direwolf,
+     missing: ({linbpq: $linbpq, jnos2: $jnos2, direwolf: $direwolf, rax25: $rax25,
                 libax25: $libax25, ax25apps: $ax25apps,
                 ax25tools: $ax25tools, fakeroot: $fakeroot, fpac: $fpac, linux_vm: $linux_vm,
                 librax25: $librax25, ax25apps_librax25: $ax25apps_librax25,

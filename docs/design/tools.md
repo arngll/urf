@@ -91,7 +91,7 @@ a baseline behind, the check stays blocked until it is recorded again.
 | `metrics.sh` | No function's complexity and no crate's count of exact clones rises above its baseline, and a new function is within the limits on complexity and length. |
 | `tla.sh` | Every model's configurations have a current result from TLC, and it is the one that `manifest.json` expects.  `--run` runs TLC.  With `--traces`, the traces that the paired AX.25 tests take of the code match `ax25_connected.tla`. |
 | `tla-traces.sh` | Runs `tla.sh --traces`, so that the daily run has it as a check of its own. |
-| `interop.sh` | The tests of the package `interop` pass: against LinBPQ, JNOS2, Direwolf and the Linux kernel's AX.25, NET/ROM and ROSE, with the programs of ax25-apps, ax25-tools and FPAC on lsockemud, and between the workspace's daemons.  So do the ignored unit tests that make network devices or start packetd. |
+| `interop.sh` | The tests of the package `interop` pass: against LinBPQ, JNOS2, Direwolf, rax25 and the Linux kernel's AX.25, NET/ROM and ROSE, with the programs of ax25-apps, ax25-tools and FPAC on lsockemud, and between the workspace's daemons.  So do the ignored unit tests that make network devices or start packetd. |
 | `linux-vm.sh` | Reports whether the QEMU guest that the live tests against the Linux kernel run on is up, starts it, and stops it. |
 | `fuzz.sh` | Every fuzz target runs the number of executions that `fuzz.json` gives it, within its time limit and without a finding. |
 | `kani.sh` | The Kani proofs listed in `kani.json` hold. |
@@ -247,6 +247,17 @@ its copy before building it:
 
 `ax25_link.c`, which holds the link layer the tests are about, is not
 changed.
+
+`interop.sh` builds three of the example programs of rax25, Thomas
+Habets's AX.25 library in Rust: `async_server`, `async_client` and
+`kiss_loss_proxy`.  It takes the commit the script pins from `RAX25_SRC`,
+`/home/cross/reference/rax25` by default, and builds it unchanged in
+`rax25-interop-` and the commit in its cache, with the build's output in
+a `.log` beside that directory.  The first build downloads the crates
+that rax25's `Cargo.lock` names.  The tests find the programs in the
+directory that `RAX25_BIN` names, which the script sets.  When there is
+no source or the build fails, the tests of `interop::rax25` are listed
+as Direwolf's are.
 
 Because of these edits, Direwolf in the tests differs in two ways from
 Direwolf on the air.  A request to seize a channel is granted at once,
