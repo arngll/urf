@@ -210,6 +210,7 @@ dependencies = [
  "kdl",
  "log",
  "nmea",
+ "proptest",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

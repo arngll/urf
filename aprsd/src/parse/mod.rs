@@ -23,6 +23,13 @@ use position::{
 /// `dst` is the raw destination callsign (6 chars, for MIC-E decoding).
 /// `info` is the information field bytes (after the PID byte in AX.25).
 pub fn parse_aprs_payload(dst: &[u8], info: &[u8]) -> Result<Payload, Error> {
+    match info.strip_prefix(b"}") {
+        Some(line) => parse_third_party(line),
+        None => parse_own(dst, info),
+    }
+}
+
+fn parse_own(dst: &[u8], info: &[u8]) -> Result<Payload, Error> {
     if info.is_empty() {
         return Err(Error::TooShort("empty info field"));
     }
@@ -87,8 +94,6 @@ pub fn parse_aprs_payload(dst: &[u8], info: &[u8]) -> Result<Payload, Error> {
             let query_type = String::from_utf8_lossy(payload).trim().to_string();
             Ok(Payload::Query { query_type })
         }
-        // Third-party traffic
-        b'}' => parse_third_party(payload),
         // User-defined
         b'{' | b'<' => {
             let raw = String::from_utf8_lossy(payload).to_string();
@@ -174,13 +179,14 @@ pub(crate) fn digits(bytes: &[u8]) -> Option<u32> {
 fn parse_third_party(data: &[u8]) -> Result<Payload, Error> {
     let packet = Tnc2::try_from(data)
         .map_err(|_| Error::InvalidMessage("not a TNC2 line in third-party"))?;
-    let inner = parse_aprs_payload(packet.dst.as_bytes(), &packet.info)?;
+    let inner = parse_own(packet.dst.as_bytes(), &packet.info)?;
     Ok(Payload::ThirdParty { packet, inner: Box::new(inner) })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn test_dispatch_position_no_ts() {
@@ -303,5 +309,61 @@ mod tests {
     #[test]
     fn test_dispatch_empty() {
         assert!(parse_aprs_payload(b"APRS  ", b"").is_err());
+    }
+
+    #[test]
+    fn third_party_traffic_within_third_party_traffic_is_kept_unparsed() {
+        let nested = b"}KZ2X>APRS,TCPIP*:>hello";
+        assert_eq!(
+            parse_aprs_payload(b"APRS", &[b"}W1AW>APRS:", &nested[..]].concat()).ok(),
+            Some(Payload::ThirdParty {
+                packet: Tnc2::try_from(&[b"W1AW>APRS:", &nested[..]].concat()[..]).unwrap(),
+                inner: Box::new(Payload::UserDefined {
+                    raw: "}KZ2X>APRS,TCPIP*:>hello".to_owned()
+                }),
+            })
+        );
+    }
+
+    #[test]
+    fn a_frame_of_65535_octets_that_is_all_third_party_headers_does_not_exhaust_the_stack() {
+        let headers = b"}A>B:".repeat(65_535 / 5);
+        assert!(matches!(parse_aprs_payload(b"APRS", &headers), Ok(Payload::ThirdParty { .. })));
+    }
+
+    fn octets(length: std::ops::Range<usize>) -> impl Strategy<Value = Vec<u8>> {
+        prop::collection::vec(prop_oneof![b' '..=b'~', any::<u8>()], length)
+    }
+
+    fn information() -> impl Strategy<Value = Vec<u8>> {
+        let data_type = prop::sample::select(b"!=/@`\x1c'\x1d;):_>T?}{<".to_vec());
+        let start = prop::sample::select(vec![
+            &b""[..],
+            b"4903.50N/07201.75W-",
+            b"4903.5 N/07201.75W_",
+            b"092345z4903.50N/07201.75W_",
+            b"/5L!!<*e7>7P[",
+            b"TestObj  *092345z4903.50N/07201.75W-",
+            b"Item!/5L!!<*e7>7P[",
+            b"W1AW     :",
+            b"10090556",
+            b"#005,",
+            b"W1AW>APRS,TCPIP*:",
+            b"W1AW>T7SVVQ:`",
+        ]);
+        (data_type, start, octets(0..80))
+            .prop_map(|(data_type, start, rest)| [&[data_type], start, &rest].concat())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+
+        #[test]
+        fn any_information_field_is_a_payload_or_is_refused(
+            dst in octets(0..10),
+            info in prop_oneof![octets(0..120), information()],
+        ) {
+            let _ = parse_aprs_payload(&dst, &info);
+        }
     }
 }
