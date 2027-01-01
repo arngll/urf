@@ -91,8 +91,8 @@ compares packetd with other implementations.
 | System | State |
 | --- | --- |
 | Linux | Everything.  This is where urf is developed and where KZ2X runs. |
-| FreeBSD 15.2, OpenBSD 8.0 | `packetd`, `packetctl`, `ipmodemd`, `call`, `ether`, `ipgated`, `aprsd` and `kissemud` run. |
-| NetBSD, DragonFly BSD, macOS, illumos | Not tried yet.  `ipgated` has code for macOS and illumos that has never run. |
+| FreeBSD 15.2, OpenBSD 8.0, NetBSD 11.1, DragonFly BSD 6.4 | `packetd`, `packetctl`, `ipmodemd`, `call`, `ether`, `ipgated`, `aprsd` and `kissemud` run. |
+| macOS, illumos | Not tried yet.  `ipgated` has code for macOS and illumos that has never run. |
 
 On the BSDs there is no node, BBS or chat yet.  `stationd` and the
 programs it starts do not build there, because the ZeroMQ library that
@@ -100,9 +100,9 @@ is compiled into them has no configuration for those systems.
 
 There is no modem for a sound card there yet either.  On OpenBSD
 timberwolf builds, but the audio library it uses cannot reach a sound
-card.  On FreeBSD it needs the ALSA library from the ports, and has not
-been tried.  A station on either system has its modem on another
-machine, or reaches others over the Internet through `ipmodemd`.
+card.  On the other three it needs the ALSA library from the ports or
+packages, and has not been tried.  A station on any of them has its modem
+on another machine, or reaches others over the Internet through `ipmodemd`.
 
 `lsockemud` and `librax25`, which stand in for the sockets of Linux's
 own protocol stack, run on Linux only so far.
