@@ -502,7 +502,7 @@ addresses and routes.  On FreeBSD it always makes the device and gives it
 the configured name, which may be any name that no other interface has.  The
 device goes when ipgated ends, so its addresses and routes are set again
 after each start.  Elsewhere the name has to be the system's own, such as
-`tun0`.
+`tun0`, and on OpenBSD too the device goes when ipgated ends.
 
 FreeBSD makes a TUN device as a point-to-point interface.  Such an interface
 has one far end, and the kernel refuses an IPv4 route through any other
@@ -513,6 +513,16 @@ any station of the subnet may be a gateway:
 
 ```
 ifconfig ax0 inet 44.0.0.1/24
+route add -net 44.1.0.0/16 44.0.0.9
+```
+
+OpenBSD's TUN device is a point-to-point interface too, and its mode cannot be
+changed.  The kernel there accepts any station as a gateway once the subnet
+has a route on the device, which the operator adds with the address:
+
+```
+ifconfig tun0 inet 44.0.0.1/24
+route add -net 44.0.0.0/24 -iface 44.0.0.1
 route add -net 44.1.0.0/16 44.0.0.9
 ```
 
@@ -1165,12 +1175,12 @@ this design's own.
 ## What is settled and what is still to be confirmed
 
 The notes here on the crates, the live rigs and LinBPQ record what the
-work on Linux settled, and those on FreeBSD what running ipgated on FreeBSD
-15.2 settled.  There, as on Linux, two ipgated on one ARNGLL channel ping each
-other in IPv4 and IPv6, with a TUN device and with a TAP device.  What remains
-to be confirmed is how the device and the routing socket behave on OpenBSD,
-macOS and illumos, where ipgated has not yet run, and whether a RATS switch
-passes call user data on.
+work on Linux settled, and those on FreeBSD and OpenBSD what running ipgated
+on FreeBSD 15.2 and OpenBSD 8.0 settled.  On both, as on Linux, two ipgated on
+one ARNGLL channel ping each other in IPv4 and IPv6, with a TUN device and
+with a TAP device.  What remains to be confirmed is how the device and the
+routing socket behave on macOS and illumos, where ipgated has not yet run, and
+whether a RATS switch passes call user data on.
 
 * **The crates.**  `device` opens the device through `tun-rs` on Linux,
   OpenBSD, macOS and illumos.  On FreeBSD it opens `/dev/tun` or
@@ -1197,12 +1207,16 @@ passes call user data on.
   with the systems' own ioctls, whose numbers are computed from the
   sizes of the structures they carry.
 
-  On FreeBSD the layouts and the ioctl numbers agree with the system's own
-  headers, and the tests of `fib` pass.  For the other three the code has
-  been checked to compile against each system's `libc`, but has run on none
-  of them.  Their layouts and numbers were written from what is known of the
+  On FreeBSD and OpenBSD the layouts and the ioctl numbers agree with the
+  system's own headers, and the tests of `fib` pass.  For macOS and illumos
+  the code has been checked to compile against each system's `libc`, but has
+  run on neither.  Their layouts and numbers were written from what is known of the
   systems' headers, without reading the headers themselves, so the first run
   on each has to confirm them.
+
+  OpenBSD has many routing tables, and the request names one.  `fib` names
+  the table that ipgated itself runs in.  The kernel puts a device that
+  ipgated opens in that table's routing domain.
 
   IPv6, ICMPv6 and neighbor discovery are ipgated's own codecs, in its
   `ip` module beside `igmp`.  The reason is that `smoltcp`'s `wire`
@@ -1213,15 +1227,15 @@ passes call user data on.
   address can stand for a HAM-64 one through the ARNCE EUI-64 form, but
   ipgated compresses with its own code, next to resolution's addresses,
   and uses `smoltcp` only to check it.
-* **Carrier.**  FreeBSD has nothing in place of `TUNSETCARRIER`: the
-  device has a carrier while a program has it open.  It is not known what
-  the other systems offer.  On all of them ipgated leaves the carrier alone,
+* **Carrier.**  FreeBSD and OpenBSD have nothing in place of
+  `TUNSETCARRIER`: the device has a carrier while a program has it open.  It
+  is not known what macOS and illumos offer.  On all of them ipgated leaves the carrier alone,
   and drops and counts what it reads from the device while its endpoints are
   not held.
 * **The next hop on a TUN device.**  `fib` relies on a lookup returning
   the gateway when a route goes through one on a point-to-point device.
   This has to be true on each of the five systems.  The tests of `fib`
-  confirm it for Linux and FreeBSD.
+  confirm it for Linux, FreeBSD and OpenBSD.
 
   Elsewhere `fib` writes an `RTM_GET` for the destination alone, and
   reads replies until it finds the one with its own process and sequence
@@ -1242,8 +1256,8 @@ passes call user data on.
   therefore that interface's gateway.  If there is no route to the
   destination, the lookup fails, and ipgated drops the packet and logs it,
   where Linux, which is told the interface, answers that the destination is
-  on the link.  The first run on each system but FreeBSD has to confirm that
-  the lookup answers as it does there.
+  on the link.  The first run on macOS and illumos has to confirm that the
+  lookup answers as it does on FreeBSD and OpenBSD.
 
   The routing socket's change notices take the place of rtnetlink's
   groups.  When a route is added, deleted or changed, or an address is
@@ -1259,9 +1273,14 @@ passes call user data on.
 
   OpenBSD has no such switch, and macOS's public headers show none.
   OpenBSD makes its own link-local address when the first IPv6 address
-  is added to an interface that has none.  ipgated therefore adds its
-  own first and then removes any other, and does so again whenever the
-  addresses change.  Neither system keeps an IPv6 retransmit time for
+  is added to an interface that has none.  On a TAP device that is the same
+  address as ipgated's, because both are made from the hardware address, and
+  the kernel then refuses to add it a second time and leaves the interface
+  without a route for link-local addresses.  ipgated therefore attaches IPv6
+  to the interface first, with `SIOCIFAFATTACH`, which makes the kernel's own
+  address.  It then adds its own if the interface does not hold it, and
+  removes any other, and does so again whenever the addresses change.  On
+  macOS it does the same without the first step.  Neither system keeps an IPv6 retransmit time for
   each interface that a program may set, so a TAP interface there uses
   the system's.
 
@@ -1272,9 +1291,9 @@ passes call user data on.
   link-local logical interface.  On a TAP device it sets the retransmit
   time to five seconds through `SIOCSLIFLNKINFO`.
 
-  On FreeBSD these requests do what is said here, and the kernel makes no
-  address of its own while ipgated's is held.  The first run on each other
-  system has to confirm the same.  On illumos it also has to confirm that the
+  On FreeBSD and OpenBSD these requests do what is said here, and the kernel
+  makes no address of its own while ipgated's is held.  The first run on macOS
+  and illumos has to confirm the same.  On illumos it also has to confirm that the
   IPv6 interface, which ipgated plumbs after `tun-rs` has set the MTU,
   has the device's MTU.
 * **Call user data in transit.**  A CALL REQUEST with user data has to

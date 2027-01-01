@@ -40,7 +40,7 @@ pub fn over_a_pair(name: &str, router: impl FnOnce() -> Router + Send + 'static)
 }
 
 fn until_hung_up(socket: &UnixStream) {
-    let mut watched = [PollFd::new(socket, PollFlags::RDHUP)];
+    let mut watched = [PollFd::new(socket, PollFlags::HUP)];
     while rustix::event::poll(&mut watched, None) == Err(rustix::io::Errno::INTR) {}
 }
 

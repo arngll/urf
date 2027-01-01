@@ -15,11 +15,12 @@ pub mod linbpq;
 pub mod logs;
 #[cfg(feature = "services")]
 pub mod messagesd;
-#[cfg(any(target_os = "freebsd", target_os = "linux"))]
+#[cfg(any(target_os = "freebsd", target_os = "linux", target_os = "openbsd"))]
 pub mod netns;
 pub mod packetd;
 pub mod ports;
 pub mod process;
+#[cfg(not(target_os = "openbsd"))]
 pub mod pty;
 #[cfg(feature = "services")]
 pub mod simulation;
@@ -31,6 +32,7 @@ pub mod wait;
 pub use logs::{LogDir, log_dir, socket_at};
 pub use ports::free_ports;
 pub use process::{ChildGuard, log_says, plain, spawn, tail, write_file};
+#[cfg(not(target_os = "openbsd"))]
 pub use pty::SerialLine;
 pub use telnet::{Telnet, strip_telnet};
 pub use wait::{

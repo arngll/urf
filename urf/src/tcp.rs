@@ -15,8 +15,11 @@ pub struct Limits {
 
 pub fn end_if_gone_or_unread(connection: impl AsFd, limits: Limits) -> io::Result<()> {
     sockopt::set_socket_keepalive(&connection, true)?;
-    sockopt::set_tcp_keepidle(&connection, limits.probe_after)?;
-    sockopt::set_tcp_keepintvl(&connection, limits.probe_every)?;
+    #[cfg(not(target_os = "openbsd"))]
+    {
+        sockopt::set_tcp_keepidle(&connection, limits.probe_after)?;
+        sockopt::set_tcp_keepintvl(&connection, limits.probe_every)?;
+    }
     end_if_unread(connection, limits.most_unread)
 }
 
@@ -122,8 +125,11 @@ mod tests {
         };
         end_if_gone_or_unread(&connection, limits).unwrap();
         assert!(sockopt::socket_keepalive(&connection).unwrap());
-        assert_eq!(sockopt::tcp_keepidle(&connection).unwrap(), Duration::from_secs(40));
-        assert_eq!(sockopt::tcp_keepintvl(&connection).unwrap(), Duration::from_secs(7));
+        #[cfg(not(target_os = "openbsd"))]
+        {
+            assert_eq!(sockopt::tcp_keepidle(&connection).unwrap(), Duration::from_secs(40));
+            assert_eq!(sockopt::tcp_keepintvl(&connection).unwrap(), Duration::from_secs(7));
+        }
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         assert_eq!(progress::limit_of(connection.as_fd()), Duration::from_secs(100));
     }

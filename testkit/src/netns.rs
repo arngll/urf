@@ -30,6 +30,14 @@ fn own_network() -> Command {
     jail
 }
 
+#[cfg(target_os = "openbsd")]
+fn own_network() -> Command {
+    const IN_A_ROUTING_DOMAIN: &str = "ifconfig lo9 destroy 2>/dev/null; ifconfig lo9 create rdomain 9 && exec route -T 9 exec \"$@\"";
+    let mut route = Command::new("sh");
+    route.args(["-c", IN_A_ROUTING_DOMAIN, "sh"]);
+    route
+}
+
 fn running_test() -> String {
     let thread = std::thread::current();
     thread.name().expect("a test runs on a thread that has its name").to_owned()

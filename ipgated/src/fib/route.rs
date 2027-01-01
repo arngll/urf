@@ -58,6 +58,7 @@ mod rtm {
 #[cfg(target_os = "openbsd")]
 mod rtm {
     pub(super) const VERSION: u8 = 5;
+    pub(super) const TABLE: usize = 8;
     pub(super) const FLAGS: usize = 16;
     pub(super) const PID: usize = 24;
     pub(super) const SEQ: usize = 28;
@@ -328,7 +329,7 @@ impl Kernel for RouteSocket {
     }
 
     async fn own_link_local(&self, address: Ipv6Addr) -> io::Result<()> {
-        generation::turn_off(&self.name).await?;
+        generation::finish(&self.name).await?;
         let control = control()?;
         if !link_locals(&self.name)?.contains(&address) {
             link_local::add(&control, &self.name, address)?;
@@ -358,10 +359,22 @@ fn request(destination: IpAddr, index: u32, asked: Asked) -> Vec<u8> {
         let header = u16::try_from(rtm::HEADER).unwrap_or(u16::MAX);
         put(&mut message, at, &header.to_ne_bytes());
     }
+    #[cfg(target_os = "openbsd")]
+    put(&mut message, rtm::TABLE, &routing_table().to_ne_bytes());
     put(&mut message, ADDRS, &RTA_DST.to_ne_bytes());
     put(&mut message, rtm::PID, &asked.pid.to_ne_bytes());
     put(&mut message, rtm::SEQ, &asked.seq.to_ne_bytes());
     message
+}
+
+#[cfg(target_os = "openbsd")]
+fn routing_table() -> u16 {
+    // SAFETY: This is the declaration in the system's `<sys/socket.h>`. The
+    // function takes nothing and only returns the process's routing table.
+    unsafe extern "C" {
+        safe fn getrtable() -> libc::c_int;
+    }
+    u16::try_from(getrtable()).unwrap_or_default()
 }
 
 fn destination_sockaddr(destination: IpAddr, index: u32) -> Vec<u8> {
@@ -729,7 +742,7 @@ mod generation {
 
     use super::{control, nd6};
 
-    pub(super) async fn turn_off(name: &str) -> io::Result<()> {
+    pub(super) async fn finish(name: &str) -> io::Result<()> {
         let control = control()?;
         let flags = nd6::flags(&control, name)?;
         nd6::set(&control, name, flags & !nd6::AUTO_LINKLOCAL, 0)
@@ -749,11 +762,34 @@ mod neighbors {
     }
 }
 
-#[cfg(any(target_os = "openbsd", target_os = "macos"))]
+#[cfg(target_os = "openbsd")]
 mod generation {
     use std::io;
 
-    pub(super) async fn turn_off(_name: &str) -> io::Result<()> {
+    use super::{Request, control, interface_name, ioctl, iow};
+
+    #[repr(C)]
+    struct Afreq {
+        name: [libc::c_char; libc::IFNAMSIZ],
+        family: libc::sa_family_t,
+    }
+
+    // SAFETY: The request takes a pointer to the system's structure that
+    // `Afreq` is laid out as.
+    const SIOCIFAFATTACH: Request<Afreq> = unsafe { iow::<Afreq>(b'i', 171) };
+
+    pub(super) async fn finish(name: &str) -> io::Result<()> {
+        let mut request =
+            Afreq { name: interface_name(name)?, family: libc::AF_INET6 as libc::sa_family_t };
+        ioctl(&control()?, SIOCIFAFATTACH, &mut request)
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod generation {
+    use std::io;
+
+    pub(super) async fn finish(_name: &str) -> io::Result<()> {
         Ok(())
     }
 }
@@ -897,7 +933,7 @@ mod generation {
 
     const IFCONFIG: &str = "/sbin/ifconfig";
 
-    pub(super) async fn turn_off(name: &str) -> io::Result<()> {
+    pub(super) async fn finish(name: &str) -> io::Result<()> {
         let control = control()?;
         if lif::flags(&control, name).is_err() {
             plumb(name).await?;

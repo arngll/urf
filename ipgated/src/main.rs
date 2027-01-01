@@ -14,7 +14,7 @@ mod interface;
 mod ip;
 mod lines;
 mod netrom;
-#[cfg(all(test, any(target_os = "freebsd", target_os = "linux")))]
+#[cfg(all(test, any(target_os = "freebsd", target_os = "linux", target_os = "openbsd")))]
 mod operator;
 mod resolve;
 mod rose;

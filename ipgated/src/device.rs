@@ -243,3 +243,6 @@ impl Kernel {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, any(target_os = "freebsd", target_os = "linux", target_os = "openbsd")))]
+mod kernel_tests;
