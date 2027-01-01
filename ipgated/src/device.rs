@@ -40,50 +40,33 @@ pub(crate) enum Kind {
 
 #[cfg(target_os = "freebsd")]
 mod freebsd;
+#[cfg(target_os = "freebsd")]
+use freebsd as system;
 
 #[cfg(target_os = "illumos")]
 mod illumos;
-
 #[cfg(target_os = "illumos")]
-type Opened = illumos::Opened;
-
-#[cfg(all(unix, not(target_os = "illumos")))]
-type Opened = tun_rs::AsyncDevice;
-
-#[cfg(unix)]
-pub(crate) struct Tun(Opened);
-
-#[cfg(target_os = "illumos")]
-impl Tun {
-    pub(crate) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Self> {
-        Opened::open(name, mtu, kind).map(Self)
-    }
-}
-
-#[cfg(target_os = "freebsd")]
-impl Tun {
-    pub(crate) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Self> {
-        freebsd::open(name, mtu, kind).map(Self)
-    }
-}
+use illumos as system;
 
 #[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as system;
+
+#[cfg(not(any(target_os = "freebsd", target_os = "illumos", target_os = "linux")))]
+mod other;
+#[cfg(not(any(target_os = "freebsd", target_os = "illumos", target_os = "linux")))]
+use other as system;
+
+pub(crate) struct Tun(system::Opened);
+
 impl Tun {
     pub(crate) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Self> {
-        let device = builder(name, mtu, kind).build_async().map_err(other_kind)?;
-        device.persist()?;
-        Ok(Self(device))
+        system::open(name, mtu, kind).map(Self)
     }
 }
 
-#[cfg(all(unix, not(any(target_os = "freebsd", target_os = "illumos", target_os = "linux"))))]
-impl Tun {
-    pub(crate) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Self> {
-        builder(name, mtu, kind).build_async().map(Self)
-    }
-}
-
-#[cfg(all(unix, not(any(target_os = "freebsd", target_os = "illumos"))))]
+#[cfg(not(any(target_os = "freebsd", target_os = "illumos")))]
 fn builder(name: &Name, mtu: Mtu, kind: Kind) -> tun_rs::DeviceBuilder {
     let builder = tun_rs::DeviceBuilder::new()
         .name(name.as_str())
@@ -97,19 +80,9 @@ fn builder(name: &Name, mtu: Mtu, kind: Kind) -> tun_rs::DeviceBuilder {
 }
 
 #[cfg(target_os = "linux")]
-fn other_kind(why: io::Error) -> io::Error {
-    if why.kind() != io::ErrorKind::InvalidInput {
-        return why;
-    }
-    let told = "a device of that name is of the other kind, TUN or TAP; remove it first";
-    io::Error::new(io::ErrorKind::InvalidInput, format!("{why}: {told}"))
-}
-
-#[cfg(target_os = "linux")]
 const TUNSETCARRIER: rustix::ioctl::Opcode =
     rustix::ioctl::opcode::write::<rustix::ffi::c_int>(b'T', 226);
 
-#[cfg(unix)]
 impl Device for Tun {
     async fn read(&self) -> io::Result<Bytes> {
         let mut buffer = vec![0; LARGEST];

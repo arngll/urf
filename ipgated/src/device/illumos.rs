@@ -251,20 +251,20 @@ pub(super) struct Opened {
     tap: Option<Tap>,
 }
 
-impl Opened {
-    pub(super) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Self> {
-        let Kind::Tap(address) = kind else {
-            let builder = tun_rs::DeviceBuilder::new().name(name.as_str()).mtu(mtu.get());
-            return Ok(Self { device: builder.enable(true).build_async()?, tap: None });
-        };
-        let (frames, tap) = Tap::open(name.as_str(), address)?;
-        tap.set_mtu(mtu.get())?;
-        // SAFETY: `frames` is an open TAP device that we own, and `into_raw_fd`
-        // hands that ownership to the `AsyncDevice`.
-        let device = unsafe { AsyncDevice::from_fd(frames.into_raw_fd()) }?;
-        Ok(Self { device, tap: Some(tap) })
-    }
+pub(super) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Opened> {
+    let Kind::Tap(address) = kind else {
+        let builder = tun_rs::DeviceBuilder::new().name(name.as_str()).mtu(mtu.get());
+        return Ok(Opened { device: builder.enable(true).build_async()?, tap: None });
+    };
+    let (frames, tap) = Tap::open(name.as_str(), address)?;
+    tap.set_mtu(mtu.get())?;
+    // SAFETY: `frames` is an open TAP device that we own, and `into_raw_fd`
+    // hands that ownership to the `AsyncDevice`.
+    let device = unsafe { AsyncDevice::from_fd(frames.into_raw_fd()) }?;
+    Ok(Opened { device, tap: Some(tap) })
+}
 
+impl Opened {
     pub(super) async fn recv(&self, buffer: &mut [u8]) -> io::Result<usize> {
         self.device.recv(buffer).await
     }

@@ -12,7 +12,9 @@ use super::{Kind, Mtu};
 
 const TUNSIFMODE: Opcode = opcode::write::<libc::c_int>(b't', 94);
 
-pub(super) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<AsyncDevice> {
+pub(super) type Opened = AsyncDevice;
+
+pub(super) fn open(name: &Name, mtu: Mtu, kind: Kind) -> io::Result<Opened> {
     let path = match kind {
         Kind::Tun => c"/dev/tun",
         Kind::Tap(_) => c"/dev/tap",
