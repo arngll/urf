@@ -45,6 +45,301 @@ We provide a node/BBS/chat application, World Wide CONVERS,
 mail/message forwarding, a TTY Link operator port, and an APRS
 daemon.  An adapter for KISS TNC emulation is also provided.
 
+## Status
+
+urf runs a working station: KZ2X has used it in production since
+December 2026, on a 2 m radio and over the Internet.  There has
+been no release yet.  The configuration files and the interfaces
+between the programs still change without notice, so build all of the
+programs from the same revision.
+
+### What works
+
+| Part | State |
+| --- | --- |
+| AX.25 | Versions 2.0 and 2.2, modulo 8 and 128, REJ and SREJ, XID, UI frames and digipeating.  Tested against LinBPQ, JNOS2, Direwolf, rax25 and the Linux kernel. |
+| NET/ROM | Routing, circuits and INP3.  Tested against LinBPQ, JNOS2 and the Linux kernel. |
+| ROSE | Calls, routes and switching.  Tested against the Linux kernel and FPAC. |
+| FlexNet | Finding neighbors, destinations, and calls and UI frames through a node.  Tested against FluxNet. |
+| ARNGLL | Works between urf stations.  There is no other implementation to test against. |
+| timberwolf | 1200 bit/s AFSK and 9600 bit/s G3RUH, with HDLC, FX.25 or IL2P.  Tested over audio against Direwolf, and on the air at 1200 bit/s. |
+| ipmodemd | AXUDP and AXTCP, over IPv4 and IPv6. |
+| Node, BBS, chat and CONVERS | For callers over the air and by telnet, SSH and the web.  Mail forwarding and linked chat are tested against LinBPQ. |
+| Internet mail and files | SMTP, POP3, IMAP, NNTP, FTP and SFTP, and a gateway to a mail provider. |
+| aprsd | An APRS station and Internet gateway, with messages and beacons.  `packetd` does the digipeating. |
+| ipgated | IPv4 and IPv6 over AX.25, NET/ROM, ROSE and ARNGLL.  Tested against LinBPQ and JNOS2. |
+| lsockemud and librax25 | Programs written for Linux's AX.25, NET/ROM and ROSE sockets, among them ax25-apps, ax25-tools and FPAC, run unchanged. |
+| kissemud | A TNC2, or a TNC in WA8DED host mode, on a pseudo-terminal.  It places calls but does not answer them. |
+
+### What does not
+
+* A FlexNet search for a station answers for the node's own addresses,
+  and goes on through the node, but the answer does not come back
+  through it.
+* A DAMA slave is built, but no real DAMA master has polled it.  There
+  is no DAMA master.
+* timberwolf's QPSK and O-QPSK modes are experimental.
+* When the AX.25 link under a ROSE link starts over, both ends can take
+  the same side of the ROSE link.
+* AXIP is not supported, and will not be ("AX.25 over IP", below).
+
+[Interop gaps](docs/packetd/interop-gaps.md) has the details, and
+compares packetd with other implementations.
+
+### Where
+
+| System | State |
+| --- | --- |
+| Linux | Everything.  This is where urf is developed and where KZ2X runs. |
+| FreeBSD 15.2, OpenBSD 8.0 | `packetd`, `packetctl`, `ipmodemd`, `call`, `ether`, `ipgated`, `aprsd` and `kissemud` run. |
+| NetBSD, DragonFly BSD, macOS, illumos | Not tried yet.  `ipgated` has code for macOS and illumos that has never run. |
+
+On the BSDs there is no node, BBS or chat yet.  `stationd` and the
+programs it starts do not build there, because the ZeroMQ library that
+is compiled into them has no configuration for those systems.
+
+There is no modem for a sound card there yet either.  On OpenBSD
+timberwolf builds, but the audio library it uses cannot reach a sound
+card.  On FreeBSD it needs the ALSA library from the ports, and has not
+been tried.  A station on either system has its modem on another
+machine, or reaches others over the Internet through `ipmodemd`.
+
+`lsockemud` and `librax25`, which stand in for the sockets of Linux's
+own protocol stack, run on Linux only so far.
+
+## Installing
+
+The build needs Rust 1.95 or later, the Protocol Buffers compiler
+(`protoc`), `cmake`, `pkg-config` and a C compiler.  On Linux it
+also needs the ALSA development files, which are timberwolf's.
+The TLS library, ZeroMQ and SQLite are compiled in, so nothing
+else has to be installed for them.
+
+A station runs the programs of these packages:
+
+```sh
+cargo build --release \
+    -p stationd -p ubbnode -p packetd -p timberwolf \
+    -p userd -p messagesd -p chatd -p webd \
+    -p urf-telnet -p urf-ssh -p urf-sftp -p urf-rf-term \
+    -p urf-finger -p urf-smtp -p urf-pop3 -p urf-imap -p urf-nntp \
+    -p urf-ftp -p urf-relay -p rfmsgsfwd
+```
+
+A package named `urf-foo` builds the program `foo`, except that
+`urf-rf-term` builds `term`.  `packetd` builds `ipmodemd`, `call`,
+`packetctl` and `ether` as well as itself.  `aprsd`, `ipgated`,
+`kissemud` and `lsockemud` are built the same way by a station that
+wants them.
+
+The daemons go in `sbin`, the programs a person runs at a shell go
+in `bin`, and the programs that another program starts for one
+connection, session or call go in `libexec/urf`:
+
+```sh
+sudo install -d /usr/local/sbin /usr/local/bin /usr/local/libexec/urf
+cd target/release
+sudo install -m 755 \
+    stationd packetd ipmodemd timberwolf userd messagesd chatd webd \
+    /usr/local/sbin/
+sudo install -m 755 call packetctl /usr/local/bin/
+sudo install -m 755 \
+    ubbnode telnet ssh sftp term finger smtp pop3 imap nntp ftp \
+    relay rfmsgsfwd \
+    /usr/local/libexec/urf/
+```
+
+`aprsd`, `ipgated`, `kissemud` and `lsockemud` are daemons too and
+go in `sbin`.  `libexec/urf` holds programs named `ssh`, `telnet` and
+`ftp`, which are the station's servers, so it stays out of `PATH`.
+[The install layout](docs/stationd/design/install-layout.md) says why
+the programs are divided this way.  librax25 has
+[an install script of its own](librax25/README.md#using-it).
+
+## Setting Up a Station
+
+This sets up a node and a BBS on one 1200 bit/s radio, which also
+take a telnet login from the same machine.  The radio here is on a USB
+sound card, and is keyed by RTS on a serial port.  The station is N7LEM:
+put your own callsign, and your own devices, in place of these.  The
+configuration files are [KDL](https://kdl.dev).
+
+**1. The modem**, `/etc/urf/timberwolf.kdl`.  `timberwolf --list-devices`
+prints the names of the sound cards.
+
+```kdl
+server {
+    listen { unix "/run/timberwolf/modem.sock" }
+}
+channel "2m" {
+    device "hw:CARD=Device,DEV=0"
+    sample_rate 48000
+    modulation { afsk1200 }
+    framing "hdlc"
+    ptt { serial_rts "/dev/ttyUSB0" }
+    tx_delay "300ms"
+}
+```
+
+**2. The protocols**, `/etc/urf/packetd.kdl`.
+
+```kdl
+control { address unix "/run/packetd-control/control.sock" }
+clients {
+    address unix "/run/packetd/client.sock"
+    descriptors unix "/run/packetd/descriptors.sock"
+}
+modem "tw" { address unix "/run/timberwolf/modem.sock" }
+port "vhf" {
+    modem "tw"
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+```
+
+**3. The station**, `/etc/urf/station.kdl`.  A caller reaches the node at
+`N7LEM` and the BBS at `N7LEM-1`.
+
+```kdl
+station {
+    id "N7LEM"
+    locator "CN87"
+    storage "/var/lib/urf"
+    sockets "/run/stationd/sockets"
+    libexec "/usr/local/libexec/urf"
+}
+tnc {
+    control unix "/run/packetd-control/control.sock"
+    address unix "/run/packetd/client.sock"
+    descriptors unix "/run/packetd/descriptors.sock"
+}
+programs {
+    modem "timberwolf" "/etc/urf/timberwolf.kdl"
+    packetd "packetd" "/etc/urf/packetd.kdl"
+}
+services {
+    node {}
+    bbs {
+        address ax25 "N7LEM-1"
+        maint {}
+    }
+    telnet { address tcp "127.0.0.1" 2323 }
+}
+```
+
+**4. Check the files.**  Each program checks its own.  `stationd` also
+prints the path of every program that the station would start, and fails
+if one is missing.  No program compares its file with another's, so the
+sockets and the names of modems, channels and ports have to agree.
+
+```sh
+timberwolf --check /etc/urf/timberwolf.kdl
+packetd --check /etc/urf/packetd.kdl
+stationd --check /etc/urf/station.kdl
+```
+
+**5. Run it.**  stationd starts all the others, so the station is one
+systemd unit, `/etc/systemd/system/urf.service`.  systemd makes the
+directories for the sockets and for the station's databases:
+
+```ini
+[Unit]
+Description=Packet radio station
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/sbin/stationd /etc/urf/station.kdl
+User=urf
+SupplementaryGroups=audio dialout
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+RuntimeDirectory=stationd timberwolf packetd packetd-control
+StateDirectory=urf
+KillMode=mixed
+TimeoutStopSec=3min
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo useradd --system --shell /usr/sbin/nologin urf
+sudo systemctl enable --now urf
+```
+
+The groups `audio` and `dialout` are the ones that may open the sound
+card and the serial port.  Some distributions call the second one `uucp`.
+
+**6. Name a sysop.**  A new station has none.  This asks for a password:
+
+```sh
+sudo -u urf /usr/local/sbin/userd add-sysop N7LEM /etc/urf/station.kdl
+```
+
+**7. Log in** with `telnet 127.0.0.1 2323`.  `PORTS` lists the radio
+ports, `BBS` goes to the BBS, and `?` lists the commands.  This prints the
+frames that the station sends and hears, as they go by:
+
+```sh
+sudo -u urf packetctl --server unix:/run/packetd/client.sock monitor
+```
+
+### Adding NET/ROM
+
+The station above does no NET/ROM at all, because neither file has a
+`netrom` block.  A station that wants it has one in each.  In
+`packetd.kdl` the block holds the protocol's settings, with the times in
+seconds:
+
+```kdl
+netrom {
+    quality 192
+    broadcast_interval 1800
+    ttl 7
+    min_quality 10
+    max_destinations 200
+    obsolescence_init 6
+    window_size 4
+}
+```
+
+In `station.kdl` it holds the address that other nodes know this one by:
+
+```kdl
+netrom {
+    id "N7LEM-3"
+}
+```
+
+The `node` block under `services` then gives the node its alias:
+
+```kdl
+node {
+    address netrom "LEMNOD"
+}
+```
+
+If only `station.kdl` has the block, the station does not start, and says
+that packetd does no NET/ROM.
+
+### Going on
+
+* **Other stations over the Internet**: add `ipmodemd` to `programs`, a
+  port for it to `packetd.kdl`, and a `route` for each NET/ROM neighbor to
+  `station.kdl`.
+* **SSH, the web, chat, APRS, ROSE and mail forwarding** are each a block
+  in `station.kdl`, which [its reference](docs/stationd/config.md)
+  describes.
+* **A complete station**: [KZ2X's files](docs/stationd/stations/kz2x/README.md)
+  have two radios, five stations over the Internet, ROSE and APRS, and
+  explain what each part is for.
+* **No radio yet**: `ether` takes the place of timberwolf.  It is a modem
+  whose channels exist only between the programs connected to it.
+* **A digipeater or a switch alone** needs only a modem, packetd and
+  [packetctl](docs/packetd/packetctl.md).
+
 ## Source Layout
 
 The workspace's crates, from the bottom:
@@ -126,8 +421,8 @@ The workspace's crates, from the bottom:
 * `lsockemud` and `librax25`: Linux's AX.25, NET/ROM and ROSE sockets
   without the kernel.  `librax25` is the C library that gives an
   unmodified program those sockets by asking `lsockemud`, which serves
-  them through packetd.  It is also gaining the functions of the
-  `libax25` library, so that a program does not need that library too.
+  them through packetd.  It also has the functions of the `libax25`
+  library, so that a program does not need that library too.
   `librax25/wire` holds the messages the two exchange.
 
 One configuration, `station.kdl`, describes the station to stationd
@@ -187,6 +482,7 @@ Supported protocols include,
 * NET/ROM
 * INP3
 * ROSE
+* FlexNet
 * ARNGLL
 
 For AX.25, we support both connected-mode AX.25 (with numbered
@@ -266,94 +562,6 @@ commands, and from Unix we have simple a simple notion of a
 REPL as a "shell" with a set of dynamically scoped "environment"
 variables.
 
-## Building and Installing
-
-The build needs Rust 1.95 or later, the Protocol Buffers compiler
-(`protoc`), `cmake`, `pkg-config` and a C compiler.  On Linux it
-also needs the ALSA development files, which are timberwolf's.
-The TLS library, ZeroMQ and SQLite are compiled in, so nothing
-else has to be installed for them.
-
-A station runs the programs of these packages:
-
-```sh
-cargo build --release \
-    -p stationd -p ubbnode -p packetd -p timberwolf \
-    -p userd -p messagesd -p chatd -p webd \
-    -p urf-telnet -p urf-ssh -p urf-sftp -p urf-rf-term \
-    -p urf-finger -p urf-smtp -p urf-pop3 -p urf-imap -p urf-nntp \
-    -p urf-ftp -p urf-relay -p rfmsgsfwd
-```
-
-A package named `urf-foo` builds the program `foo`, and `packetd`
-builds `ipmodemd`, `call` and `packetctl` as well as itself.  A
-plain `cargo build --release` builds these and everything else
-in the workspace.  `aprsd`, `ipgated`, `kissemud` and `lsockemud`
-are built the same way by a station that wants them.
-
-The programs go in three directories.  The daemons go in `sbin`,
-the programs a person runs at a shell go in `bin`, and the
-programs that another program starts for one connection, session
-or call go in `libexec/urf`:
-
-```sh
-sudo install -d /usr/local/sbin /usr/local/bin /usr/local/libexec/urf
-cd target/release
-sudo install -m 755 \
-    stationd packetd ipmodemd timberwolf userd messagesd chatd webd \
-    /usr/local/sbin/
-sudo install -m 755 call packetctl /usr/local/bin/
-sudo install -m 755 \
-    ubbnode telnet ssh sftp term finger smtp pop3 imap nntp ftp \
-    relay rfmsgsfwd \
-    /usr/local/libexec/urf/
-```
-
-`aprsd`, `ipgated`, `kissemud` and `lsockemud` are daemons too and
-go in `sbin`.  stationd finds the daemons it starts in the
-directory of its own program.  The others are found in the
-directory that the station's configuration file names as
-`libexec`:
-
-```kdl
-station {
-    libexec "/usr/local/libexec/urf"
-}
-```
-
-A station without that line has all of its programs in one
-directory.  `libexec/urf` holds programs named `ssh`, `telnet` and
-`ftp`, which are the station's servers, so it stays out of `PATH`.
-`docs/stationd/design/install-layout.md` says why the programs are
-divided this way.
-
-Nothing else has a fixed place.  stationd is given the path of
-the station's configuration file, and that file names the
-directory for the station's sockets, the directory for its
-state, and the configuration file of each program stationd
-starts.  `docs/stationd/stations/kz2x` is a complete station to
-start from: its five configuration files, what each holds, and
-a systemd unit that runs it as an unprivileged user, with its
-state in systemd's state directory and its sockets in systemd's
-runtime directory.
-`docs/stationd/config.md` describes the station's file.
-
-Each program checks its own file and says what it read:
-
-```sh
-stationd --check station.kdl
-packetd --check packetd.kdl
-ipmodemd --check ipmodemd.kdl
-timberwolf --check timberwolf.kdl
-```
-
-`stationd --check` also prints the path of every program the
-station would start, and fails if one is missing or cannot be
-executed.
-
-A new station has no sysop until `userd add-sysop CALL
-station.kdl` names one.
-
 ## Configuration
 
 Each component system is parameterized by a well-defined
@@ -384,8 +592,7 @@ Additionally, we make heavy use of formal methods, both in terms
 of modeling protocols and complex state machines (for example in
 the handling of receive and transmit windows for AX.25, or in the
 session layer) as well as implementing "proofs" of correctness
-directly in the code, using e.g. the loom framework, Kani, and
-Verus, for example.
+directly in the code, using the loom framework and Kani.
 
 We use `git` for durable change management, though some folks
 do their day-to-day development using Jujutsu as a layer over
