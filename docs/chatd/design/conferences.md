@@ -110,11 +110,18 @@ because all of `chatd-client` is one library, although of the three only
 `ubbnode` subscribes.  The copy does not compile on FreeBSD or OpenBSD, so
 none of those programs can be built there.
 
-Two other ways were considered.  The `zeromq` crate, which is written in
-Rust, would build on those systems and change the least, but it would leave
-two connections where one is enough.  Dividing `chatd-client` in two, so
-that stationd does not link the subscriber, would let stationd build, but
-not `chatd` or `ubbnode`.
+If ZeroMQ stays, every program uses the `zeromq` crate in place of `zmq`.
+It is written in Rust and compiles no C library, so it takes the C library
+out of stationd as well.  Two things would be different from the proposal.
+`ubbnode` would still have two connections to `chatd`.  And the crate keeps
+up to 100,000 events for a subscriber that falls behind, a number that a
+program cannot change, where the limit today is 1000.  A caller whose link
+is too slow for the room is shown what is in the queue before anything
+newer, so a longer queue leaves them further behind.
+
+Dividing `chatd-client` in two, so that stationd does not link the
+subscriber, was considered as well.  It would let stationd build on the
+BSDs, but not `chatd` or `ubbnode`.
 
 ZeroMQ would be the better choice if programs that hold no seat had to hear
 everything that is said, or if programs on other machines did.  There are
