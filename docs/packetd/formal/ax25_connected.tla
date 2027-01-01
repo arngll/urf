@@ -53,7 +53,10 @@
 \* While it holds, an RNR with F=1 that leaves the peer busy does not
 \* end recovery, and only an acknowledgment of something new starts the
 \* retry count over, so a peer that stays busy is given up on at N2
-\* (BusyPeerIsNotWaitedOnToDisconnect, urf-knn.68.371).
+\* (BusyPeerIsNotWaitedOnToDisconnect, urf-knn.68.371).  While none is
+\* pending, an RNR with F=1 has answered the poll and starts the count
+\* over, whatever is unacknowledged, so a busy peer keeps the link
+\* (urf-knn.68.670).
 \*
 \* P and F are left out: the UA and DM that PeerUaWhileAwaiting,
 \* PeerDmWhileAwaiting and PeerResponseWhileRelease stand for answer a
@@ -945,7 +948,12 @@ T1Expired ==
 \* TxBusy.  Nothing left unacknowledged ends recovery and the retry
 \* count starts over; something left goes again from V(A), the SDL's
 \* "invoke retransmission", into the outbox, and recovery goes on
-\* (SDL C4.5b).  While a disconnect is pending, RNR does not end
+\* (SDL C4.5b).  It goes again once for each enquiry, and a further
+\* answer to the same one sends nothing (urf-knn.68.671): which answer
+\* this is the model does not keep, so an RR may do either here, and
+\* ax25_rej_recovery.tla has the rule itself.  RNR starts the retry
+\* count over, except while a disconnect is pending
+\* (urf-knn.68.670).  While a disconnect is pending, RNR does not end
 \* recovery either, whatever it acknowledges.  An N(R) outside the
 \* window is error J and changes nothing the model holds.
 FinalResponse ==
@@ -971,9 +979,12 @@ FinalResponse ==
                     /\ UNCHANGED <<outbox_i, outbox_rr>>
                ELSE /\ IF is_rnr
                        THEN UNCHANGED <<outbox_i, outbox_rr>>
-                       ELSE /\ outbox_i' = outbox_i + ModSub(tx_high, nr)
-                            /\ outbox_rr' = 0
-                    /\ retry_count' = RetriesAfter(nr)
+                       ELSE \/ /\ outbox_i' = outbox_i + ModSub(tx_high, nr)
+                               /\ outbox_rr' = 0
+                            \/ UNCHANGED <<outbox_i, outbox_rr>>
+                    /\ retry_count' = IF is_rnr /\ ~disconnect_pending
+                                      THEN 0
+                                      ELSE RetriesAfter(nr)
                     /\ UNCHANGED link_state
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_high, outbox_other, outbox_polls,
@@ -1776,11 +1787,14 @@ AskedAgainOnlyWhenAcknowledged ==
 \* answers in recovery for ever.  While a disconnect is
 \* pending nothing new is written, so there is only so much to
 \* acknowledge, and an acknowledgment that takes some of it does start
-\* the count over; nothing else does.
+\* the count over.  While none is pending a peer that answers a poll
+\* with RNR starts it over too, since it is there and may stay busy for
+\* as long as it likes (urf-knn.68.670).  Nothing else does.
 RetriesOnlyGrowInRecovery ==
     [][link_state = "TimerRecovery" /\ link_state' = "TimerRecovery"
        => \/ retry_count' >= retry_count
-          \/ disconnect_pending /\ tx_low' # tx_low]_vars
+          \/ disconnect_pending /\ tx_low' # tx_low
+          \/ ~disconnect_pending /\ FinalResponse /\ IsTxBusy(flow_state')]_vars
 
 \* While a disconnect is pending no answer that leaves the peer busy
 \* ends recovery, which is what counts the polls: with

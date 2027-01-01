@@ -179,9 +179,12 @@ VARIABLES
                 \*   recovering  in timer recovery: a poll is out, or its
                 \*               answer left something unacknowledged
                 \*   rc          enquiries T1 has sent since it was not,
-                \*               or since the last progress where
-                \*               RestartsOnProgress
-                \*   requeued    a final RNR held back what goes again
+                \*               since a final RNR, or since the last
+                \*               progress where RestartsOnProgress
+                \*   resend      when what is unacknowledged goes again:
+                \*               on the answer to the poll, when the
+                \*               receiver is busy no more, or it has gone
+                \*               since the poll
                 \*   selected    frames an SREJ has had sent again since
                 \*               the last poll
                 \*   gaveup      N2 enquiries did not end recovery
@@ -227,7 +230,7 @@ InOrder(set) ==
 
 Init ==
     /\ s = [va |-> 0, vs |-> 0, busy |-> FALSE, rejects |-> 0,
-            recovering |-> FALSE, rc |-> 0, requeued |-> FALSE,
+            recovering |-> FALSE, rc |-> 0, resend |-> "on answer",
             selected |-> {}, gaveup |-> FALSE]
     /\ r = [read |-> 0, vr |-> 0, buf |-> {}, rej |-> FALSE, asked |-> {},
             dropped |-> {}, ack |-> FALSE, busy |-> FALSE, out |-> <<>>]
@@ -281,24 +284,32 @@ SendSelected(st, names) ==
              [i \in 1..Len(ns) |-> IFrame(ns[i], FALSE)],
              Len(ns))
 
+\* What was held back while the receiver was busy is held back no more.
+NotHeld(resend) == IF resend = "when not busy" THEN "on answer" ELSE resend
+
 \* The answer to a poll, a response with F set heard in timer recovery.
 \* It ends recovery if it leaves nothing unacknowledged.  Otherwise an
 \* SREJ has the frames it names sent again, passing over those sent
-\* since the poll, an RNR sends nothing, and an RR or a REJ sends
-\* everything from V(A).
+\* since the poll, an RNR sends nothing and starts the count of polls
+\* over (urf-knn.68.670), and an RR or a REJ sends everything from V(A),
+\* once for each poll (urf-knn.68.671).
 OnFinal(fr) ==
     LET st == [Acknowledge(s, fr.n) EXCEPT !.busy = (fr.k = "RNR")]
         sent == st.selected
         rest == From(st, st.va)
     IN
     IF st.va = st.vs
-    THEN Heard([st EXCEPT !.recovering = FALSE, !.rc = 0, !.requeued = FALSE],
+    THEN Heard([st EXCEPT !.recovering = FALSE, !.rc = 0,
+                          !.resend = "on answer"],
                <<>>, 0)
-    ELSE CASE fr.k = "RNR" -> Heard([st EXCEPT !.requeued = TRUE], <<>>, 0)
+    ELSE CASE fr.k = "RNR" -> 
+                Heard([st EXCEPT !.resend = "when not busy", !.rc = 0], <<>>, 0)
            [] fr.k = "SREJ" ->
-                SendSelected([st EXCEPT !.requeued = FALSE],
+                SendSelected([st EXCEPT !.resend = NotHeld(@)],
                              SelectSeq(fr.names, LAMBDA n : n \notin sent))
-           [] OTHER -> Heard([st EXCEPT !.requeued = FALSE], rest,
+           [] fr.k \in {"RR", "REJ"} /\ st.resend = "done" ->
+                Heard(st, <<>>, 0)
+           [] OTHER -> Heard([st EXCEPT !.resend = "done"], rest,
                              IF fr.gap THEN Len(rest) ELSE 0)
 
 \* Any other S frame.  An SREJ has the frames it names sent again and
@@ -308,12 +319,15 @@ OnFinal(fr) ==
 OnSFrame(fr) ==
     LET st == IF Acknowledges(fr) THEN Acknowledge(s, fr.n) ELSE s
         busy == IF fr.k = "SREJ" THEN st.busy ELSE fr.k = "RNR"
-        next == [st EXCEPT !.busy = busy, !.requeued = @ /\ busy]
+        next == [st EXCEPT !.busy = busy, 
+                            !.resend = IF busy THEN @ ELSE NotHeld(@)]
+        held == st.resend = "when not busy" /\ st.va < st.vs
     IN
     CASE fr.k = "SREJ" -> SendSelected(next, fr.names)
       [] fr.k = "REJ" /\ st.rejects < N2 /\ st.va < st.vs ->
             Heard([next EXCEPT !.rejects = @ + 1], From(next, fr.n), 0)
-      [] fr.k = "RR" /\ st.requeued -> Heard(next, From(next, next.va), 0)
+      [] fr.k = "RR" /\ held ->
+            Heard([next EXCEPT !.resend = "done"], From(next, next.va), 0)
       [] OTHER -> Heard(next, <<>>, 0)
 
 \* An N(R) outside [V(A), V(S)] is error J and changes nothing.
@@ -338,7 +352,8 @@ T1 ==
     /\ s.va < s.vs \/ s.busy \/ s.recovering
     /\ IF s.rc >= N2
        THEN s' = [s EXCEPT !.gaveup = TRUE] /\ UNCHANGED to_r
-       ELSE /\ s' = [s EXCEPT !.recovering = TRUE, !.rc = @ + 1, !.selected = {}]
+       ELSE /\ s' = [s EXCEPT !.recovering = TRUE, !.rc = @ + 1, !.selected = {},
+                            !.resend = IF @ = "done" THEN "on answer" ELSE @]
             /\ to_r' = Append(to_r, Enquiry)
     /\ UNCHANGED <<r, given, to_s, faults, lost, again, rejected>>
 
@@ -383,7 +398,10 @@ Select(rx, missing) ==
                  ELSE [i \in 1..Len(ns) |-> Srej(<<ns[i]>>, f(ns[i]))]
     IN [rx EXCEPT !.out = @ \o srejs, !.asked = @ \cup missing]
 
-SayRej(rx) == Say([rx EXCEPT !.rej = TRUE], S("REJ", rx.vr, FALSE))
+\* A REJ says what an acknowledgment owed would, so none is owed after
+\* it (urf-knn.68.672).
+SayRej(rx) ==
+    Say([rx EXCEPT !.rej = TRUE, !.ack = FALSE], S("REJ", rx.vr, FALSE))
 
 \* What a frame out of sequence calls for where REJ is the answer: REJ
 \* at V(R), unless one stands or a frame asked for by SREJ is missing.
@@ -434,11 +452,13 @@ Reject(rx, ns, inseq, high) ==
 \* urf-knn.68.615).  One the receiver cannot tell from an old one, or
 \* past the room the session has left, is out of sequence, and a copy
 \* of one held past V(R) is out of sequence in REJ mode and draws
-\* nothing otherwise.
+\* nothing otherwise.  An acknowledgment is owed for a frame that moves
+\* V(R) or fills the buffer.
 Hear(rx, ns) ==
     LET buf == rx.buf \cup {ns}
         inseq == ns = rx.vr
-        held == [rx EXCEPT !.buf = buf, !.vr = VrOf(rx, buf), !.ack = TRUE,
+        held == [rx EXCEPT !.buf = buf, !.vr = VrOf(rx, buf),
+                           !.ack = @ \/ inseq,
                            !.rej = @ /\ ~inseq, !.asked = @ \ {ns},
                            !.dropped = @ \ {ns}]
         asked == Reject(AskForDropped(held), ns, inseq, High(rx))
@@ -452,7 +472,8 @@ Hear(rx, ns) ==
       [] ~Full(rx) /\ ~Outside(rx, ns) /\ ~InBand(rx, ns)
                   /\ ns \in rx.buf /\ ns > rx.vr ->
             IF Selective THEN rx ELSE OutOfSequence(rx)
-      [] OTHER -> [asked EXCEPT !.busy = @ \/ Full(asked)]
+      [] OTHER -> [asked EXCEPT !.busy = @ \/ Full(asked),
+                                 !.ack = @ \/ Full(asked)]
 
 \* A poll is answered at once with F set, and says all that an owed
 \* acknowledgment would.  A busy receiver answers RNR at V(R).  A REJ
@@ -584,6 +605,7 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 TypeOK ==
     /\ s.va \in 0..Total /\ s.vs \in 0..Total
     /\ s.rejects \in 0..N2 /\ s.rc \in 0..N2
+    /\ s.resend \in {"on answer", "when not busy", "done"}
     /\ s.selected \subseteq s.va..(s.vs - 1)
     /\ r.read \in 0..r.vr /\ r.vr \in 0..s.vs
     /\ r.buf \subseteq r.read..(r.read + Window - 1)

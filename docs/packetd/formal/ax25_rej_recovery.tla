@@ -40,7 +40,13 @@
 \* TimerRecovery::on_t1_expired): a REJ sends again from its N(R) at
 \* most N2 times in a row with nothing acknowledged, a
 \* final RR that leaves frames unacknowledged sends them again
-\* from V(A) (SDL C4.5b), and T1 asks with RR P=1 up to N2 times.
+\* from V(A) (SDL C4.5b), once for each enquiry (urf-knn.68.671), and T1
+\* asks with RR P=1 up to N2 times, which a final RNR starts counting
+\* again (urf-knn.68.670).
+\*
+\* A sender over a channel that makes no fault never gives up, however
+\* long the session leaves the receiver full, where the count starts over
+\* on progress too (UnfaultedStaysUp, ax25_rej_recovery_busy.cfg).
 \*
 \* What it leaves out: sequence numbers are counted, not taken modulo
 \* M, which is exact while k <= M/2, as ax25_connected.tla's
@@ -55,6 +61,7 @@
 \* To check:
 \*   tlc -deadlock -config ax25_rej_recovery.cfg ax25_rej_recovery
 \*   tlc -deadlock -config ax25_rej_recovery_session_lags.cfg ax25_rej_recovery
+\*   tlc -deadlock -config ax25_rej_recovery_busy.cfg ax25_rej_recovery
 \*   tlc -deadlock -config ax25_rej_recovery_gap.cfg ax25_rej_recovery
 \*   (the rule of before: RejectsPerFault is violated)
 
@@ -66,6 +73,8 @@ CONSTANTS
     N2,             \* T1 expiries, and REJ bursts in a row, before giving up
     MaxFaults,      \* fades and copies the channel makes, in all
     SessionKeepsUp, \* the session takes each frame as it arrives
+    RestartsOnProgress, \* packetd's n2_restarts_on_progress: a frame
+                    \* newly acknowledged starts the count toward N2 over
     RejectsAGapLeft \* the rule before urf-vrs: a frame that leaves a gap
                     \* past V(R) is rejected, in sequence or not, and a
                     \* copy of one buffered is not
@@ -76,15 +85,19 @@ ASSUME N2 \in Nat \ {0}
 ASSUME MaxFaults \in Nat
 ASSUME SessionKeepsUp \in BOOLEAN
 ASSUME RejectsAGapLeft \in BOOLEAN
+ASSUME RestartsOnProgress \in BOOLEAN
 
 VARIABLES
     s_va,       \* sender: V(A)
     s_vs,       \* sender: V(S)
     s_busy,     \* sender: the receiver said RNR
     s_rejects,  \* sender: REJ bursts in a row with nothing acknowledged
-    s_rc,       \* sender: enquiries out; 0 is Connected, more TimerRecovery
+    s_rc,       \* sender: enquiries since recovery began or a final RNR
     s_gaveup,   \* sender: N2 enquiries went unanswered, and the link is down
-    s_requeued,
+    s_recovering, \* sender: TimerRecovery, and otherwise Connected
+    s_resend,   \* sender: when what is unacknowledged goes again: on the
+                \* answer to the enquiry, when the receiver is busy no
+                \* more, or it has gone since the enquiry
     r_read,     \* receiver: the next frame the session takes
     r_vr,       \* receiver: V(R)
     r_buf,      \* receiver: what it holds that the session has not taken
@@ -96,10 +109,10 @@ VARIABLES
     faults,     \* fades and copies so far
     rejected    \* REJs the receiver has sent
 
-vars == <<s_va, s_vs, s_busy, s_rejects, s_rc, s_gaveup, s_requeued,
+vars == <<s_va, s_vs, s_busy, s_rejects, s_rc, s_gaveup, s_recovering, s_resend,
           r_read, r_vr, r_buf, r_rej, r_ack, r_busy,
           to_r, to_s, faults, rejected>>
-sender == <<s_va, s_vs, s_busy, s_rejects, s_rc, s_gaveup, s_requeued>>
+sender == <<s_va, s_vs, s_busy, s_rejects, s_rc, s_gaveup, s_recovering, s_resend>>
 receiver == <<r_read, r_vr, r_buf, r_rej, r_ack, r_busy>>
 
 IFrame(n) == [k |-> "I", n |-> n]
@@ -116,7 +129,8 @@ From(from) == [i \in 1..(s_vs - from) |-> IFrame(from + i - 1)]
 
 Init ==
     /\ s_va = 0 /\ s_vs = 0 /\ s_busy = FALSE /\ s_rejects = 0
-    /\ s_rc = 0 /\ s_gaveup = FALSE /\ s_requeued = FALSE
+    /\ s_rc = 0 /\ s_gaveup = FALSE
+    /\ s_recovering = FALSE /\ s_resend = "on answer"
     /\ r_read = 0 /\ r_vr = 0 /\ r_buf = {} /\ r_rej = FALSE
     /\ r_ack = FALSE /\ r_busy = FALSE
     /\ to_r = <<>> /\ to_s = <<>>
@@ -133,13 +147,14 @@ Send ==
     /\ s_vs < Total /\ s_vs - s_va < Window
     /\ to_r' = Append(to_r, IFrame(s_vs))
     /\ s_vs' = s_vs + 1
-    /\ UNCHANGED <<s_va, s_busy, s_rejects, s_rc, s_gaveup, s_requeued, receiver,
+    /\ UNCHANGED <<s_va, s_busy, s_rejects, s_rc, s_gaveup, s_recovering, s_resend, receiver,
                    to_s, faults, rejected>>
 
 \* An S frame arrives.  An N(R) outside [V(A), V(S)] is error J and
 \* changes nothing.  One that moves V(A) ends a run of REJs.  The final
 \* response to an enquiry ends recovery if it leaves nothing
-\* unacknowledged, and otherwise, unless it is RNR, has the rest sent again from V(A).
+\* unacknowledged, and otherwise, unless it is RNR, has the rest sent
+\* again from V(A), if it has not been since the enquiry.
 \* A REJ has the rest sent again from its N(R), unless N2 have in a row.
 SenderHears ==
     /\ to_s # <<>>
@@ -147,26 +162,34 @@ SenderHears ==
     /\ LET fr == Head(to_s)
            nr == fr.n
            rejects == IF nr > s_va THEN 0 ELSE s_rejects
+           rc == IF RestartsOnProgress /\ nr > s_va THEN 0 ELSE s_rc
        IN
        IF s_gaveup \/ nr < s_va \/ nr > s_vs
        THEN UNCHANGED <<sender, to_r>>
        ELSE
            /\ s_va' = nr
-           /\ IF fr.f /\ s_rc > 0
+           /\ IF fr.f /\ s_recovering
               THEN /\ s_busy' = (fr.k = "RNR")
                    /\ s_rejects' = rejects
-                   /\ s_requeued' = (fr.k = "RNR" /\ nr # s_vs)
-                   /\ IF nr = s_vs
-                      THEN s_rc' = 0 /\ UNCHANGED to_r
-                      ELSE IF fr.k = "RNR"
-                      THEN UNCHANGED <<to_r, s_rc>>
-                      ELSE to_r' = to_r \o From(nr) /\ UNCHANGED s_rc
+                   /\ s_recovering' = (nr # s_vs)
+                   /\ s_rc' = IF nr = s_vs \/ fr.k = "RNR" THEN 0 ELSE rc
+                   /\ s_resend' = CASE nr = s_vs -> "on answer"
+                                    [] nr # s_vs /\ fr.k = "RNR" -> "when not busy"
+                                    [] OTHER -> "done"
+                   /\ to_r' = IF nr = s_vs \/ fr.k = "RNR" \/ s_resend = "done"
+                              THEN to_r
+                              ELSE to_r \o From(nr)
               ELSE /\ s_busy' = (fr.k = "RNR")
-                   /\ UNCHANGED s_rc
-                   /\ s_requeued' = (s_requeued /\ fr.k = "RNR")
+                   /\ s_rc' = rc
+                   /\ UNCHANGED s_recovering
+                   /\ s_resend' =
+                        CASE s_resend # "when not busy" \/ fr.k = "RNR" -> s_resend
+                          [] s_resend = "when not busy" /\ fr.k = "RR"
+                                /\ nr # s_vs -> "done"
+                          [] OTHER -> "on answer"
                    /\ IF fr.k = "REJ" /\ rejects < N2
                       THEN s_rejects' = rejects + 1 /\ to_r' = to_r \o From(nr)
-                      ELSE IF fr.k = "RR" /\ s_requeued /\ s_busy
+                      ELSE IF fr.k = "RR" /\ s_resend = "when not busy"
                       THEN s_rejects' = rejects /\ to_r' = to_r \o From(nr)
                       ELSE s_rejects' = rejects /\ UNCHANGED to_r
            /\ UNCHANGED <<s_vs, s_gaveup>>
@@ -179,22 +202,27 @@ SenderHears ==
 T1 ==
     /\ ~s_gaveup
     /\ to_r = <<>> /\ to_s = <<>> /\ ~r_ack
-    /\ s_va < s_vs \/ s_busy \/ s_rc > 0
+    /\ s_va < s_vs \/ s_busy \/ s_recovering
     /\ IF s_rc >= N2
-       THEN s_gaveup' = TRUE /\ UNCHANGED <<s_rc, to_r>>
-       ELSE s_rc' = s_rc + 1 /\ to_r' = Append(to_r, Enquiry) /\ UNCHANGED s_gaveup
-    /\ UNCHANGED <<s_va, s_vs, s_busy, s_rejects, s_requeued, receiver, to_s, faults, rejected>>
+       THEN s_gaveup' = TRUE /\ UNCHANGED <<s_rc, s_recovering, s_resend, to_r>>
+       ELSE /\ s_rc' = s_rc + 1 /\ s_recovering' = TRUE
+            /\ s_resend' = IF s_resend = "done" THEN "on answer" ELSE s_resend
+            /\ to_r' = Append(to_r, Enquiry)
+            /\ UNCHANGED s_gaveup
+    /\ UNCHANGED <<s_va, s_vs, s_busy, s_rejects, receiver, to_s, faults, rejected>>
 
 \* ================================================================
 \* The receiver
 \* ================================================================
 
 \* What a frame out of sequence calls for: REJ at V(R), unless one
-\* stands.
+\* stands.  It says what an acknowledgment owed would, so none is owed
+\* after it (urf-knn.68.672).
 RejectOutOfSequence ==
     IF r_rej
-    THEN UNCHANGED <<r_rej, to_s, rejected>>
+    THEN UNCHANGED <<r_rej, r_ack, to_s, rejected>>
     ELSE /\ r_rej' = TRUE
+         /\ r_ack' = FALSE
          /\ to_s' = Append(to_s, S("REJ", r_vr, FALSE))
          /\ rejected' = rejected + 1
 
@@ -226,16 +254,17 @@ ReceiveI(ns) ==
             \* In the window by V(R), and past the room the session has
             \* left: rejected as out of sequence.
             /\ RejectOutOfSequence
-            /\ UNCHANGED <<r_read, r_vr, r_buf, r_ack, r_busy>>
+            /\ UNCHANGED <<r_read, r_vr, r_buf, r_busy>>
       [] ns \in r_buf ->
             \* A copy of one held past V(R): a duplicate, rejected under
             \* the rule since urf-vrs and dropped under the rule of before.
             /\ IF RejectsAGapLeft
-               THEN UNCHANGED <<r_rej, to_s, rejected>>
+               THEN UNCHANGED <<r_rej, r_ack, to_s, rejected>>
                ELSE RejectOutOfSequence
-            /\ UNCHANGED <<r_read, r_vr, r_buf, r_ack, r_busy>>
+            /\ UNCHANGED <<r_read, r_vr, r_buf, r_busy>>
       [] OTHER ->
-            \* Taken, and so acknowledged when T2 runs out or RNR goes.
+            \* Taken, and, where it moves V(R) or fills the buffer, so
+            \* acknowledged when T2 runs out or a REJ or RNR goes.
             \* A session that keeps up takes what is in sequence at once.
             /\ r_buf' = kept
             /\ r_read' = read
@@ -244,7 +273,7 @@ ReceiveI(ns) ==
             /\ to_s' = to_s \o rejs
             /\ rejected' = rejected + Len(rejs)
             /\ r_busy' = (r_busy \/ full)
-            /\ r_ack' = TRUE
+            /\ r_ack' = (full \/ ((r_ack \/ inseq) /\ ~rej))
 
 \* An enquiry arrives: answered at once, RR or RNR with F set at V(R),
 \* which says all an owed acknowledgment would (answer_poll).
@@ -325,7 +354,8 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 TypeOK ==
     /\ s_va \in 0..Total /\ s_vs \in 0..Total
     /\ s_busy \in BOOLEAN /\ s_rejects \in 0..N2
-    /\ s_rc \in 0..N2 /\ s_gaveup \in BOOLEAN /\ s_requeued \in BOOLEAN
+    /\ s_rc \in 0..N2 /\ s_gaveup \in BOOLEAN /\ s_recovering \in BOOLEAN
+    /\ s_resend \in {"on answer", "when not busy", "done"}
     /\ r_read \in 0..Total /\ r_vr \in 0..Total
     /\ r_buf \subseteq 0..(Total - 1)
     /\ r_rej \in BOOLEAN /\ r_ack \in BOOLEAN /\ r_busy \in BOOLEAN
@@ -346,6 +376,11 @@ Acknowledged ==
 \* frame of the burst it draws, arriving in sequence, does not ask
 \* again (urf-vrs).  ax25_rej_recovery_gap.cfg violates it.
 RejectsPerFault == rejected <= faults
+
+\* A sender gives up only on a channel that has lost or copied
+\* something: one whose receiver hears every poll and answers that it is
+\* busy keeps the link (urf-knn.68.670).
+UnfaultedStaysUp == faults = 0 => ~s_gaveup
 
 \* The frame V(R) waits for is never answered with REJ, whatever gap
 \* the frames held past it leave (4.3.2.3, SDL C4.4c; urf-vrs).

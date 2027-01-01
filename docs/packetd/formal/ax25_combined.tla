@@ -427,7 +427,9 @@ T1Expired ==
 
 \* The answer to the enquiry: recovery ends only with nothing left
 \* unacknowledged, and otherwise, unless it is RNR, the rest goes again from V(A) (SDL
-\* C4.5b; state.rs, on_final_response).  An N(R)
+\* C4.5b; state.rs, on_final_response), or nothing does where it has
+\* gone since the enquiry already (urf-knn.68.671).  RNR starts the
+\* retry count over (urf-knn.68.670).  An N(R)
 \* outside the window is error J and changes nothing.
 FinalResponse ==
     /\ ~rt_active
@@ -446,8 +448,10 @@ FinalResponse ==
                     /\ UNCHANGED queued
                ELSE /\ IF is_rnr
                        THEN UNCHANGED queued
-                       ELSE queued' = queued + ModSub(tx_high, nr)
-                    /\ UNCHANGED <<link_state, retry_count>>
+                       ELSE \/ queued' = queued + ModSub(tx_high, nr)
+                            \/ UNCHANGED queued
+                    /\ retry_count' = IF is_rnr THEN 0 ELSE retry_count
+                    /\ UNCHANGED link_state
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_high, recv_vars,
                     window_size,
