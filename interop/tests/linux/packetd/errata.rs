@@ -1395,6 +1395,42 @@ fn assert_refused_for_its_facilities(linux: &GuestAndPacketd, output: &str, fram
     );
 }
 
+fn with_eleven_digits_in_each_address(mut call_request: Vec<u8>) -> Vec<u8> {
+    call_request[3] = 0xBB;
+    call_request
+}
+
+fn ending_after_its_addresses(mut call_request: Vec<u8>) -> Vec<u8> {
+    call_request.truncate(14);
+    call_request
+}
+
+#[test]
+fn r19_linux_ignores_a_call_request_it_cannot_read_and_packetd_clears_the_call() {
+    let mut linux = GuestAndPeer::restarted();
+    let GuestAndPeer { runtime, peer, .. } = &mut linux;
+    let asked = |lci| call_request_without_address_facilities(lci, ADDRESS, GUEST_ADDRESS);
+    let cleared = runtime.block_on(async {
+        peer.send(&with_eleven_digits_in_each_address(asked(1))).await;
+        peer.send(&ending_after_its_addresses(asked(2))).await;
+        peer.send(&asked(3)).await;
+        peer.heard().await
+    });
+    assert_eq!(cleared, [0x10, 0x03, 0x13, 0x05, 0x78]);
+
+    let mut packetd = PacketdAndPeer::restarted();
+    let PacketdAndPeer { runtime, peer, .. } = &mut packetd;
+    let asked = |lci| call_request_without_address_facilities(lci, GUEST_ADDRESS, ADDRESS);
+    let (lengths, short) = runtime.block_on(async {
+        peer.send(&with_eleven_digits_in_each_address(asked(1))).await;
+        let lengths = peer.heard().await;
+        peer.send(&ending_after_its_addresses(asked(2))).await;
+        (lengths, peer.heard().await)
+    });
+    assert_eq!(lengths[..5], [0x10, 0x01, 0x13, 0x13, 0x43]);
+    assert_eq!(short[..5], [0x10, 0x02, 0x13, 0x03, 0x4C]);
+}
+
 #[test]
 fn r14_linux_counts_two_calling_and_four_called_digipeaters_and_writes_five_and_packetd_refuses() {
     let mut linux = routed(&LINUX_OPTIONS);
