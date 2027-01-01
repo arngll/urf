@@ -224,6 +224,16 @@ pub enum ControlField {
     },
 }
 
+impl ControlField {
+    pub fn modulus(&self) -> Option<Modulus> {
+        match self {
+            Self::I { ns, .. } => Some(ns.modulus()),
+            Self::S { nr, .. } => Some(nr.modulus()),
+            Self::U { .. } => None,
+        }
+    }
+}
+
 impl fmt::Display for ControlField {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

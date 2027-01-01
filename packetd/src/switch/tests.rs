@@ -4099,9 +4099,10 @@ fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way()
     handle.insert_link(key, LinkEntry::fed_by(link_tx));
     handle.numbered(&key, Modulus::Mod128);
     let mut watching = handle.monitor().subscribe(crate::monitor::Filter::every_frame());
+    let three = urf_protocol::ax25::Seq::new(3, Modulus::Mod128).unwrap();
     let ready = |to: &str, from: &str| {
-        let ui = Frame::ui(id(to), id(from), &[], urf_protocol::ax25::Pid::NoLayer3, b"").encode();
-        Bytes::from([&ui[..ui.len() - 2], &[0x01, 0x06]].concat())
+        let rr = urf_protocol::ax25::SupervisoryKind::Rr;
+        Frame::response_s(id(to), id(from), rr, three, Final::NotFinal)
     };
     let mut seen = || {
         let Some(Told::Item(crate::monitor::Event::Frame(passed))) = watching.try_recv() else {
@@ -4111,12 +4112,13 @@ fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way()
         let ControlField::S { nr, .. } = seen.frame.control else { panic!("not supervisory") };
         (nr.value(), seen.modulus_known)
     };
-    handle.route_frame(VHF, &ready("NJ7P", "N7LEM"));
+    handle.route_frame(VHF, &ready("NJ7P", "N7LEM").encode());
     assert_eq!(seen(), (3, true));
-    let vhf = (VHF, &**handle.mac(VHF).unwrap());
-    handle.transmitted(vhf, &ready("N7LEM", "NJ7P"), None);
+    let (mac, queued) = handle.leaving(VHF, &ready("N7LEM", "NJ7P"), None, None).unwrap();
+    handle.numbered(&key, Modulus::Mod8);
+    handle.transmitted((VHF, mac), &queued);
     assert_eq!(seen(), (3, true));
-    handle.transmitted(vhf, &ready("W1AW", "NJ7P"), None);
+    handle.transmitted((VHF, mac), &port::Leaving { modulus: None, ..queued });
     assert_eq!(seen(), (0, false));
 }
 

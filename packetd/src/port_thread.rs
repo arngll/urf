@@ -217,9 +217,8 @@ impl Port {
 
     /// Wrap raw bytes in a TransmitRequest and send to the modem.
     fn transmit_to_modem(&self, departure: Departure) {
-        let Departure { leaving: Leaving { frame, mode, link, waits }, skip_persistence } =
-            departure;
-        if let Some(reason) = waits.dropped_at(Instant::now()) {
+        let Departure { leaving, skip_persistence } = departure;
+        if let Some(reason) = leaving.waits.dropped_at(Instant::now()) {
             crate::metrics::record_frame_dropped(reason);
             debug!(port = %self.mac.name(), reason, "frame dropped: it waited too long to go out");
             return;
@@ -231,7 +230,8 @@ impl Port {
                 return;
             }
         };
-        self.switch.transmitted((self.port_id, &self.mac), &frame, mode);
+        self.switch.transmitted((self.port_id, &self.mac), &leaving);
+        let Leaving { frame, modulus: _, mode, link, waits } = leaving;
         let (modulation, framing) = crate::link_mode::asked(mode);
         let went_out = match waits {
             Waits::HelloUntil { went_out, .. } => Some(went_out),

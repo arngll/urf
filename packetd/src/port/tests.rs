@@ -27,7 +27,7 @@ impl std::ops::Deref for Leaving {
 impl Leaving {
     pub(crate) fn for_tests(frame: &'static [u8]) -> Self {
         let frame = Bytes::from_static(frame);
-        Self { frame, mode: None, link: None, waits: Waits::AsLongAsItTakes }
+        Self { frame, modulus: None, mode: None, link: None, waits: Waits::AsLongAsItTakes }
     }
 }
 

@@ -1297,7 +1297,9 @@ impl Handle {
         given: Option<Mode>,
         link: Option<Sender<port::NoRoute>>,
     ) -> Option<(&port::Mac, port::Leaving)> {
-        self.ax25_leaving(id, frame.path().next_hop(), frame.encode(), given, link)
+        let (mac, leaving) =
+            self.ax25_leaving(id, frame.path().next_hop(), frame.encode(), given, link)?;
+        Some((mac, port::Leaving { modulus: frame.control().modulus(), ..leaving }))
     }
 
     fn ax25_leaving(
@@ -1310,7 +1312,8 @@ impl Handle {
     ) -> Option<(&port::Mac, port::Leaving)> {
         let mac = self.transmitting_on(id)?;
         let mode = mac.mode_to(Some(next), given);
-        Some((mac, port::Leaving { frame, mode, link, waits: Waits::AsLongAsItTakes }))
+        let waits = Waits::AsLongAsItTakes;
+        Some((mac, port::Leaving { frame, modulus: None, mode, link, waits }))
     }
 
     pub(crate) fn transmit_arngll(
@@ -1337,17 +1340,15 @@ impl Handle {
             let modulation = modulation.unwrap_or(default.modulation);
             Mode::from(arngll::link::Mode { modulation, framing })
         });
-        Some((mac, port::Leaving { frame, mode, link: None, waits: Waits::AsLongAsItTakes }))
+        let waits = Waits::AsLongAsItTakes;
+        Some((mac, port::Leaving { frame, modulus: None, mode, link: None, waits }))
     }
 
-    pub(crate) fn transmitted(
-        &self,
-        (on, mac): (port::Num, &port::Mac),
-        frame: &[u8],
-        mode: Option<Mode>,
-    ) {
+    pub(crate) fn transmitted(&self, (on, mac): (port::Num, &port::Mac), leaving: &port::Leaving) {
         crate::metrics::record_frame_transmitted(mac.name());
-        self.observed((on, mac), &protocol::classify(frame), frame, How::Transmitted(mode));
+        let port::Leaving { frame, modulus, mode, .. } = leaving;
+        let how = How::Transmitted(*mode);
+        self.observed((on, mac), &protocol::classify(frame), frame, how, |_| *modulus);
     }
 
     fn transmitting_on(&self, id: port::Num) -> Option<&port::Mac> {
@@ -1367,6 +1368,7 @@ impl Handle {
         frame: &Result<protocol::LinkFrame, protocol::ClassifyError>,
         raw: &[u8],
         how: How,
+        modulus_of: impl FnOnce(&ax25::codec::Path) -> Option<Modulus>,
     ) {
         use crate::monitor::{Event, Passed, decoded, stations_heard};
         let at = jiff::Timestamp::now();
@@ -1376,14 +1378,8 @@ impl Handle {
         if !self.shared.monitor.any() {
             return;
         }
-        let modulus = match (frame, &how) {
-            (Ok(protocol::LinkFrame::Ax25(frame)), How::Received(_)) => self.modulus_of(&LinkKey {
-                port: on,
-                remote: *frame.src_id(),
-                local: *frame.dst_id(),
-            }),
-            (Ok(protocol::LinkFrame::Ax25(frame)), How::Transmitted(_)) => self
-                .modulus_of(&LinkKey { port: on, remote: *frame.dst_id(), local: *frame.src_id() }),
+        let modulus = match frame {
+            Ok(protocol::LinkFrame::Ax25(frame)) => modulus_of(frame.path()),
             _ => None,
         };
         let received = matches!(how, How::Received(_));
@@ -1561,7 +1557,13 @@ impl Handle {
         crate::metrics::record_frame_received(mac.name());
 
         let classified = protocol::classify(raw);
-        self.observed((port_id, mac), &classified, raw, How::Received(reception));
+        self.observed((port_id, mac), &classified, raw, How::Received(reception), |path| {
+            self.modulus_of(&LinkKey {
+                port: port_id,
+                remote: *path.src_id(),
+                local: *path.dst_id(),
+            })
+        });
         if let Ok(frame) = &classified
             && self.hear_command_to_all((port_id, mac), frame, raw, reception, now)
         {

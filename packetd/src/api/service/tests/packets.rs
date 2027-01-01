@@ -98,7 +98,7 @@ impl Station {
 
     pub(super) fn gives_the_modem(&self, leaving: &port::Leaving) {
         let vhf = self.switch.mac(VHF).unwrap();
-        self.switch.transmitted((VHF, vhf), &leaving.frame, leaving.mode);
+        self.switch.transmitted((VHF, vhf), leaving);
     }
 
     pub(super) async fn on_the_air(&self) -> port::Leaving {
