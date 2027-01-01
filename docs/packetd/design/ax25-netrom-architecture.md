@@ -1055,7 +1055,16 @@ and start T3 there: a Linux peer clears its busy condition with one
 unpolled RR, and with that RR lost the link would wait up to T3.
 
 A busy peer may keep a link that is in use for as long as it likes,
-but not one that is coming down.  While a disconnect is pending, which
+whether or not a frame of ours is unacknowledged, but not one that is
+coming down.  N2 counts tries to get a response with F set (6.4.11), and
+an RNR with F set is one, so it starts the retry count over although it
+acknowledges nothing, and the link is polled every T1 until the peer is
+ready or stops answering (urf-knn.68.670).  The figure, C4.5b, leaves
+the count as it was while frames are unacknowledged, and so ends a link
+whose peer is busy for N2 times T1, as Direwolf does; with nothing
+unacknowledged the same figure keeps the link without limit.
+
+While a disconnect is pending, which
 means that everyone using the link has asked for it to come down and
 it is up only until what they wrote is acknowledged
 (`LinkContext::set_disconnect_pending`), a final RNR does not end
@@ -1070,7 +1079,7 @@ the master is still busy that counts (`Link::take_turn`)
 bounded by the same number of polls, which the link thread counts for
 it.
 
-A peer that answers every
+A peer that is not busy, answers every
 enquiry and acknowledges nothing is given up on at N2; one whose
 N(R) names a frame never sent is error J, and recovery goes on.
 New data from the session goes during recovery too, as SDL C4.5a
@@ -1148,7 +1157,8 @@ of twenty, two seconds after data last moved and with every frame
 delivered.
 
 The default stays as the figures count, because the standard makes
-them normative.  Every example configuration here sets
+them normative.  The one exception is an enquiry answered with RNR, which
+is not counted either way (above).  Every example configuration here sets
 `n2_restarts_on_progress`, and so do the tests that run links:
 testkit's packetd for the live tests, and the simulation.  It is
 written out in each configuration, not made the default, so that the
@@ -7148,9 +7158,11 @@ the master has not acknowledged, from V(A) in N(S) order, then the new
 data, as Linux's `ax25_ds_enquiry_response` requeues the unacknowledged
 frames ahead of what is still to go.  To a peer that
 said RNR a turn sends the answer alone, as Linux requeues nothing while
-`AX25_COND_PEER_RX_BUSY` is set, but a turn that finds frames sent and
-unacknowledged still counts as unanswered, as Linux's
-`ax25_ds_t1_timeout` counts it; after N2 of them the link ends as an
+`AX25_COND_PEER_RX_BUSY` is set, and while the link is in use such a
+turn starts the count of unanswered turns over, as an RNR that answers
+our own poll starts the retry count over.  Linux's `ax25_ds_t1_timeout`
+counts it where frames are unacknowledged.  While a disconnect is
+pending every such turn counts, and after N2 of them the link ends as an
 extended peer busy (error U), as AX.25 2.2 ends one.
 T1 says nothing under a master, the poll being what sends again; T2
 still builds the acknowledgment it owes, which waits for a turn; and T3

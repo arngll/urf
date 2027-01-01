@@ -2344,14 +2344,17 @@ impl TimerRecovery {
         // starts over, which nothing short of this does.  Something is
         // not: it goes again from V(A), as the SDL's "invoke
         // retransmission", T1 runs on it, and recovery goes on, so a
-        // peer that answers every enquiry and acknowledges nothing is
-        // given up on at N2.  To a peer that answered RNR nothing goes:
+        // peer that is not busy, answers every enquiry and acknowledges
+        // nothing is given up on at N2.  To a peer that answered RNR nothing goes:
         // the SDL's "I frame pops off queue" holds what that queued
         // while the peer is busy, as Linux's ax25_kick does, and the RR
         // that says it is busy no more is what sends it again.
         let still_busy = ctx.disconnect_pending() && self.inner.flow.contains(Busy::TX);
         if self.inner.va() == self.inner.vs() && !still_busy {
             return self.recovered(ctx, kind, round_trip);
+        }
+        if kind == SupervisoryKind::Rnr && !ctx.disconnect_pending() {
+            self.inner.conditions.retry_count = 0;
         }
         let indications = self.resend(ctx, frame, was_busy);
         let effects = WindowEffects {

@@ -364,12 +364,12 @@ impl TransmitWindow {
 
     /// A DAMA master's turn while the peer is busy: what answers its
     /// poll and no piece, as Linux's `ax25_ds_enquiry_response`
-    /// requeues nothing while the peer's receiver is busy; and how
-    /// many pieces have gone before, which stay held for a later turn.
-    pub(crate) fn answers(&mut self) -> (Vec<Frame>, usize) {
-        let unacknowledged = self.withdraw_pieces();
+    /// requeues nothing while the peer's receiver is busy.  The
+    /// pieces stay held for a later turn.
+    pub(crate) fn answers(&mut self) -> Vec<Frame> {
+        self.withdraw_pieces();
         self.polled = true;
-        (self.take_frames(), unacknowledged)
+        self.take_frames()
     }
 
     /// Take the I-frames out of the outbox, leaving what answers, and

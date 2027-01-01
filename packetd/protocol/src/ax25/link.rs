@@ -778,12 +778,11 @@ impl AwaitingRelease {
 impl Connected {
     /// The turn a DAMA master's poll grants: the answers, then every
     /// piece from V(A), and how many of those have gone before.  To a
-    /// busy peer only the answers go, though what it has not
-    /// acknowledged still counts.
+    /// busy peer only the answers go, and none is counted.
     fn dama_turn(&mut self, ctx: &LinkContext) -> (Vec<Frame>, usize) {
         let w = &mut self.windows;
         if self.flow.contains(Busy::TX) {
-            return w.tx.answers();
+            return (w.tx.answers(), 0);
         }
         w.tx.turn(ctx.local_id, ctx.remote_id, w.rx.vr())
     }

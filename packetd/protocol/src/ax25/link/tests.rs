@@ -2556,7 +2556,7 @@ fn a_master_that_is_no_longer_busy_gets_the_frame_again() {
         vec![poll_answered(0), our_text(0, b"one")],
         "an RR clears the busy condition, and the frame goes again"
     );
-    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 2 });
+    assert_eq!(ctx.dama(), Dama::UnderMaster { slave: SLAVE, unanswered: 1 });
 }
 
 /// The master's I frame `ns`, unpolled, acknowledging nothing of ours.
