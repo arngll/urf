@@ -39,12 +39,12 @@ fn open_master() -> io::Result<OwnedFd> {
     Ok(master)
 }
 
-#[cfg(not(any(target_os = "netbsd", target_os = "openbsd")))]
+#[cfg(not(any(target_os = "dragonfly", target_os = "netbsd", target_os = "openbsd")))]
 fn slave_name(master: &OwnedFd) -> io::Result<CString> {
     Ok(rustix::pty::ptsname(master, Vec::new())?)
 }
 
-#[cfg(any(target_os = "netbsd", target_os = "openbsd"))]
+#[cfg(any(target_os = "dragonfly", target_os = "netbsd", target_os = "openbsd"))]
 fn slave_name(master: &OwnedFd) -> io::Result<CString> {
     use std::ffi::CStr;
     use std::os::fd::AsRawFd;

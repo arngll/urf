@@ -144,7 +144,7 @@ gateway station, the program sees only the final destination.
 | Live tests | Against LinBPQ and JNOS2. | Against Linux, for now |
 | ARNGLL and the MTU | One device for each family: an ARNGLL interface carries IPv4 or IPv6, as Linux has `wpan0` for an 802.15.4 radio and `lowpan0` above it. | One device at 1280 with ipgated fragmenting IPv4; one device the size of a frame, which the kernel will not run IPv6 on |
 | Who configures the device | ipgated makes or opens it and sets its MTU.  Its IP addresses and routes are the operator's. | ipgated applying addresses and routes from its configuration; a device configured wholly beforehand |
-| Systems | Linux, FreeBSD, OpenBSD, NetBSD, illumos and macOS. | Linux alone |
+| Systems | Linux, FreeBSD, OpenBSD, NetBSD, DragonFly BSD, illumos and macOS. | Linux alone |
 | Name | `ipgated`, after LinBPQ's IP Gateway. | `tund`, `netattachd` |
 
 ## What the packet interface must offer
@@ -487,15 +487,16 @@ systems provide:
 | FreeBSD | `/dev/tun` | `/dev/tap` | routing socket |
 | OpenBSD | `/dev/tunN` | `/dev/tapN` | routing socket |
 | NetBSD | `/dev/tunN` | `/dev/tapN` | routing socket |
+| DragonFly BSD | `/dev/tunN` | `/dev/tapN` | routing socket |
 | illumos | the `tun` driver | the `tap` driver | routing socket |
 | macOS | `utun` | none of its own; a pair of `feth` interfaces | routing socket |
 
-`device` uses the `tun-rs` crate, except for a TAP device on
-illumos, and asks for no packet information header, so each read and
+`device` uses the `tun-rs` crate, except on DragonFly BSD and for a TAP
+device on illumos, and asks for no packet information header, so each read and
 write is one bare packet or frame.  On Linux this is the kernel's
 `IFF_NO_PI`.  On the BSDs and macOS the address family goes
-ahead of each packet of a TUN device, and `tun-rs` removes it from what
-it reads and adds it to what it writes.
+ahead of each packet of a TUN device, and `tun-rs`, or `device` itself on
+DragonFly BSD, removes it from what it reads and adds it to what it writes.
 
 On Linux ipgated opens the device named in its configuration, or makes it
 if it does not exist, and the device stays when ipgated ends, with its
@@ -503,15 +504,17 @@ addresses and routes.  On FreeBSD it always makes the device and gives it
 the configured name, which may be any name that no other interface has.  The
 device goes when ipgated ends, so its addresses and routes are set again
 after each start.  Elsewhere the name has to be the system's own, such as
-`tun0`, and on OpenBSD and NetBSD too the device goes when ipgated ends.
-NetBSD's `/dev` has the units 0 to 3 of each, and `MAKEDEV` makes more.
+`tun0`, and on the other BSDs too the device goes when ipgated ends.
+NetBSD's `/dev` has the units 0 to 3 of each, and `MAKEDEV` makes more.  On
+DragonFly BSD a device that is already there, because the operator made it or
+because ipgated was killed, is opened again unless another program has it.
 
-FreeBSD makes a TUN device as a point-to-point interface.  Such an interface
-has one far end, and the kernel refuses an IPv4 route through any other
-station on the link.  A packet radio port reaches many stations, so ipgated
-puts the device in broadcast mode with `TUNSIFMODE` before it brings the
-device up.  An address is then given with its subnet alone, as on Linux, and
-any station of the subnet may be a gateway:
+FreeBSD and DragonFly BSD make a TUN device as a point-to-point interface.
+Such an interface has one far end, and the kernel refuses an IPv4 route
+through any other station on the link.  A packet radio port reaches many
+stations, so ipgated puts the device in broadcast mode with `TUNSIFMODE`
+before it brings the device up.  An address is then given with its subnet
+alone, as on Linux, and any station of the subnet may be a gateway:
 
 ```
 ifconfig ax0 inet 44.0.0.1/24
@@ -917,8 +920,8 @@ On Linux all of these times belong to the device.  On the BSDs
 and macOS the IPv4 neighbor times belong to the system and are shared by
 every interface.  ipgated changes nothing except its own device, so it
 leaves them alone.  Of the IPv6 times it sets those that the system
-keeps for each device, which is the retransmit time on FreeBSD, NetBSD and
-illumos and nothing on OpenBSD or macOS.
+keeps for each device, which is the retransmit time on FreeBSD, NetBSD,
+DragonFly BSD and illumos and nothing on OpenBSD or macOS.
 
 On an ARNGLL interface in TAP mode the kernel does its own neighbor
 discovery.  Its solicitations and advertisements are sent on the air
@@ -1186,9 +1189,9 @@ this design's own.
 
 The notes here on the crates, the live rigs and LinBPQ record what the
 work on Linux settled, and those on the BSDs what running ipgated on FreeBSD
-15.2, OpenBSD 8.0 and NetBSD 11.1 settled.  On each, as on Linux, two ipgated on
-one ARNGLL channel ping each other in IPv4 and IPv6, with a TUN device and
-with a TAP device.  What remains to be confirmed is how the device and the
+15.2, OpenBSD 8.0, NetBSD 11.1 and DragonFly BSD 6.4 settled.  On each, as on
+Linux, two ipgated on one ARNGLL channel ping each other in IPv4 and IPv6, with
+a TUN device and with a TAP device.  What remains to be confirmed is how the device and the
 routing socket behave on macOS and illumos, where ipgated has not yet run, and
 whether a RATS switch passes call user data on.
 
@@ -1196,7 +1199,9 @@ whether a RATS switch passes call user data on.
   OpenBSD, macOS and illumos.  On FreeBSD it opens `/dev/tun` or
   `/dev/tap` itself, because `tun-rs` takes only the names `tunN` and `tapN`
   and has no way to set the interface's mode, and then gives `tun-rs` the
-  device.  On illumos `tun-rs` supports
+  device.  `tun-rs` does not build for DragonFly BSD.  `device` makes the
+  interface there with `SIOCIFCREATE`, opens its node, and reads and writes
+  it through tokio.  On illumos `tun-rs` supports
   only TUN, so for TAP `device` opens the `tap` driver itself.  It takes
   the unit that the name asks for, joins an IP and an ARP stream for it
   beneath `/dev/udp`, and gives `tun-rs` only the stream that carries
@@ -1285,6 +1290,20 @@ whether a RATS switch passes call user data on.
   prefix of 64 and lifetimes that never end, and removes any other
   link-local address.  It sets the device's IPv6 retransmit time to five
   seconds through the same neighbor discovery request.
+
+  DragonFly BSD has only a switch for the whole system, which ipgated leaves
+  alone.  The kernel gives a TUN device a link-local address when it comes up,
+  and ipgated replaces it.  The route to the other link-local addresses on the
+  device belongs to the address it was made for, and DragonFly deletes it up to
+  a second after that address is removed.  ipgated therefore removes the
+  kernel's address first and adds its own once the route is gone, so that the
+  kernel makes the route again for the address that stays.  The retransmit
+  time is set as on FreeBSD.
+
+  The first IPv6 packet to each new neighbor on a TAP device is lost there.
+  The kernel holds it while it looks for the neighbor, and then sends it with
+  14 octets ahead of its IPv6 header.  It does so on every Ethernet interface.
+  ipgated drops the packet and counts it as unreadable.
 
   OpenBSD has no such switch, and macOS's public headers show none.
   OpenBSD makes its own link-local address when the first IPv6 address

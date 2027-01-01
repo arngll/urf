@@ -38,6 +38,11 @@ pub(crate) enum Kind {
     Tap(crate::ethernet::Address),
 }
 
+#[cfg(target_os = "dragonfly")]
+mod dragonfly;
+#[cfg(target_os = "dragonfly")]
+use dragonfly as system;
+
 #[cfg(target_os = "freebsd")]
 mod freebsd;
 #[cfg(target_os = "freebsd")]
@@ -71,7 +76,7 @@ impl Tun {
     }
 }
 
-#[cfg(not(any(target_os = "freebsd", target_os = "illumos")))]
+#[cfg(not(any(target_os = "dragonfly", target_os = "freebsd", target_os = "illumos")))]
 fn builder(name: &Name, kind: Kind) -> tun_rs::DeviceBuilder {
     let builder =
         tun_rs::DeviceBuilder::new().name(name.as_str()).enable(true).packet_information(false);
@@ -221,6 +226,12 @@ mod tests;
 
 #[cfg(all(
     test,
-    any(target_os = "freebsd", target_os = "linux", target_os = "netbsd", target_os = "openbsd")
+    any(
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "linux",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )
 ))]
 mod kernel_tests;

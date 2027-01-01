@@ -34,7 +34,7 @@ async fn the_kernel_says_the_next_hop_and_the_devices_addresses() {
     assert_eq!(fib.next_hop(FAR).await.unwrap(), GATEWAY);
     let near = IpAddr::V4(Ipv4Addr::new(44, 0, 0, 7));
     assert_eq!(fib.next_hop(near).await.unwrap(), near);
-    assert_eq!(fib.addresses().await.unwrap(), [here()]);
+    assert_eq!(ipv4_addresses(&mut fib).await, [here()]);
     operator::delete_route("44.1.0.0/16");
     operator::add_route("44.1.0.0/16", "44.0.0.7");
     fib.changed(changes.next().await.unwrap());
@@ -107,6 +107,9 @@ async fn the_device_holds_the_one_link_local_address_it_is_given() {
     fib.own_link_local(ours).await.unwrap();
     let held = Address { address: IpAddr::V6(ours), prefix: 64 };
     assert_eq!(fib.addresses().await.unwrap(), [held]);
+    let near: IpAddr = "fe80::9".parse().unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert_eq!(fib.next_hop(near).await.unwrap(), near);
 }
 
 #[tokio::test]
@@ -156,7 +159,7 @@ async fn the_kernel_keeps_packet_radios_neighbor_times_for_the_device() {
     assert_eq!(kept("ipv6"), ["5000", "3", "3", "1"]);
 }
 
-#[cfg(any(target_os = "freebsd", target_os = "netbsd"))]
+#[cfg(any(target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd"))]
 #[tokio::test]
 #[ignore = "makes a TAP device in a network of its own; tools/interop.sh runs it"]
 async fn the_kernel_keeps_packet_radios_neighbor_time_for_the_device() {

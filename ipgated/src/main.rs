@@ -16,7 +16,13 @@ mod lines;
 mod netrom;
 #[cfg(all(
     test,
-    any(target_os = "freebsd", target_os = "linux", target_os = "netbsd", target_os = "openbsd")
+    any(
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "linux",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )
 ))]
 mod operator;
 mod resolve;
@@ -52,6 +58,7 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(any(
     target_os = "linux",
+    target_os = "dragonfly",
     target_os = "freebsd",
     target_os = "netbsd",
     target_os = "openbsd",
@@ -74,6 +81,7 @@ async fn open(name: &Name, kind: device::Kind) -> anyhow::Result<Linux> {
 }
 
 #[cfg(any(
+    target_os = "dragonfly",
     target_os = "freebsd",
     target_os = "netbsd",
     target_os = "openbsd",
@@ -84,6 +92,7 @@ type Route =
     interface::Parts<device::Tun, fib::route::RouteSocket, fib::route::Changes, interface::Tokio>;
 
 #[cfg(any(
+    target_os = "dragonfly",
     target_os = "freebsd",
     target_os = "netbsd",
     target_os = "openbsd",
@@ -100,6 +109,7 @@ async fn open(name: &Name, kind: device::Kind) -> anyhow::Result<Route> {
 
 #[cfg(any(
     target_os = "linux",
+    target_os = "dragonfly",
     target_os = "freebsd",
     target_os = "netbsd",
     target_os = "openbsd",
@@ -136,6 +146,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
 
 #[cfg(not(any(
     target_os = "linux",
+    target_os = "dragonfly",
     target_os = "freebsd",
     target_os = "netbsd",
     target_os = "openbsd",

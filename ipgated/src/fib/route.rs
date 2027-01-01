@@ -7,6 +7,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::{ControlFlow, Range};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicI32, Ordering};
+#[cfg(target_os = "dragonfly")]
+use std::time::Duration;
 
 use rustix::net::{AddressFamily, SocketType};
 use tokio::io::Interest;
@@ -18,9 +20,18 @@ use crate::fib;
 
 const LINK_LOCAL_PREFIX: u8 = 64;
 const LINK_LOCAL_MASK: Ipv6Addr = Ipv6Addr::from_bits(u128::MAX << (128 - LINK_LOCAL_PREFIX));
-#[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "illumos"))]
+#[cfg(any(
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "illumos"
+))]
 const RETRANS_MS: u32 = 5000;
 const MESSAGE: usize = 4096;
+#[cfg(target_os = "dragonfly")]
+const ROUTE_GOES_WITHIN: Duration = Duration::from_secs(3);
+#[cfg(target_os = "dragonfly")]
+const BETWEEN_LOOKUPS: Duration = Duration::from_millis(50);
 
 const LENGTH: usize = 0;
 const VERSION: usize = 2;
@@ -49,6 +60,18 @@ const IN_ADDRESS: Range<usize> = 4..8;
 const IN6_ADDRESS: Range<usize> = 8..24;
 
 const LOGICAL: bool = cfg!(target_os = "illumos");
+
+#[cfg(target_os = "dragonfly")]
+mod rtm {
+    pub(super) const VERSION: u8 = 7;
+    pub(super) const FLAGS: usize = 8;
+    pub(super) const PID: usize = 16;
+    pub(super) const SEQ: usize = 20;
+    pub(super) const ERRNO: usize = 24;
+    pub(super) const HEADER: usize = 152;
+    pub(super) const HDRLEN: Option<usize> = None;
+    pub(super) const ALIGN: usize = size_of::<libc::c_long>();
+}
 
 #[cfg(target_os = "freebsd")]
 mod rtm {
@@ -203,7 +226,12 @@ struct Request<T> {
 const PARAMETER_MASK: u32 = 0x1fff;
 #[cfg(target_os = "illumos")]
 const PARAMETER_MASK: u32 = 0xff;
-#[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "illumos"))]
+#[cfg(any(
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "illumos"
+))]
 const IOC_OUT: u32 = 0x4000_0000;
 const IOC_IN: u32 = 0x8000_0000;
 
@@ -216,7 +244,12 @@ const unsafe fn iow<T>(group: u8, number: u8) -> Request<T> {
     Request { number: ioc(IOC_IN, group, number, size_of::<T>()), argument: PhantomData }
 }
 
-#[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "illumos"))]
+#[cfg(any(
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "illumos"
+))]
 const unsafe fn iowr<T>(group: u8, number: u8) -> Request<T> {
     Request { number: ioc(IOC_IN | IOC_OUT, group, number, size_of::<T>()), argument: PhantomData }
 }
@@ -252,6 +285,20 @@ impl RouteSocket {
 
     fn asked(&self) -> Asked {
         Asked { pid: self.pid, seq: self.sequence.fetch_add(1, Ordering::Relaxed) }
+    }
+
+    fn remove_all_but(&self, control: &OwnedFd, address: Ipv6Addr) -> io::Result<()> {
+        for stray in link_locals(&self.name)?.into_iter().filter(|held| *held != address) {
+            link_local::remove(control, &self.name, stray)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "dragonfly")]
+    async fn off_link(&self, address: Ipv6Addr) {
+        while self.next_hop(address.into()).await.is_ok_and(|hop| hop == address) {
+            tokio::time::sleep(BETWEEN_LOOKUPS).await;
+        }
     }
 }
 
@@ -351,12 +398,14 @@ impl Kernel for RouteSocket {
         generation::finish(&self.name).await?;
         let control = control()?;
         if !link_locals(&self.name)?.contains(&address) {
+            #[cfg(target_os = "dragonfly")]
+            {
+                self.remove_all_but(&control, address)?;
+                tokio::time::timeout(ROUTE_GOES_WITHIN, self.off_link(address)).await.ok();
+            }
             link_local::add(&control, &self.name, address)?;
         }
-        for stray in link_locals(&self.name)?.into_iter().filter(|held| *held != address) {
-            link_local::remove(&control, &self.name, stray)?;
-        }
-        Ok(())
+        self.remove_all_but(&control, address)
     }
 
     async fn pace_neighbors(&self, family: Family) -> io::Result<()> {
@@ -632,7 +681,12 @@ mod link_local {
 
     const INFINITE: u32 = u32::MAX;
 
-    #[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+    #[cfg(any(
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    ))]
     const IFREQ_UNION: usize = 272;
     #[cfg(target_os = "macos")]
     const IFREQ_UNION: usize = size_of::<libc::in6_ifreq>() - libc::IFNAMSIZ;
@@ -672,7 +726,7 @@ mod link_local {
     // SAFETY: The request takes a pointer to the system's structure that
     // `Aliasreq` is laid out as.
     const SIOCAIFADDR_IN6: Request<Aliasreq> = unsafe { iow::<Aliasreq>(b'i', 107) };
-    #[cfg(any(target_os = "openbsd", target_os = "macos"))]
+    #[cfg(any(target_os = "dragonfly", target_os = "openbsd", target_os = "macos"))]
     // SAFETY: The request takes a pointer to the system's structure that
     // `Aliasreq` is laid out as.
     const SIOCAIFADDR_IN6: Request<Aliasreq> = unsafe { iow::<Aliasreq>(b'i', 26) };
@@ -702,16 +756,17 @@ mod link_local {
     }
 }
 
-#[cfg(any(target_os = "freebsd", target_os = "netbsd"))]
+#[cfg(any(target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd"))]
 mod nd6 {
     use std::io;
     use std::os::fd::OwnedFd;
 
     use super::{Request, interface_name, ioctl, iowr};
 
+    #[cfg(not(target_os = "dragonfly"))]
     pub(super) const AUTO_LINKLOCAL: u32 = 0x20;
 
-    #[cfg(target_os = "freebsd")]
+    #[cfg(any(target_os = "dragonfly", target_os = "freebsd"))]
     #[repr(C)]
     struct Info {
         linkmtu: u32,
@@ -722,6 +777,8 @@ mod nd6 {
         flags: u32,
         recalctm: libc::c_int,
         chlim: u8,
+        #[cfg(target_os = "dragonfly")]
+        reserved: u8,
         initialized: u8,
         randomseed0: [u8; 8],
         randomseed1: [u8; 8],
@@ -743,9 +800,9 @@ mod nd6 {
         info: Info,
     }
 
-    #[cfg(target_os = "freebsd")]
+    #[cfg(any(target_os = "dragonfly", target_os = "freebsd"))]
     const GET: u8 = 108;
-    #[cfg(target_os = "freebsd")]
+    #[cfg(any(target_os = "dragonfly", target_os = "freebsd"))]
     const SET: u8 = 109;
     #[cfg(target_os = "netbsd")]
     const GET: u8 = 113;
@@ -792,7 +849,7 @@ mod generation {
     }
 }
 
-#[cfg(any(target_os = "freebsd", target_os = "netbsd"))]
+#[cfg(any(target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd"))]
 mod neighbors {
     use std::io;
 
@@ -828,7 +885,7 @@ mod generation {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "dragonfly", target_os = "macos"))]
 mod generation {
     use std::io;
 

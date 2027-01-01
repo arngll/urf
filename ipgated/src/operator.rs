@@ -58,6 +58,50 @@ mod system {
     }
 }
 
+#[cfg(target_os = "dragonfly")]
+mod system {
+    use super::{after, run};
+
+    pub(crate) const TUN: &str = "tun3";
+    pub(crate) const TAP: &str = "tap3";
+
+    pub(crate) fn create(device: &str) {
+        run("ifconfig", &[device, "create"]);
+    }
+
+    pub(crate) fn add_address(device: &str, address: &str) {
+        run("ifconfig", &[device, "inet", address]);
+    }
+
+    pub(crate) fn add_ipv6_address(device: &str, address: &str) {
+        run("ifconfig", &[device, "inet6", address]);
+    }
+
+    pub(crate) fn add_route(destination: &str, gateway: &str) {
+        run("route", &["add", "-net", destination, gateway]);
+    }
+
+    pub(crate) fn add_ipv6_route(destination: &str, gateway: &str) {
+        run("route", &["add", "-inet6", "-net", destination, gateway]);
+    }
+
+    pub(crate) fn delete_route(destination: &str) {
+        run("route", &["delete", "-net", destination]);
+    }
+
+    pub(crate) fn mtu(device: &str) -> String {
+        after(&run("ifconfig", &[device]), "mtu")
+    }
+
+    pub(crate) fn hardware_address(device: &str) -> String {
+        after(&run("ifconfig", &[device]), "ether")
+    }
+
+    pub(crate) fn neighbor_times(device: &str) -> String {
+        run("ndp", &["-i", device])
+    }
+}
+
 #[cfg(target_os = "freebsd")]
 mod system {
     use super::{after, run};
@@ -78,7 +122,7 @@ mod system {
     }
 
     pub(crate) fn add_ipv6_route(destination: &str, gateway: &str) {
-        run("route", &["-6", "add", "-net", destination, gateway]);
+        run("route", &["add", "-inet6", "-net", destination, gateway]);
     }
 
     pub(crate) fn delete_route(destination: &str) {

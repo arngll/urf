@@ -90,6 +90,31 @@ async fn a_name_another_interface_has_is_refused() {
     assert_eq!(again.err().map(|why| why.kind()), Some(io::ErrorKind::AlreadyExists));
 }
 
+#[cfg(target_os = "dragonfly")]
+#[tokio::test]
+#[ignore = "makes a TUN device in a network of its own; tools/interop.sh runs it"]
+async fn a_device_that_an_earlier_run_left_is_opened_again() {
+    if !testkit::netns::inside() {
+        return;
+    }
+    operator::create(TUN);
+    let name = Name::parse(TUN).unwrap();
+    let _device = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun).unwrap();
+    let again = Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun);
+    assert_eq!(again.err().map(|why| why.kind()), Some(io::ErrorKind::ResourceBusy));
+}
+
+#[cfg(target_os = "dragonfly")]
+#[tokio::test]
+async fn a_name_the_system_does_not_give_a_device_of_the_kind_is_refused() {
+    let refused = |name: &str| {
+        let name = Name::parse(name).unwrap();
+        Tun::open(&name, Mtu::new(256).unwrap(), Kind::Tun).err().unwrap().to_string()
+    };
+    let why = "DragonFly BSD names its devices of this kind tun0, tun1 and so on";
+    assert_eq!(["ipg0", "tap3", "tun"].map(refused), [why; 3]);
+}
+
 #[tokio::test]
 #[ignore = "makes a TAP device in a network of its own; tools/interop.sh runs it"]
 async fn a_tap_device_carries_its_hardware_address() {

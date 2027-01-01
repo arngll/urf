@@ -7,6 +7,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(any(
+    target_os = "dragonfly",
     target_os = "freebsd",
     target_os = "netbsd",
     target_os = "openbsd",
@@ -124,6 +125,12 @@ mod tests;
 
 #[cfg(all(
     test,
-    any(target_os = "freebsd", target_os = "linux", target_os = "netbsd", target_os = "openbsd")
+    any(
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "linux",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )
 ))]
 mod kernel_tests;
