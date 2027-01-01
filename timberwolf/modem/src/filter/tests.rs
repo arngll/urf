@@ -375,6 +375,14 @@ mod rrc_properties {
         }
     }
 
+    #[test]
+    fn the_taps_are_the_rrc_pulse_close_to_where_it_is_zero_over_zero() {
+        let design = Design { alpha: 0.5336103, baud_rate: 5616.4497, taps: 11 };
+        for (tap, reference) in design.taps().iter().zip(reference_taps(design)) {
+            assert!((f64::from(*tap) - reference).abs() <= 1e-7, "tap {tap} against {reference}");
+        }
+    }
+
     proptest! {
         #![proptest_config(strategy::config())]
 

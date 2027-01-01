@@ -93,18 +93,18 @@ fn sinc(x: f64) -> f64 {
 ///
 /// with special cases at t=0 and t=+/-T/(4*alpha).
 pub fn rrc(alpha: f32, baud_rate: f32, sample_rate: f32, num_taps: usize) -> Vec<f32> {
-    let samples_per_symbol = sample_rate / baud_rate;
-    let center = (num_taps - 1) as f32 / 2.0;
+    let samples_per_symbol = f64::from(sample_rate) / f64::from(baud_rate);
+    let center = (num_taps - 1) as f64 / 2.0;
 
-    let mut coeffs: Vec<f32> = (0..num_taps)
+    let mut coeffs: Vec<f64> = (0..num_taps)
         .map(|i| {
-            let t_norm = (i as f32 - center) / samples_per_symbol;
-            rrc_sample(t_norm, alpha)
+            let t_norm = (i as f64 - center) / samples_per_symbol;
+            rrc_sample(t_norm, f64::from(alpha))
         })
         .collect();
 
     // Normalize so the filter has unity energy (sum of squares = 1).
-    let energy: f32 = coeffs.iter().map(|&c| c * c).sum();
+    let energy: f64 = coeffs.iter().map(|&c| c * c).sum();
     if energy > 0.0 {
         let norm = 1.0 / energy.sqrt();
         for c in &mut coeffs {
@@ -112,23 +112,23 @@ pub fn rrc(alpha: f32, baud_rate: f32, sample_rate: f32, num_taps: usize) -> Vec
         }
     }
 
-    coeffs
+    coeffs.into_iter().map(|c| c as f32).collect()
 }
 
 /// Evaluate the RRC impulse response at normalized time t (in symbol periods).
-fn rrc_sample(t: f32, alpha: f32) -> f32 {
-    use std::f32::consts::PI;
+fn rrc_sample(t: f64, alpha: f64) -> f64 {
+    use std::f64::consts::PI;
 
     // Special case: t = 0.
-    if t.abs() < 1e-7 {
+    if t.abs() < 1e-9 {
         return 1.0 - alpha + 4.0 * alpha / PI;
     }
 
     // Special case: t = +/- 1/(4*alpha), where denominator goes to zero.
     if alpha > 0.0 {
         let critical = 1.0 / (4.0 * alpha);
-        if (t.abs() - critical).abs() < 1e-7 {
-            let sqrt2 = std::f32::consts::SQRT_2;
+        if (t.abs() - critical).abs() < 1e-9 {
+            let sqrt2 = std::f64::consts::SQRT_2;
             return alpha / sqrt2
                 * ((1.0 + 2.0 / PI) * (PI / (4.0 * alpha)).sin()
                     + (1.0 - 2.0 / PI) * (PI / (4.0 * alpha)).cos());
