@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use anyhow::{Context, bail};
 use urf::monitor::DecodedFrame;
 use urf::monitor::wire::{Event, Watch, Watched};
-use urf::packet::Handle;
 use urf::{dial, port};
 
 use crate::capture::Capture;
@@ -26,10 +25,7 @@ impl Command {
         server: &dial::Address,
         out: &mut impl Write,
     ) -> anyhow::Result<()> {
-        let channel = dial::dial(server).await.with_context(|| format!("packetd at {server}"))?;
-        let client = Handle::register_once(channel)
-            .await
-            .with_context(|| format!("packetd at {server} did not register a client"))?;
+        let client = super::client(server).await?;
         let offered = client.ports().await.context("Ports")?;
         let offered: Vec<port::Name> = offered.into_iter().map(|port| port.name).collect();
         let watch = watch(self.ports, &offered)?;

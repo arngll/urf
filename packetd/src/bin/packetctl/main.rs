@@ -3,6 +3,8 @@
 mod capture;
 mod monitor;
 mod plan;
+mod remote;
+mod test;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -27,7 +29,7 @@ use plan::Clients;
 #[derive(Parser)]
 #[command(
     name = "packetctl",
-    about = "Set packetd's station identity, neighbors and routes, bring it up, show its ports, and watch its frames"
+    about = "Set packetd's station identity, neighbors and routes, bring it up, show its ports, watch its frames, and test whether a station answers"
 )]
 struct Args {
     #[arg(long, default_value = "/etc/urf/packetctl.kdl")]
@@ -49,6 +51,7 @@ struct Args {
 #[derive(Subcommand)]
 enum Command {
     Monitor(monitor::Command),
+    Test(test::Command),
     #[command(flatten)]
     Control(ControlCommand),
 }
@@ -184,7 +187,10 @@ impl Prefixed {
 }
 
 fn path(via: &[String]) -> anyhow::Result<Path> {
-    let hops = via.iter().map(|hop| id(hop)).collect::<anyhow::Result<Vec<_>>>()?;
+    digipeaters(via.iter().map(|hop| id(hop)).collect::<anyhow::Result<Vec<_>>>()?)
+}
+
+fn digipeaters(hops: Vec<station::Id>) -> anyhow::Result<Path> {
     Path::new(hops).map_err(|hops| anyhow::anyhow!("{} digipeaters: 8 is the most", hops.len()))
 }
 
@@ -224,6 +230,13 @@ fn route_change(change: RouteChange) -> anyhow::Result<Change> {
 fn read(path: &std::path::Path) -> anyhow::Result<File> {
     let text = std::fs::read_to_string(path).with_context(|| format!("{}", path.display()))?;
     File::parse(&text).with_context(|| format!("{}", path.display()))
+}
+
+async fn client(server: &dial::Address) -> anyhow::Result<packet::Handle> {
+    let channel = dial::dial(server).await.with_context(|| format!("packetd at {server}"))?;
+    packet::Handle::register_once(channel)
+        .await
+        .with_context(|| format!("packetd at {server} did not register a client"))
 }
 
 async fn reach(control: &SocketPath) -> anyhow::Result<Control> {
@@ -339,6 +352,9 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
     let command = match args.command.take() {
         Some(Command::Monitor(monitor)) => {
             return monitor.run(&server_socket(&args)?, &mut std::io::stdout()).await;
+        }
+        Some(Command::Test(test)) => {
+            return test.run(&server_socket(&args)?, &mut std::io::stdout()).await;
         }
         Some(Command::Control(command)) => command,
         None => ControlCommand::Apply,

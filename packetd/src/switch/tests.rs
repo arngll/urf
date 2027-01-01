@@ -6,6 +6,7 @@ use super::*;
 use crate::subscribers::Told;
 
 use crate::port;
+use futures_util::FutureExt;
 use std::num::NonZeroU8;
 use std::time::Duration;
 use urf::arngll::HamAddr;
@@ -1333,6 +1334,34 @@ fn a_test_response_from_a_station_with_a_link_goes_no_further() {
 
     assert!(port_rx.try_recv().is_err());
     assert!(link_rx.try_recv().is_err());
+}
+
+#[test]
+fn a_test_response_from_a_station_with_no_link_is_not_answered() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let response = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Test, Final::Final);
+    handle.route_frame(VHF, &response.encode());
+
+    assert!(port_rx.try_recv().is_err());
+    assert!(mgmt_rx.try_recv().is_err(), "no link");
+}
+
+#[test]
+fn the_answer_to_a_test_goes_to_the_test_and_leaves_the_link_with_the_station_alone() {
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (link_tx, link_rx) = crossbeam_channel::unbounded();
+    let key = LinkKey::between(VHF, "N7LEM", "NJ7P");
+    handle.insert_link(key, LinkEntry::fed_by(link_tx));
+    let mut awaiting = handle.answers().expect(key, crate::answers::Question::Test).unwrap();
+    let response = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Test, Final::Final)
+        .with_info(Bytes::from_static(b"loop"));
+    handle.route_frame(VHF, &response.encode());
+
+    let answer = awaiting.answer().now_or_never().flatten().expect("the answer");
+    assert_eq!(answer.frame, response);
+    assert!(port_rx.try_recv().is_err());
+    assert!(link_rx.try_recv().is_err());
+    assert_eq!(handle.link_count(), 1);
 }
 
 const N7LEM_THROUGH_OUR_RELAY: &[(&str, bool)] = &[("W7AAA", true), ("RELAY", false)];

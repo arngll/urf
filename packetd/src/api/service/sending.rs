@@ -38,18 +38,18 @@ struct Leaving {
 impl Service {
     fn leaving(
         &self,
-        (field, port): (&str, &port::Name),
+        (within, port): (&str, &port::Name),
         mode: Option<Mode>,
         (carried, length): (&str, usize),
     ) -> Result<Leaving, Status> {
-        let port_field = format!("{field}.port");
+        let port_field = format!("{within}port");
         let num = self.port_named(port, &port_field)?;
         let mac = self.0.switch.mac(num).ok_or_else(|| no_such_port(&port_field, port))?;
         if mode.is_some_and(|mode| !mac.described().offers.offers(mode)) {
-            let malformed = Malformed::new(&format!("{field}.mode"), "the port does not offer it");
+            let malformed = Malformed::new(&format!("{within}mode"), "the port does not offer it");
             return Err(status::field(ErrorReason::ModeNotOffered, &malformed));
         }
-        fits((field, carried), port, mac.link(mode).largest_frame as usize, length)?;
+        fits((within, carried), port, mac.link(mode).largest_frame as usize, length)?;
         Ok(Leaving { port: num, mac: Arc::clone(mac) })
     }
 
@@ -58,7 +58,7 @@ impl Service {
         client: Number,
         send: &ax25::wire::Send,
     ) -> Result<v1::ax25::Sent, Status> {
-        let on = ("ax25", &send.port);
+        let on = ("ax25.", &send.port);
         let Leaving { port, .. } = self.leaving(on, send.mode, ("info", send.info.len()))?;
         let lists = Lists::Pid(send.pid.into());
         self.ours(client, Name::Ax25 { port, station: send.source.into(), lists })?;
@@ -79,30 +79,41 @@ impl Service {
 
     fn arngll_leaving(&self, send: &arngll::wire::Send) -> Result<(Leaving, bytes::Bytes), Status> {
         let mode = send.mode.map(Mode::from);
-        let leaving = self.leaving(("arngll", &send.port), mode, ("payload", 0))?;
+        let leaving = self.leaving(("arngll.", &send.port), mode, ("payload", 0))?;
         let payload = framed(send, Protocol::new(leaving.mac.arngll().protocol))?;
         let largest = leaving.mac.link(mode).largest_frame as usize;
         let given = send.payload.len();
         let most = largest.saturating_sub(payload.len() - given);
-        fits(("arngll", "payload"), &send.port, most, given)?;
+        fits(("arngll.", "payload"), &send.port, most, given)?;
         Ok((leaving, payload))
     }
 
-    pub(super) fn send_raw(
+    pub(super) fn sent_from_its_source(
         &self,
         client: Number,
-        ax25::wire::SendRaw { port, frame, mode }: ax25::wire::SendRaw,
-    ) -> Result<v1::ax25::Sent, Status> {
-        let length = ("frame.info", frame.info.len());
-        let Leaving { port, .. } = self.leaving(("ax25_raw", &port), mode, length)?;
-        if !self.holds_source(client, port, &frame) {
+        send: &ax25::wire::SendRaw,
+        (within, carried): (&str, &str),
+    ) -> Result<port::Num, Status> {
+        let ax25::wire::SendRaw { port, frame, mode } = send;
+        let length = (carried, frame.info.len());
+        let Leaving { port, .. } = self.leaving((within, port), *mode, length)?;
+        if !self.holds_source(client, port, frame) {
             return Err(status::refused(
                 ErrorReason::SourceNotBound,
                 "no endpoint of the client's is the frame's source or has repeated it",
             ));
         }
-        let given = urf::ax25::codec::Frame::from(&frame);
-        self.0.switch.transmit_on_port(port, &given, mode);
+        Ok(port)
+    }
+
+    pub(super) fn send_raw(
+        &self,
+        client: Number,
+        send: &ax25::wire::SendRaw,
+    ) -> Result<v1::ax25::Sent, Status> {
+        let port = self.sent_from_its_source(client, send, ("ax25_raw.", "frame.info"))?;
+        let given = urf::ax25::codec::Frame::from(&send.frame);
+        self.0.switch.transmit_on_port(port, &given, send.mode);
         Ok(v1::ax25::Sent {})
     }
 
@@ -171,14 +182,14 @@ impl Service {
 }
 
 fn fits(
-    (field, carried): (&str, &str),
+    (within, carried): (&str, &str),
     port: &port::Name,
     most: usize,
     length: usize,
 ) -> Result<(), Status> {
     if length > most {
         let why = format!("{length} bytes is more than the {most} of a frame on {port}");
-        return Err(status::too_long(&Malformed::new(&format!("{field}.{carried}"), why), most));
+        return Err(status::too_long(&Malformed::new(&format!("{within}{carried}"), why), most));
     }
     Ok(())
 }

@@ -1013,6 +1013,73 @@ impl From<SendRaw> for v1::ax25::SendRaw {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Test {
+    pub port: port::Name,
+    pub source: station::Id,
+    pub destination: station::Id,
+    pub via: Path,
+    pub info: Bytes,
+    pub mode: Option<Mode>,
+}
+
+impl TryFrom<v1::ax25::TestRequest> for Test {
+    type Error = Malformed;
+
+    fn try_from(test: v1::ax25::TestRequest) -> Result<Self, Malformed> {
+        Ok(Self {
+            port: port_name("port", &test.port)?,
+            source: required(test.source, "source")?,
+            destination: required(test.destination, "destination")?,
+            via: Path::parse("via", test.via)?,
+            info: test.info,
+            mode: optional(test.mode, "mode")?,
+        })
+    }
+}
+
+impl From<Test> for v1::ax25::TestRequest {
+    fn from(test: Test) -> Self {
+        Self {
+            port: test.port.into(),
+            source: Some(test.source.into()),
+            destination: Some(test.destination.into()),
+            via: test.via.wire(),
+            info: test.info,
+            mode: test.mode.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tested {
+    pub info: Bytes,
+    pub reception: Option<Reception>,
+    pub elapsed: Duration,
+}
+
+impl TryFrom<v1::ax25::TestReply> for Tested {
+    type Error = Malformed;
+
+    fn try_from(reply: v1::ax25::TestReply) -> Result<Self, Malformed> {
+        Ok(Self {
+            info: reply.info,
+            reception: reply.reception.map(Into::into),
+            elapsed: length("elapsed", reply.elapsed)?,
+        })
+    }
+}
+
+impl From<Tested> for v1::ax25::TestReply {
+    fn from(tested: Tested) -> Self {
+        Self {
+            info: tested.info,
+            reception: tested.reception.map(Into::into),
+            elapsed: Some(span(tested.elapsed)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Received {
     pub port: port::Name,

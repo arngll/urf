@@ -1159,6 +1159,30 @@ pub(super) fn any_ax25_send() -> impl Strategy<Value = ax25::wire::Send> {
         })
 }
 
+pub(super) fn any_ax25_test() -> impl Strategy<Value = ax25::wire::Test> {
+    (
+        port_name(),
+        any::<station::Id>(),
+        any::<station::Id>(),
+        via(),
+        data(),
+        prop::option::of(mode()),
+    )
+        .prop_map(|(port, source, destination, via, info, mode)| ax25::wire::Test {
+            port,
+            source,
+            destination,
+            via,
+            info,
+            mode,
+        })
+}
+
+pub(super) fn any_ax25_tested() -> impl Strategy<Value = ax25::wire::Tested> {
+    (data(), prop::option::of(reception()), length())
+        .prop_map(|(info, reception, elapsed)| ax25::wire::Tested { info, reception, elapsed })
+}
+
 pub(super) fn any_ax25_send_raw() -> impl Strategy<Value = ax25::wire::SendRaw> {
     (port_name(), any_frame(), prop::option::of(mode())).prop_map(|(port, mut frame, mode)| {
         let has_pid = match frame.control {

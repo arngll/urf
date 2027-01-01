@@ -87,6 +87,8 @@ struct Recorded {
     watches: Vec<v1::MonitorRequest>,
     watchers: Vec<mpsc::UnboundedSender<Result<v1::MonitorEvent, Status>>>,
     refuses_raw: bool,
+    tests: Vec<v1::ax25::TestRequest>,
+    test_answers: VecDeque<v1::ax25::TestReply>,
     figures: Option<Figures>,
     routes: Option<Routes>,
     neighbors: Option<Vec<NeighborStatus>>,
@@ -1539,6 +1541,14 @@ impl Recorder {
         self.recorded().watchers.iter().filter(|watcher| !watcher.is_closed()).count()
     }
 
+    pub fn tests(&self) -> Vec<v1::ax25::TestRequest> {
+        self.recorded().tests.clone()
+    }
+
+    pub fn answers_a_test_with(&self, tested: ax25::wire::Tested) {
+        self.recorded().test_answers.push_back(tested.into());
+    }
+
     pub fn refuse_raw_frames(&self) {
         self.recorded().refuses_raw = true;
     }
@@ -2088,6 +2098,24 @@ impl v1::ax25::ax25_server::Ax25 for Double {
         };
         recorder.carry(from_client, descriptor, ax25_asked);
         Ok(Response::new(Box::pin(UnboundedReceiverStream::new(stream))))
+    }
+
+    async fn test(
+        &self,
+        request: Request<v1::ax25::TestRequest>,
+    ) -> Result<Response<v1::ax25::TestReply>, Status> {
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("test"));
+        };
+        let answer = {
+            let mut recorded = recorder.recorded();
+            recorded.tests.push(request.into_inner());
+            recorded.test_answers.pop_front()
+        };
+        match answer {
+            Some(answer) => Ok(Response::new(answer)),
+            None => std::future::pending().await,
+        }
     }
 }
 

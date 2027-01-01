@@ -1034,6 +1034,7 @@ struct Shared {
     relaying: Option<mpsc::Sender<crate::arngll::Relaying>>,
     /// Who is waiting for an ARNGLL acknowledgment.
     acks: Arc<crate::acks::Awaited>,
+    answers: Arc<crate::answers::Answers>,
     /// The stations this node knows as neighbors, which a link from
     /// is admitted for the network layer rather than greeted.
     neighbors: Arc<RwLock<Neighbors>>,
@@ -1066,6 +1067,7 @@ impl Handle {
                 monitor: crate::monitor::Subscribers::default(),
                 relaying: None,
                 acks: Arc::new(crate::acks::Awaited::default()),
+                answers: Arc::default(),
                 neighbors: Arc::new(RwLock::new(Neighbors::default())),
                 holds: Arc::new(AtomicU64::new(0)),
                 discarded: Arc::new(Discarded::default()),
@@ -1103,6 +1105,10 @@ impl Handle {
     /// Who is waiting for an ARNGLL acknowledgment.
     pub(crate) fn acks(&self) -> &crate::acks::Awaited {
         &self.shared.acks
+    }
+
+    pub(crate) fn answers(&self) -> &crate::answers::Answers {
+        &self.shared.answers
     }
 
     pub(crate) fn discarded(&self) -> &Arc<Discarded> {
@@ -1588,6 +1594,9 @@ impl Handle {
         let mode = reception.and_then(|reception| reception.mode);
         if let Some(claim) = self.claimed(port_id, &frame) {
             self.take_claimed(claim, Heard { key, mode, frame });
+            return;
+        }
+        if frame.path_complete() && self.answers().heard(&key, &frame, reception, now) {
             return;
         }
 
@@ -2188,7 +2197,14 @@ impl Handle {
             return;
         }
         if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Test)) {
-            self.answer_disconnected(heard);
+            if heard.frame.command_response() == urf::ax25::codec::CommandResponse::Command {
+                self.answer_disconnected(heard);
+            } else {
+                tracing::debug!(
+                    port = %heard.key.port, remote = %heard.key.remote, local = %heard.key.local,
+                    "TEST response to no test of ours"
+                );
+            }
             return;
         }
         if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Disc)) {

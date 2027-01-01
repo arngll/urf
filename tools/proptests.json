@@ -1191,6 +1191,14 @@
   "urf/src/ax25/wire.rs::T1": {
     "covered_by": "urf/src/ax25/wire.rs::Setting"
   },
+  "urf/src/ax25/wire.rs::Test": {
+    "round_trip": "urf packet::wire::tests::properties::ax25_test_request::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::ax25_test_request::altered_parses_or_is_refused"
+  },
+  "urf/src/ax25/wire.rs::Tested": {
+    "round_trip": "urf packet::wire::tests::properties::ax25_test_reply::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::ax25_test_reply::altered_parses_or_is_refused"
+  },
   "urf/src/ax25/wire.rs::Version": {
     "round_trip": "urf packet::wire::tests::properties::ax25_connect_request::comes_back",
     "never_panics": "urf packet::wire::tests::properties::ax25_connect_request::altered_parses_or_is_refused"

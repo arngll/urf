@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use packet_api::v1;
+use packet_api::v1::ax25::ax25_client::Ax25Client;
 use packet_api::v1::packet_client::PacketClient;
 use packet_api::v1::send_pkt_reply::Protocol as Sent;
 use packet_api::v1::send_pkt_request::Packet;
@@ -39,6 +40,17 @@ impl Handle {
 
     pub async fn send_raw(&self, frame: ax25::wire::SendRaw) -> Result<(), Error> {
         self.send_pkt(Packet::Ax25Raw(frame.into())).await.map(drop)
+    }
+
+    pub async fn test(&self, test: ax25::wire::Test) -> Result<ax25::wire::Tested, Error> {
+        let asked = v1::ax25::TestRequest::from(test);
+        let (_, reply) = self
+            .ask(|line| {
+                let asked = asked.clone();
+                async move { Ax25Client::new(line).test(asked).await }
+            })
+            .await?;
+        Ok(reply.try_into()?)
     }
 
     pub async fn send_arngll(

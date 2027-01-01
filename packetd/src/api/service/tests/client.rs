@@ -663,6 +663,27 @@ async fn packets_are_sent_and_one_packetd_refuses_gives_the_reason() {
 }
 
 #[tokio::test]
+async fn a_station_is_tested_and_what_it_answers_comes_back() {
+    let station = station();
+    let client = station.client().await;
+    let _endpoint = client.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
+    let test = ax25::wire::Test {
+        port: "vhf".parse::<port::Name>().unwrap(),
+        source: id("KZ2X-7"),
+        destination: id("W1AW"),
+        via: Via::DIRECT,
+        info: Bytes::from_static(b"1 loop"),
+        mode: None,
+    };
+    let asked = tokio::spawn(async move { client.test(test).await });
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Test));
+    let answer = Frame::response_u(id("KZ2X-7"), id("W1AW"), Unnumbered::Test, Final::Final);
+    station.hears(&answer.with_info(Bytes::from_static(b"1 lo")));
+    let tested = tokio::time::timeout(SOON, asked).await.unwrap().unwrap().unwrap();
+    assert_eq!((tested.info, tested.reception), (Bytes::from_static(b"1 lo"), None));
+}
+
+#[tokio::test]
 async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
     use urf::station::wire::{
         Configuration, Neighbor, NeighborOptions, NeighborRemove, RouteAdd, RouteRemove,

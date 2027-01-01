@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeSet;
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -9,6 +9,7 @@ use packet_api::v1;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use urf::dial::SocketPath;
 use urf::packet::Control;
+use urf::packet::calls::{Ax25, Bind};
 use urf::packet::double::{Double, serve_at, serve_control};
 use urf::packet::identity::File;
 
@@ -35,7 +36,7 @@ use urf::{ax25, flexnet, netrom, port, rose};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::plan::Clients;
-use super::{Args, Asked, Change, Command, control_socket, monitor, plan, server_socket, up};
+use super::{Args, Asked, Change, Command, control_socket, monitor, plan, server_socket, test, up};
 
 fn check(text: &str) -> String {
     plan::describe(&File::parse(text).unwrap().identity)
@@ -811,6 +812,144 @@ async fn monitor_saves_each_frame_it_prints_in_the_capture_file() {
     let saved = std::fs::read(&file).unwrap();
     assert_eq!(saved.len(), 156);
     assert_eq!(&saved[96..137], HELLO);
+}
+
+fn testing(words: &[&str]) -> test::Command {
+    let Some(Command::Test(command)) = args(words).command else {
+        panic!("the test command");
+    };
+    command
+}
+
+#[test]
+fn test_asks_the_station_three_times_with_64_octets_and_waits_10_seconds_for_each() {
+    let command = testing(&["test", "n7lem", "vhf", "--from", "KZ2X-7"]);
+    assert_eq!(command.remote.address, id("N7LEM"));
+    assert_eq!(command.remote.port, vhf());
+    assert_eq!(command.remote.from, id("KZ2X-7"));
+    assert_eq!(command.remote.path().unwrap(), Path::DIRECT);
+    assert_eq!(command.remote.timeout, Duration::from_secs(10));
+    assert_eq!((command.count.get(), command.size), (3, 64));
+}
+
+#[test]
+fn test_takes_a_path_a_count_a_size_and_a_time_to_wait() {
+    let words = "test N7LEM vhf --from KZ2X-7 --via RELAY --via WIDE1-1 --count 5 --size 200 \
+                 --timeout 1m";
+    let command = testing(&words.split_whitespace().collect::<Vec<_>>());
+    assert_eq!(
+        command.remote.path().unwrap(),
+        Path::new(vec![id("RELAY"), id("WIDE1-1")]).unwrap()
+    );
+    assert_eq!(command.remote.timeout, Duration::from_secs(60));
+    assert_eq!((command.count.get(), command.size), (5, 200));
+}
+
+#[test]
+fn test_refuses_a_count_of_none_a_time_that_is_none_and_an_address_that_is_none() {
+    let refused = |words: &str| Args::try_parse_from(words.split_whitespace()).is_err();
+    assert!(refused("packetctl test N7LEM vhf"), "no address to send from");
+    assert!(refused("packetctl test N7LEM vhf --from KZ2X-7 --count 0"));
+    assert!(refused("packetctl test N7LEM vhf --from KZ2X-7 --timeout soon"));
+    assert!(refused("packetctl test N7LEM vhf --from KZ2X-77"));
+}
+
+#[test]
+fn a_test_carries_its_number_and_then_printable_characters() {
+    assert_eq!(test::pattern(1, 12), Bytes::from_static(b"1 !\"#$%&'()*"));
+    assert_eq!(test::pattern(12, 5), Bytes::from_static(b"12 !\""));
+    assert_eq!(test::pattern(12, 1), Bytes::from_static(b"1"));
+    assert_eq!(test::pattern(1, 0), Bytes::new());
+    let round = test::pattern(1, 98);
+    assert_eq!(round[94..], *b"}~!\"");
+}
+
+fn tested(info: &'static [u8], ms: u64) -> ax25::wire::Tested {
+    ax25::wire::Tested {
+        info: Bytes::from_static(info),
+        reception: None,
+        elapsed: Duration::from_millis(ms),
+    }
+}
+
+#[test]
+fn a_test_says_what_came_back_and_when_and_whether_it_is_what_was_sent() {
+    let sent = Bytes::from_static(b"1 !\"");
+    let says = |answer: Option<ax25::wire::Tested>| {
+        test::outcome(&sent, answer.as_ref(), Duration::from_secs(10))
+    };
+    assert_eq!(says(Some(tested(b"1 !\"", 1204))), "4 octets back in 1.204 s");
+    assert_eq!(
+        says(Some(tested(b"", 950))),
+        "0 octets back in 0.950 s: the answer is empty, and 4 were sent"
+    );
+    assert_eq!(
+        says(Some(tested(b"1 !", 950))),
+        "3 octets back in 0.950 s: they differ from the 4 sent"
+    );
+    assert_eq!(says(None), "no answer within 10s");
+    let nothing = test::outcome(&Bytes::new(), Some(&tested(b"", 950)), Duration::from_secs(10));
+    assert_eq!(nothing, "0 octets back in 0.950 s");
+}
+
+#[test]
+fn the_tests_end_with_how_many_were_answered_and_how_fast() {
+    let sent = NonZeroU32::new(3).unwrap();
+    let times = [1200, 1000, 1400].map(Duration::from_millis);
+    assert_eq!(
+        test::summary(sent, &times),
+        "3 sent, 3 answered: least 1.000 s, mean 1.200 s, greatest 1.400 s"
+    );
+    assert_eq!(
+        test::summary(sent, &times[..1]),
+        "3 sent, 1 answered: least 1.200 s, mean 1.200 s, greatest 1.200 s"
+    );
+    assert_eq!(test::summary(sent, &[]), "3 sent, 0 answered");
+}
+
+async fn run_against(double: Double, words: &str) -> (anyhow::Result<()>, String) {
+    let server = serve_at(double).await.to_string();
+    let words: Vec<&str> = ["--server", &server].into_iter().chain(words.split(' ')).collect();
+    let (command, server) = (testing(&words), server_socket(&args(&words)).unwrap());
+    let mut out = Vec::new();
+    let ended = command.run(&server, &mut out).await;
+    (ended, String::from_utf8(out).unwrap())
+}
+
+#[tokio::test]
+async fn test_binds_the_address_it_asks_from_and_prints_the_answer() {
+    let (double, recorder) = Double::recording();
+    recorder.answers_a_test_with(tested(b"1 !\"", 1204));
+    let words = "test N7LEM vhf --from KZ2X-7 --count 1 --size 4";
+    let (ended, printed) = run_against(double, words).await;
+    ended.unwrap();
+    assert_eq!(
+        printed,
+        "1: 4 octets back in 1.204 s\n\
+         1 sent, 1 answered: least 1.204 s, mean 1.204 s, greatest 1.204 s\n"
+    );
+    let asked = ax25::wire::Test {
+        port: vhf(),
+        source: id("KZ2X-7"),
+        destination: id("N7LEM"),
+        via: Path::DIRECT,
+        info: Bytes::from_static(b"1 !\""),
+        mode: None,
+    };
+    assert_eq!(recorder.tests(), vec![v1::ax25::TestRequest::from(asked)]);
+    let name = ax25::wire::Name::new(id("KZ2X-7").into(), vec![vhf()]);
+    let bind = Bind::<Ax25> { name, backlog: None, answer_time: None };
+    let bind = v1::bind_request::Protocol::Ax25(bind.into());
+    assert_eq!(recorder.binds(), vec![v1::BindRequest { protocol: Some(bind) }]);
+}
+
+#[tokio::test]
+async fn test_fails_when_the_station_answers_none() {
+    let (double, _recorder) = Double::recording();
+    let words = "test N7LEM vhf --from KZ2X-7 --count 1 --timeout 10ms";
+    let (ended, printed) = run_against(double, words).await;
+    assert_eq!(printed, "1: no answer within 10ms\n1 sent, 0 answered\n");
+    assert_eq!(ended.unwrap_err().to_string(), "N7LEM did not answer on vhf");
 }
 
 fn vhf0() -> Port {

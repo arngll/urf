@@ -929,11 +929,22 @@ is a TEST response with F copied from P and the information field
 returned, as 4.3.3.8 has it.  With no link, C4.1 would have it answered
 DM as one of "all other commands".  packetd follows the text, which
 makes no exception for a station with no link, and every XID this
-station sends names TEST among its functions.  A TEST response answers
-nothing this station asked and is dropped.  The answer goes back by the
+station sends names TEST among its functions.  The answer goes back by the
 path the command came by.  Where the command came
 through a hop of ours that a link's user calls through, that hop and
 those after it are marked repeated, as they are in the link's frames.
+
+A client tests another station with `Test` of the packet interface
+(packet-api.md, "Testing a Station").  `answers::Answers` holds what the
+switch's clients wait for, one wait at most for each `LinkKey`, because
+nothing in the answer says which of two commands it answers.  The wait is
+entered before the command goes to the port.  `route_ax25` looks there
+for every frame whose path is complete, before it asks who is served at
+the address, so an answer reaches the test whether or not the endpoint it
+was sent from is listened on, and no link sees it.  The wait has no timer
+of its own: it lasts as long as the client's request, and dropping the
+request takes the wait out of the table.  A TEST response that no test
+waits for is dropped, and never answered.
 
 An XID command with no link is likewise answered rather than refused
 (`Disconnected::on_xid_command`).  Negotiating before a

@@ -39,7 +39,7 @@ fn to_station(call: &str) -> arngll::wire::Destination {
     arngll::wire::Destination::Station(Address::parse(call).unwrap())
 }
 
-fn reception() -> Reception {
+pub(super) fn reception() -> Reception {
     Reception {
         mode: Some(Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p }),
         level: 0.25,

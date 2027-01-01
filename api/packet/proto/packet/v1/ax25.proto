@@ -225,6 +225,21 @@ message SendRaw {
 
 message Sent {}                    // the packet was handed to the port
 
+message TestRequest {
+  string port = 1;                 // TY8
+  Address source = 2;
+  Address destination = 3;
+  repeated Address via = 4;
+  bytes info = 5;
+  optional packet.v1.LinkMode mode = 6;
+}
+
+message TestReply {
+  bytes info = 1;                  // what the answer brought back, perhaps nothing
+  optional packet.v1.Reception reception = 2;
+  google.protobuf.Duration elapsed = 3;  // from the command's handing to the port to the answer
+}
+
 message Received {
   string port = 1;
   google.protobuf.Timestamp at = 2;
@@ -314,6 +329,7 @@ service Ax25 {
   rpc Listen (ListenRequest) returns (stream ListenEvent);
   rpc Connect (ConnectRequest) returns (stream ConnectEvent);
   rpc Attach (stream AttachRequest) returns (stream AttachEvent);
+  rpc Test (TestRequest) returns (TestReply);
 }
 
 message Endpoint { bytes descriptor = 1; }

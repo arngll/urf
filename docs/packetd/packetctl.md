@@ -4,7 +4,8 @@ packetctl sets packetd's station identity, neighbors, ROSE routes and
 named ROSE nodes, and tells packetd to serve its clients and start its
 ports.  It also shows what packetd measures on each port ("The ports",
 below) and the frames that packetd sends and receives ("Watching the
-frames", below).
+frames", below), and it tests whether a station answers ("Testing a
+station", below).
 It configures packetd over `packet.v1.Control` (packet-api.md, "The
 Station"), which packetd serves on its control socket.  packetd's own
 configuration holds no callsign, alias, address, neighbor or route, so
@@ -50,6 +51,7 @@ packetd restarts.
 | `packetctl route remove PREFIX MASK NEIGHBOR PORT` | Removes a ROSE route. |
 | `packetctl route forget NODE` | Forgets a learned NET/ROM destination. |
 | `packetctl monitor [PORT]... [--capture FILE]` | Prints each frame that packetd sends or receives on the ports named, or on every port if none is named, until it is interrupted ("Watching the frames", below).  With `--capture` it also saves each frame in a new pcapng file ("Saving the frames", below). |
+| `packetctl test STATION PORT --from ADDRESS [--via DIGIPEATER]... [--count N] [--size OCTETS] [--timeout TIME]` | Sends the station AX.25 TEST commands from the address, and prints a line for each with what came back and how long it took ("Testing a station", below). |
 
 A ROSE route in the file does not need a separate statement for its
 neighbor.  `apply` configures the station that the route goes through as
@@ -59,8 +61,8 @@ packetd has two sockets, and packetctl takes an option for each before
 the command: `packetctl --control PATH routes`, `packetctl --server
 ADDRESS monitor`.
 
-Every command but `monitor` connects to packetd's control socket, the
-one that `control` names in packetd's own configuration.  `--control`
+Every command but `monitor` and `test` connects to packetd's control
+socket, the one that `control` names in packetd's own configuration.  `--control`
 gives its path.  Without that option packetctl uses the `control` line
 of the file's `packetd` block, which is written `control unix "PATH"`.
 There is no default, and if neither names a socket, packetctl says so
@@ -176,6 +178,53 @@ The frames that packetd drops because packetctl reads too slowly are
 missing from the file too.  The line that says how many is printed among
 the entries, and the file does not record it.
 
+## Testing a station
+
+`packetctl test` asks whether a station can be reached, without calling
+it.  It sends AX.25 TEST commands, which a station answers by sending
+their information field back:
+
+```
+$ packetctl test N7LEM vhf0 --from KZ2X-9 --via RELAY
+1: 64 octets back in 1.204 s
+2: no answer within 10s
+3: 64 octets back in 1.310 s
+3 sent, 2 answered: least 1.204 s, mean 1.257 s, greatest 1.310 s
+```
+
+The time runs from the moment packetd hands the command to the port until
+the answer arrives, so it includes the wait for a clear channel and the
+repeats of every digipeater in both directions.
+
+`--count` is the number of tests, 3 if not given, with a second between
+them.  `--size` is how many octets of information each carries, 64 if not
+given; packetd refuses more than the port's longest frame has room for.
+The octets are printable ASCII, with the number of the test first, so
+that the frames can be told apart in `packetctl monitor`.  `--timeout` is
+how long to wait for each answer, with its unit, and is 10 s if not
+given.
+
+A station need not return the octets to be there.  One that answers with
+none, or with other octets than it was sent, is counted as having
+answered, and its line says so:
+
+```
+1: 0 octets back in 0.950 s: the answer is empty, and 64 were sent
+2: 64 octets back in 1.102 s: they differ from the 64 sent
+```
+
+An answer that arrives after its test was given up may be taken for the
+next one's, and then differs from it in the number.  Not every station
+implements TEST, so one that does not answer may still take a call.
+packetctl exits with a failure status if none of the tests was answered.
+
+`test` is a client of packetd like `monitor` and uses the same socket.
+It binds the address that `--from` gives for as long as it runs, so the
+address must be one that no other program has bound, and must be given: a
+station's own programs hold its usual addresses, and a spare SSID serves.
+A station that calls the address meanwhile gets no answer.  The test
+leaves alone any link with the station.
+
 ## The file
 
 ```kdl
@@ -228,7 +277,7 @@ port "vhf1" {
 | Statement | Means |
 |---|---|
 | `packetd { control unix ... }` | packetd's control socket, the one that `control` names in packetd's own configuration. |
-| `packetd { server unix\|url ... }` | packetd's client socket, the one that `clients` names in packetd's own configuration.  Only `monitor` uses it, and the line may be left out. |
+| `packetd { server unix\|url ... }` | packetd's client socket, the one that `clients` names in packetd's own configuration.  Only `monitor` and `test` use it, and the line may be left out. |
 | `netrom { id; alias }` | The NET/ROM node.  `id` is the address that its links, circuits and NODES broadcasts come from, and `alias` is the alias that NODES gives it; without `alias` it has none.  Without this block packetd runs no NET/ROM. |
 | `netrom { route NEIGHBOR port= quality= inp3= negative_limit= }` | A static NET/ROM route.  The neighbor is locked on the port at the quality given, 1 to 255, and packetd brings up the link to it and keeps it up.  With `inp3=#true`, packetd also measures the link with INP3.  `negative_limit="30s"`, which only a neighbor with `inp3=#true` can have, is how long the link may take to accept word that a node is lost or further away.  When it takes longer, packetd drops the link and makes it again, as INP3 asks.  The limit is a time more than zero, with its unit, and is 10 s if not given; a slow link with a large window may need more.  `negative_limit="none"` leaves a slow link up (interop-gaps.md, "INP3 without a limit for negative news"). |
 | `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links, and every X.121 address it answers for, with one `address` for each.  Without this block packetd runs no ROSE. |

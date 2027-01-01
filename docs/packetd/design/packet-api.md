@@ -246,6 +246,7 @@ The following RPCs are defined:
 | `packet.v1.<protocol>.<Protocol>` | `Listen` | server stream | What arrives at an endpoint | Endpoints |
 | | `Connect` | server stream | Place a call from an endpoint, and follow its progress and outcome | Placing Calls |
 | | `Attach` | bidirectional stream | A circuit's packets and control | Circuits |
+| `packet.v1.ax25.Ax25` | `Test` | unary | Ask a station to answer, at the link layer | Testing a Station |
 | `packet.v1.Station` | `Configuration` | unary | Read the station identity | Identity |
 | | `NeighborStat` | unary | Read the neighbor table | Neighbors |
 | | `RouteStat` | unary | Read the routing tables | Routes |
@@ -258,8 +259,9 @@ The following RPCs are defined:
 
 Each protocol package has a service of its own holding the streams,
 because a stream's messages are that protocol's: `rose.Rose.Attach`
-carries ROSE packets and nothing else.  `arngll.Arngll` has `Listen`
-only; ARNGLL has no calls.  `packet.v1.flexnet` has no service, only the
+carries ROSE packets and nothing else.  What only one protocol can do is
+in its service too, as `Test` is in `ax25.Ax25`.  `arngll.Arngll` has
+`Listen` only; ARNGLL has no calls.  `packet.v1.flexnet` has no service, only the
 messages that the station's identity and `RouteStat` use.
 
 ---
@@ -1417,6 +1419,39 @@ The provider sends a raw frame as given, without any link state, so a
 raw frame can confuse a far end's link.  Avoiding that is the client's
 responsibility, as with a raw socket.  (BN3)
 
+## Testing a Station
+
+AX.25 has a command that asks a station only to answer.  A station that
+receives TEST returns its information field in a TEST response, whether
+or not it has a link with the sender, and no link is changed by the
+exchange.  `ax25.Ax25.Test` sends one such command and waits for the
+answer.
+
+The request names the port, the source, the destination, the digipeater
+path, the information field and perhaps a link mode, as the request to
+send a packet does.  The source must be an address that the client could
+send a raw frame from, and an information field too long for one frame is
+refused as too long.  The command goes out with its poll bit set.  The
+answer is a TEST response with its final bit set, from the destination to
+the source on the same port, once every digipeater in its path has
+repeated it.
+
+The reply carries the information field of the answer, how the answer was
+received if the port can tell, and the time from the handing of the
+command to the port until the answer's arrival.  The provider does not
+compare the field with the one sent.  A station that has no room for the
+field returns none, and the answer shows all the same that the station is
+there.
+
+Nothing in an answer says which command it answers, so only one test may
+wait for a station from a given source on a given port.  A second is
+refused with `IN_USE` until the first is over.  The provider sets no
+limit to the wait and does not send the command again: a station that
+does not answer leaves the request open until its deadline, or until the
+client cancels it.  Either one ends the wait, and an answer that comes
+later is dropped.  The end of the client's registration ends it too, and
+the request then fails with `NOT_REGISTERED`.
+
 ## Monitoring
 
 The monitor lets a client watch traffic it does not own.  `Monitor`
@@ -2060,9 +2095,9 @@ is `packet.v1`, are these:
 | Status | Reason | The request |
 |---|---|---|
 | `INVALID_ARGUMENT` | `MALFORMED` | Breaks a rule of this document or a range in the proto files; a `google.rpc.BadRequest` names the field |
-| | `TOO_LONG` | Sends an unconnected packet or a raw frame longer than goes as one frame; the `ErrorInfo`'s metadata gives the longest that goes, as `largest_packet` |
+| | `TOO_LONG` | Sends an unconnected packet, a raw frame or a test longer than goes as one frame; the `ErrorInfo`'s metadata gives the longest that goes, as `largest_packet` |
 | | `NO_SUCH_PORT` | Names a port the provider does not have |
-| | `SOURCE_NOT_BOUND` | Sends a raw frame that the endpoint is neither the source of nor marked as having repeated, or a NET/ROM datagram from an address where the client has no endpoint that lists its family |
+| | `SOURCE_NOT_BOUND` | Sends a raw frame that the endpoint is neither the source of nor marked as having repeated, tests a station from an address where the client has no endpoint, or sends a NET/ROM datagram from an address where the client has no endpoint that lists its family |
 | | `MODE_NOT_OFFERED` | Names a link mode its port does not offer |
 | | `NOT_LIVE` | Answers a call on a link that is already up, or places a call that would join one, with an option that can be settled only when a link is set up |
 | | `NOT_ATTACHED_FIRST` | Opens `Attach` with some other message |
@@ -2076,7 +2111,7 @@ is `packet.v1`, are these:
 | `NOT_FOUND` | `UNKNOWN_DESCRIPTOR` | Gives a descriptor the provider did not issue to this client as this kind |
 | | `ENDED` | Gives the descriptor of an object that has ended |
 | | `NEIGHBOR_NOT_FOUND`, `ROUTE_NOT_FOUND` | Names a neighbor, a route or a named ROSE node that is not there, or sends a NET/ROM datagram to a node there is no route to |
-| `ALREADY_EXISTS` | `IN_USE` | Takes or uses an address that another client holds |
+| `ALREADY_EXISTS` | `IN_USE` | Takes or uses an address that another client holds, or tests a station while another test of it from the same address and port waits |
 | | `ALIAS_IN_USE` | Advertises an alias already advertised |
 | `UNIMPLEMENTED` | `PROTOCOL_NOT_OFFERED` | Needs a protocol the provider does not have, or does not have on the port it names |
 | `RESOURCE_EXHAUSTED` | `NO_ROOM` | Asks for an object the provider has no room for, or hands a call over when no more file descriptors can be passed |

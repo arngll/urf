@@ -325,7 +325,7 @@ impl Service {
         use v1::send_pkt_request::Packet as Asked;
         Ok(match asked {
             Asked::Ax25(send) => Sent::Ax25(self.send_ax25(client, &within(send, "ax25")?)?),
-            Asked::Ax25Raw(send) => Sent::Ax25(self.send_raw(client, within(send, "ax25_raw")?)?),
+            Asked::Ax25Raw(send) => Sent::Ax25(self.send_raw(client, &within(send, "ax25_raw")?)?),
             Asked::Arngll(send) => Sent::Arngll(self.arngll_sent(client, send).await?),
             Asked::Netrom(send) => Sent::Netrom(self.netrom_sent(client, send).await?),
         })
@@ -969,6 +969,14 @@ fn found(ended: Result<Found, Refused>) -> Result<Found, Status> {
     }
 }
 
+async fn while_registered<T>(
+    contact: &Contact,
+    answer: impl Future<Output = Result<T, Status>>,
+) -> Result<T, Status> {
+    let answered = contact.ended().run_until_cancelled_owned(answer).await;
+    answered.unwrap_or_else(|| Err(Refused::NotRegistered.into()))
+}
+
 fn within<T, M>(message: M, field: &str) -> Result<T, Malformed>
 where
     T: TryFrom<M, Error = Malformed>,
@@ -1214,7 +1222,9 @@ impl Station for Service {
 }
 
 macro_rules! calls_served {
-    ($($P:ident = $wire:ident :: $server:ident by $place:ident),+ $(,)?) => {$(
+    ($(
+        $P:ident = $wire:ident :: $server:ident by $place:ident $({ $($unary:tt)* })?
+    ),+ $(,)?) => {$(
         #[tonic::async_trait]
         impl $server::$P for Service {
             type ListenStream = Events<v1::$wire::ListenEvent>;
@@ -1247,12 +1257,24 @@ macro_rules! calls_served {
                 let contact = self.contact(&request)?;
                 self.attach_to::<$P, _, _>(contact, request.into_inner()).await
             }
+
+            $($($unary)*)?
         }
     )+};
 }
 
 calls_served! {
-    Ax25 = ax25::ax25_server by place_ax25,
+    Ax25 = ax25::ax25_server by place_ax25 {
+        async fn test(
+            &self,
+            request: Request<v1::ax25::TestRequest>,
+        ) -> Result<Response<v1::ax25::TestReply>, Status> {
+            let contact = self.contact(&request)?;
+            let test = ax25::wire::Test::try_from(request.into_inner())?;
+            let tested = while_registered(&contact, self.test(contact.client(), test)).await?;
+            Ok(Response::new(tested.into()))
+        }
+    },
     Netrom = netrom::netrom_server by place_netrom,
     Rose = rose::rose_server by place_rose,
 }
@@ -1271,6 +1293,7 @@ impl arngll_server::Arngll for Service {
 }
 
 mod addresses;
+mod asking;
 mod control;
 mod info;
 mod neighbors;
