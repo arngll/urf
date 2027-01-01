@@ -10,6 +10,7 @@ use strum::IntoEnumIterator;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, UnnumberedKind};
 
 use crate::arngll::Group;
+use crate::ax25::codec::xid::HdlcOptions;
 use crate::ax25::{N2, T1};
 use crate::monitor::testing::any_frame;
 use crate::monitor::wire::{ArngllFilter, Ax25Filter, How, Kind, Observed, Seen, Watch};
@@ -1181,6 +1182,47 @@ pub(super) fn any_ax25_test() -> impl Strategy<Value = ax25::wire::Test> {
 pub(super) fn any_ax25_tested() -> impl Strategy<Value = ax25::wire::Tested> {
     (data(), prop::option::of(reception()), length())
         .prop_map(|(info, reception, elapsed)| ax25::wire::Tested { info, reception, elapsed })
+}
+
+pub(super) fn any_ax25_query() -> impl Strategy<Value = ax25::wire::Query> {
+    (port_name(), any::<station::Id>(), any::<station::Id>(), via(), prop::option::of(mode()))
+        .prop_map(|(port, source, destination, via, mode)| ax25::wire::Query {
+            port,
+            source,
+            destination,
+            via,
+            mode,
+        })
+}
+
+fn xid_parameters() -> impl Strategy<Value = ax25::wire::Parameters> {
+    let functions = any::<u32>()
+        .prop_map(|bits| ax25::wire::Functions::of(HdlcOptions::from_bits_retain(bits)));
+    (
+        prop::option::of(functions),
+        any::<Option<u16>>(),
+        any::<Option<u8>>(),
+        prop::option::of(length()),
+        any::<Option<u8>>(),
+        any::<bool>(),
+    )
+        .prop_map(|(functions, receive_info, receive_window, t1, n2, compression)| {
+            ax25::wire::Parameters { functions, receive_info, receive_window, t1, n2, compression }
+        })
+}
+
+pub(super) fn any_ax25_queried() -> impl Strategy<Value = ax25::wire::Queried> {
+    let refusal = prop_oneof![
+        Just(ax25::wire::Refusal::DisconnectedMode),
+        Just(ax25::wire::Refusal::FrameReject),
+    ];
+    let answer = prop_oneof![
+        xid_parameters().prop_map(ax25::wire::XidAnswer::Named),
+        refusal.prop_map(ax25::wire::XidAnswer::Refused),
+        data().prop_map(ax25::wire::XidAnswer::Unreadable),
+    ];
+    (answer, prop::option::of(reception()), length())
+        .prop_map(|(answer, reception, elapsed)| ax25::wire::Queried { answer, reception, elapsed })
 }
 
 pub(super) fn any_ax25_send_raw() -> impl Strategy<Value = ax25::wire::SendRaw> {

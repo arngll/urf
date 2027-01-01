@@ -10,6 +10,7 @@ use urf_protocol::ax25::{Modulus, Pid};
 use urf_protocol::framing;
 use urf_protocol::seq::SequenceNumbers;
 
+use crate::ax25::codec::xid::{HdlcOptions, Named};
 use crate::ax25::{N2, T1};
 use crate::monitor::{Frame, Hop};
 use crate::packet::link::{Attempt, Link, Mode, Reception};
@@ -935,6 +936,10 @@ reasons! {
         Remote = "by remote",
         FrameReject = "frame reject",
     }
+    Refusal = v1::ax25::refusal::Reason {
+        DisconnectedMode = "DM",
+        FrameReject = "FRMR",
+    }
     Lost = v1::ax25::lost::Reason {
         Reassembly = "reassembly failed",
         Decompression = "decompression failed",
@@ -1076,6 +1081,206 @@ impl From<Tested> for v1::ax25::TestReply {
             info: tested.info,
             reception: tested.reception.map(Into::into),
             elapsed: Some(span(tested.elapsed)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Query {
+    pub port: port::Name,
+    pub source: station::Id,
+    pub destination: station::Id,
+    pub via: Path,
+    pub mode: Option<Mode>,
+}
+
+impl TryFrom<v1::ax25::QueryRequest> for Query {
+    type Error = Malformed;
+
+    fn try_from(query: v1::ax25::QueryRequest) -> Result<Self, Malformed> {
+        Ok(Self {
+            port: port_name("port", &query.port)?,
+            source: required(query.source, "source")?,
+            destination: required(query.destination, "destination")?,
+            via: Path::parse("via", query.via)?,
+            mode: optional(query.mode, "mode")?,
+        })
+    }
+}
+
+impl From<Query> for v1::ax25::QueryRequest {
+    fn from(query: Query) -> Self {
+        Self {
+            port: query.port.into(),
+            source: Some(query.source.into()),
+            destination: Some(query.destination.into()),
+            via: query.via.wire(),
+            mode: query.mode.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Parameters {
+    pub functions: Option<Functions>,
+    pub receive_info: Option<u16>,
+    pub receive_window: Option<u8>,
+    pub t1: Option<Duration>,
+    pub n2: Option<u8>,
+    pub compression: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Functions(HdlcOptions);
+
+impl Functions {
+    const NEGOTIABLE: HdlcOptions = HdlcOptions::REJ
+        .union(HdlcOptions::SREJ)
+        .union(HdlcOptions::SREJ_MULTIFRAME)
+        .union(HdlcOptions::MOD8)
+        .union(HdlcOptions::MOD128)
+        .union(HdlcOptions::SEGMENTER);
+
+    pub fn of(options: HdlcOptions) -> Self {
+        Self(options.intersection(Self::NEGOTIABLE))
+    }
+
+    pub fn options(self) -> HdlcOptions {
+        self.0
+    }
+}
+
+impl From<Named> for Parameters {
+    fn from(named: Named) -> Self {
+        Self {
+            functions: named.hdlc_options.map(Functions::of),
+            receive_info: named.i_field_length_rx,
+            receive_window: named.window_size_rx,
+            t1: named.ack_timer_ms.map(|ms| Duration::from_millis(ms.into())),
+            n2: named.retries,
+            compression: named.can_compress,
+        }
+    }
+}
+
+impl From<v1::ax25::Functions> for Functions {
+    fn from(functions: v1::ax25::Functions) -> Self {
+        let named = [
+            (functions.reject, HdlcOptions::REJ),
+            (functions.selective_reject, HdlcOptions::SREJ),
+            (functions.multiframe_selective_reject, HdlcOptions::SREJ_MULTIFRAME),
+            (functions.modulo_8, HdlcOptions::MOD8),
+            (functions.modulo_128, HdlcOptions::MOD128),
+            (functions.segmenter, HdlcOptions::SEGMENTER),
+        ];
+        Self(
+            named.into_iter().filter(|(is_named, _)| *is_named).map(|(_, option)| option).collect(),
+        )
+    }
+}
+
+impl From<Functions> for v1::ax25::Functions {
+    fn from(Functions(options): Functions) -> Self {
+        Self {
+            reject: options.contains(HdlcOptions::REJ),
+            selective_reject: options.contains(HdlcOptions::SREJ),
+            multiframe_selective_reject: options.contains(HdlcOptions::SREJ_MULTIFRAME),
+            modulo_8: options.contains(HdlcOptions::MOD8),
+            modulo_128: options.contains(HdlcOptions::MOD128),
+            segmenter: options.contains(HdlcOptions::SEGMENTER),
+        }
+    }
+}
+
+impl TryFrom<v1::ax25::Parameters> for Parameters {
+    type Error = Malformed;
+
+    fn try_from(named: v1::ax25::Parameters) -> Result<Self, Malformed> {
+        let receive_info = named.receive_info.map(|octets| {
+            let why = || Malformed::new("receive_info", format!("{octets} is not 0 to 65535"));
+            u16::try_from(octets).map_err(|_| why())
+        });
+        Ok(Self {
+            functions: named.functions.map(Into::into),
+            receive_info: receive_info.transpose()?,
+            receive_window: named.receive_window.map(|k| octet("receive_window", k)).transpose()?,
+            t1: time_left("t1", named.t1)?,
+            n2: named.n2.map(|n2| octet("n2", n2)).transpose()?,
+            compression: named.compression,
+        })
+    }
+}
+
+impl From<Parameters> for v1::ax25::Parameters {
+    fn from(parameters: Parameters) -> Self {
+        Self {
+            functions: parameters.functions.map(Into::into),
+            receive_info: parameters.receive_info.map(Into::into),
+            receive_window: parameters.receive_window.map(Into::into),
+            t1: parameters.t1.map(span),
+            n2: parameters.n2.map(Into::into),
+            compression: parameters.compression,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum XidAnswer {
+    Named(Parameters),
+    Refused(Refusal),
+    Unreadable(Bytes),
+}
+
+impl TryFrom<v1::ax25::query_reply::Answer> for XidAnswer {
+    type Error = Malformed;
+
+    fn try_from(answer: v1::ax25::query_reply::Answer) -> Result<Self, Malformed> {
+        use v1::ax25::query_reply::Answer;
+        Ok(match answer {
+            Answer::Named(named) => Self::Named(required(Some(named), "named")?),
+            Answer::Refused(refusal) => Self::Refused(refusal.reason.into()),
+            Answer::Unreadable(unreadable) => Self::Unreadable(unreadable.info),
+        })
+    }
+}
+
+impl From<XidAnswer> for v1::ax25::query_reply::Answer {
+    fn from(answer: XidAnswer) -> Self {
+        match answer {
+            XidAnswer::Named(named) => Self::Named(named.into()),
+            XidAnswer::Refused(refusal) => {
+                Self::Refused(v1::ax25::Refusal { reason: refusal.into() })
+            }
+            XidAnswer::Unreadable(info) => Self::Unreadable(v1::ax25::Unreadable { info }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Queried {
+    pub answer: XidAnswer,
+    pub reception: Option<Reception>,
+    pub elapsed: Duration,
+}
+
+impl TryFrom<v1::ax25::QueryReply> for Queried {
+    type Error = Malformed;
+
+    fn try_from(reply: v1::ax25::QueryReply) -> Result<Self, Malformed> {
+        Ok(Self {
+            answer: reply.answer.ok_or_else(|| Malformed::absent("answer"))?.try_into()?,
+            reception: reply.reception.map(Into::into),
+            elapsed: length("elapsed", reply.elapsed)?,
+        })
+    }
+}
+
+impl From<Queried> for v1::ax25::QueryReply {
+    fn from(queried: Queried) -> Self {
+        Self {
+            answer: Some(queried.answer.into()),
+            reception: queried.reception.map(Into::into),
+            elapsed: Some(span(queried.elapsed)),
         }
     }
 }

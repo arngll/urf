@@ -95,6 +95,39 @@ fn parse_linbpq_compression_pi() {
     assert!(parsed.can_compress);
 }
 
+#[test]
+fn what_an_xid_names_is_kept_apart_from_what_it_leaves_out() {
+    let nothing = Named::parse(&[0x82, 0x80, 0x00, 0x00]);
+    assert_eq!(nothing, Ok(Named::default()));
+    let some = Named::parse(&[
+        0x82,
+        0x80,
+        0x00,
+        0x0B,
+        PI_HDLC_OPTIONS,
+        3,
+        0x84,
+        0xA8,
+        0x62,
+        PI_ACK_TIMER,
+        2,
+        0x10,
+        0x00,
+        PI_RETRIES,
+        0,
+    ]);
+    let srej = HdlcOptions::SREJ | HdlcOptions::SREJ_MULTIFRAME;
+    let functions = srej | HdlcOptions::MOD128 | HdlcOptions::SEGMENTER;
+    assert_eq!(
+        some,
+        Ok(Named {
+            hdlc_options: Some(HdlcOptions::ALWAYS | functions),
+            ack_timer_ms: Some(4096),
+            ..Named::default()
+        })
+    );
+}
+
 /// An XID that names no parameter leaves 6.3.2's v2.2 default set
 /// standing: its answer says the station is v2.2, so selective reject,
 /// modulo 128 and its window of 32.

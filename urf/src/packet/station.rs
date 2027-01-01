@@ -53,6 +53,17 @@ impl Handle {
         Ok(reply.try_into()?)
     }
 
+    pub async fn query(&self, query: ax25::wire::Query) -> Result<ax25::wire::Queried, Error> {
+        let asked = v1::ax25::QueryRequest::from(query);
+        let (_, reply) = self
+            .ask(|line| {
+                let asked = asked.clone();
+                async move { Ax25Client::new(line).query(asked).await }
+            })
+            .await?;
+        Ok(reply.try_into()?)
+    }
+
     pub async fn send_arngll(
         &self,
         packet: arngll::wire::Send,

@@ -2683,6 +2683,10 @@ impl CallTries {
 }
 
 impl LinkContext {
+    pub fn xid_command(&self, order: Order) -> Frame {
+        xid_command(self, &self.params, order).0
+    }
+
     /// Construct a new link context for a peer connection.
     ///
     /// `baud_rate` is the physical link speed (e.g. 1200 for AFSK1200),

@@ -1137,6 +1137,10 @@
     "round_trip": "urf packet::wire::tests::properties::ax25_answered::comes_back",
     "never_panics": "urf packet::wire::tests::properties::ax25_answered::altered_parses_or_is_refused"
   },
+  "urf/src/ax25/wire.rs::Functions": {
+    "round_trip": "urf packet::wire::tests::properties::ax25_query_reply::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::ax25_query_reply::altered_parses_or_is_refused"
+  },
   "urf/src/ax25/wire.rs::Hop": {
     "round_trip": "urf packet::wire::tests::properties::ax25_listen_event::comes_back",
     "never_panics": "urf packet::wire::tests::properties::ax25_listen_event::altered_parses_or_is_refused"
@@ -1160,6 +1164,10 @@
     "round_trip": "urf packet::wire::tests::properties::netrom_connect_event::comes_back",
     "never_panics": "urf packet::wire::tests::properties::netrom_connect_event::altered_parses_or_is_refused"
   },
+  "urf/src/ax25/wire.rs::Parameters": {
+    "round_trip": "urf packet::wire::tests::properties::ax25_query_reply::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::ax25_query_reply::altered_parses_or_is_refused"
+  },
   "urf/src/ax25/wire.rs::Pids": {
     "round_trip": "urf packet::wire::tests::properties::ax25_bind::comes_back",
     "never_panics": "urf packet::wire::tests::properties::ax25_bind::altered_parses_or_is_refused"
@@ -1167,6 +1175,14 @@
   "urf/src/ax25/wire.rs::Progress": {
     "round_trip": "urf packet::wire::tests::properties::ax25_connect_event::comes_back",
     "never_panics": "urf packet::wire::tests::properties::ax25_connect_event::altered_parses_or_is_refused"
+  },
+  "urf/src/ax25/wire.rs::Queried": {
+    "round_trip": "urf packet::wire::tests::properties::ax25_query_reply::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::ax25_query_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/ax25/wire.rs::Query": {
+    "round_trip": "urf packet::wire::tests::properties::ax25_query_request::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::ax25_query_request::altered_parses_or_is_refused"
   },
   "urf/src/ax25/wire.rs::Received": {
     "round_trip": "urf packet::wire::tests::properties::ax25_listen_event::comes_back",
@@ -1202,6 +1218,10 @@
   "urf/src/ax25/wire.rs::Version": {
     "round_trip": "urf packet::wire::tests::properties::ax25_connect_request::comes_back",
     "never_panics": "urf packet::wire::tests::properties::ax25_connect_request::altered_parses_or_is_refused"
+  },
+  "urf/src/ax25/wire.rs::XidAnswer": {
+    "round_trip": "urf packet::wire::tests::properties::ax25_query_reply::comes_back",
+    "never_panics": "urf packet::wire::tests::properties::ax25_query_reply::altered_parses_or_is_refused"
   },
   "urf/src/ax25/wire.rs::station::Id": {
     "round_trip": "urf packet::wire::tests::properties::neighbor_remove_request::comes_back",

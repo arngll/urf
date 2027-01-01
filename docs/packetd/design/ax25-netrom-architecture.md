@@ -946,6 +946,22 @@ of its own: it lasts as long as the client's request, and dropping the
 request takes the wait out of the table.  A TEST response that no test
 waits for is dropped, and never answered.
 
+`Query` asks a station for its XID and waits in the same table
+(packet-api.md, "Asking What a Station Can Do").  The command is the one
+a call to the station would begin with (`LinkContext::xid_command`), and
+after an FRMR it goes once more in LinBPQ's order, as
+`XidSent::on_frmr` has it.  A DM with F set and an FRMR answer the query
+too.  A link's setup sends the same XID from the same address, and the
+answer to one looks like the answer to the other, so a query and a link
+never wait at once.  `expect_xid` enters the query's wait only while the
+link table has no entry for the key, and whatever puts an entry there, a
+call placed or one that rings, ends the query's wait under the same lock
+(`Answers::leave_xid_to_link`).  A test's wait is left alone, because no
+link takes a TEST response.  If the station's answer to the query arrives
+only after a call has been placed, the call takes it as its own.  The two
+commands made the same offer, unless the call was given options of its
+own, and the station's answer says what it accepts of either.
+
 An XID command with no link is likewise answered rather than refused
 (`Disconnected::on_xid_command`).  Negotiating before a
 connection is what 6.3.2 has, so this is the other half of what a call
@@ -1614,9 +1630,11 @@ the modulus is not in this field.  The HDLC optional functions (PI 3)
 have four bits always at one, extended address at 7, TEST at 13, the
 16-bit FCS at 15 and synchronous transmit at 17; implicit reject at
 bit 1 and selective reject at bit 2, never both clear; and modulo 8 at
-bit 10 or modulo 128 at bit 11, never both.  SREJ multiframe at bit 21 is
-one or zero, and everything else is always zero.  Figure 4.6 says what
-order the octets go in: the lowest-numbered bits first.  So a mod-128 link proposing implicit reject sends
+bit 10 or modulo 128 at bit 11, never both.  SREJ multiframe at bit 21
+and the segmenter at bit 22 are one or zero, and everything else is
+always zero.  The 2017 text of 4.3.3.7 has bit 22 always zero, but its
+figure gives it either value.  Figure 4.6 says what order the octets go
+in: the lowest-numbered bits first.  So a mod-128 link proposing implicit reject sends
 0x82 0xA8 0x02 -- extended address and reject, then the 16-bit FCS, TEST
 and modulo 128, then synchronous transmit -- and its classes are
 0x21 0x00.  An answer that settles selective reject and its multi-frame
@@ -1719,6 +1737,10 @@ what two of them settle.
 - Window size receive (PI 0x08): max outstanding I-frames
 - Ack timer (PI 0x09): T1 suggestion in milliseconds
 - Retries (PI 0x0A): N2
+
+An XID may leave any of them out.  `Named` holds them as the XID gives
+them, and `XidParams` is made from it, with the defaults of 6.3.2 for
+AX.25 2.2 in place of what is absent.
 
 A numeric field (figure 4.5's type B) is as many octets as its PL
 says, most significant first, and one of up to four is read: JNOS2's

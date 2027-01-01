@@ -1364,6 +1364,21 @@ fn the_answer_to_a_test_goes_to_the_test_and_leaves_the_link_with_the_station_al
     assert_eq!(handle.link_count(), 1);
 }
 
+#[test]
+fn a_call_that_rings_ends_a_query_of_its_caller() {
+    let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let _calls = listening_at(&handle, "NJ7P");
+    let key = LinkKey::between(VHF, "N7LEM", "NJ7P");
+    let mut awaiting = handle.expect_xid(key).unwrap();
+    let sabm = command_along(Unnumbered::Sabm, "N7LEM", "NJ7P", &[]);
+    handle.route_frame(VHF, &sabm.encode());
+
+    assert!(handle.is_held(&key));
+    assert!(awaiting.answer().now_or_never().expect("the query is over").is_none());
+    drop(awaiting);
+    assert_eq!(handle.expect_xid(key).err(), Some(NotAsked::Linked));
+}
+
 const N7LEM_THROUGH_OUR_RELAY: &[(&str, bool)] = &[("W7AAA", true), ("RELAY", false)];
 
 fn dm_back_through_our_relay() -> Frame {

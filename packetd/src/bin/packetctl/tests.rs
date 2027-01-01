@@ -36,7 +36,9 @@ use urf::{ax25, flexnet, netrom, port, rose};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::plan::Clients;
-use super::{Args, Asked, Change, Command, control_socket, monitor, plan, server_socket, test, up};
+use super::{
+    Args, Asked, Change, Command, control_socket, monitor, plan, query, server_socket, test, up,
+};
 
 fn check(text: &str) -> String {
     plan::describe(&File::parse(text).unwrap().identity)
@@ -950,6 +952,126 @@ async fn test_fails_when_the_station_answers_none() {
     let (ended, printed) = run_against(double, words).await;
     assert_eq!(printed, "1: no answer within 10ms\n1 sent, 0 answered\n");
     assert_eq!(ended.unwrap_err().to_string(), "N7LEM did not answer on vhf");
+}
+
+fn querying(words: &[&str]) -> query::Command {
+    let Some(Command::Query(command)) = args(words).command else {
+        panic!("the query command");
+    };
+    command
+}
+
+fn queried(answer: ax25::wire::XidAnswer) -> ax25::wire::Queried {
+    ax25::wire::Queried { answer, reception: None, elapsed: Duration::from_millis(1204) }
+}
+
+#[test]
+fn query_says_each_thing_the_station_named() {
+    use urf::ax25::codec::xid::HdlcOptions;
+    let functions = HdlcOptions::SREJ | HdlcOptions::SREJ_MULTIFRAME | HdlcOptions::MOD128;
+    let everything = ax25::wire::Parameters {
+        functions: Some(ax25::wire::Functions::of(functions)),
+        receive_info: Some(256),
+        receive_window: Some(32),
+        t1: Some(Duration::from_millis(4096)),
+        n2: Some(10),
+        compression: true,
+    };
+    let says = |named| query::answered(id("N7LEM"), &queried(ax25::wire::XidAnswer::Named(named)));
+    assert_eq!(
+        says(everything),
+        [
+            "N7LEM answered with an XID in 1.204 s",
+            "modulo: 128",
+            "reject: SREJ/multi-SREJ",
+            "segmentation: no",
+            "longest information field: 256 octets",
+            "window: 32 frames",
+            "acknowledgment timer T1: 4096 ms",
+            "retries N2: 10",
+            "compression: yes",
+        ]
+    );
+    let functions = HdlcOptions::REJ | HdlcOptions::MOD8 | HdlcOptions::MOD128;
+    let functions = functions | HdlcOptions::SEGMENTER;
+    let few = ax25::wire::Parameters {
+        functions: Some(ax25::wire::Functions::of(functions)),
+        ..ax25::wire::Parameters::default()
+    };
+    assert_eq!(
+        says(few),
+        [
+            "N7LEM answered with an XID in 1.204 s",
+            "modulo: 8/128",
+            "reject: REJ",
+            "segmentation: yes",
+        ]
+    );
+    assert_eq!(
+        says(ax25::wire::Parameters::default()),
+        ["N7LEM answered with an XID in 1.204 s", "it named no parameter"]
+    );
+}
+
+#[test]
+fn query_says_what_a_station_refused_with_or_sent_that_cannot_be_read() {
+    use urf::ax25::wire::{Refusal, XidAnswer};
+    let says = |answer| query::answered(id("N7LEM"), &queried(answer));
+    assert_eq!(
+        says(XidAnswer::Refused(Refusal::DisconnectedMode)),
+        ["N7LEM refused the XID with DM in 1.204 s: as far as this shows, it speaks AX.25 2.0 \
+          only"]
+    );
+    assert_eq!(
+        says(XidAnswer::Refused(Refusal::FrameReject)),
+        ["N7LEM refused the XID with FRMR in 1.204 s: as far as this shows, it speaks AX.25 2.0 \
+          only"]
+    );
+    assert_eq!(
+        says(XidAnswer::Unreadable(Bytes::from_static(b"?!"))),
+        ["N7LEM answered in 1.204 s with an XID that cannot be read, 2 octets: 3F 21"]
+    );
+}
+
+async fn query_against(double: Double, words: &str) -> (anyhow::Result<()>, String) {
+    let server = serve_at(double).await.to_string();
+    let words: Vec<&str> = ["--server", &server].into_iter().chain(words.split(' ')).collect();
+    let (command, server) = (querying(&words), server_socket(&args(&words)).unwrap());
+    let mut out = Vec::new();
+    let ended = command.run(&server, &mut out).await;
+    (ended, String::from_utf8(out).unwrap())
+}
+
+#[tokio::test]
+async fn query_asks_from_the_address_given_along_the_path_given() {
+    let (double, recorder) = Double::recording();
+    let refused = ax25::wire::XidAnswer::Refused(ax25::wire::Refusal::DisconnectedMode);
+    recorder.answers_a_query_with(queried(refused));
+    let words = "query N7LEM vhf --from KZ2X-7 --via RELAY";
+    let (ended, printed) = query_against(double, words).await;
+    ended.unwrap();
+    assert_eq!(
+        printed,
+        "N7LEM refused the XID with DM in 1.204 s: as far as this shows, it speaks AX.25 2.0 \
+         only\n"
+    );
+    let asked = ax25::wire::Query {
+        port: vhf(),
+        source: id("KZ2X-7"),
+        destination: id("N7LEM"),
+        via: Path::new(vec![id("RELAY")]).unwrap(),
+        mode: None,
+    };
+    assert_eq!(recorder.queries(), vec![v1::ax25::QueryRequest::from(asked)]);
+}
+
+#[tokio::test]
+async fn query_fails_when_the_station_does_not_answer() {
+    let (double, _recorder) = Double::recording();
+    let words = "query N7LEM vhf --from KZ2X-7 --timeout 10ms";
+    let (ended, printed) = query_against(double, words).await;
+    assert_eq!(printed, "");
+    assert_eq!(ended.unwrap_err().to_string(), "N7LEM did not answer on vhf within 10ms");
 }
 
 fn vhf0() -> Port {

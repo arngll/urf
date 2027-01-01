@@ -3,6 +3,7 @@
 mod capture;
 mod monitor;
 mod plan;
+mod query;
 mod remote;
 mod test;
 
@@ -29,7 +30,7 @@ use plan::Clients;
 #[derive(Parser)]
 #[command(
     name = "packetctl",
-    about = "Set packetd's station identity, neighbors and routes, bring it up, show its ports, watch its frames, and test whether a station answers"
+    about = "Set packetd's station identity, neighbors and routes, bring it up, show its ports, watch its frames, test whether a station answers, and ask what it can do"
 )]
 struct Args {
     #[arg(long, default_value = "/etc/urf/packetctl.kdl")]
@@ -52,6 +53,7 @@ struct Args {
 enum Command {
     Monitor(monitor::Command),
     Test(test::Command),
+    Query(query::Command),
     #[command(flatten)]
     Control(ControlCommand),
 }
@@ -355,6 +357,9 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
         }
         Some(Command::Test(test)) => {
             return test.run(&server_socket(&args)?, &mut std::io::stdout()).await;
+        }
+        Some(Command::Query(query)) => {
+            return query.run(&server_socket(&args)?, &mut std::io::stdout()).await;
         }
         Some(Command::Control(command)) => command,
         None => ControlCommand::Apply,

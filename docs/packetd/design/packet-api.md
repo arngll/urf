@@ -247,6 +247,7 @@ The following RPCs are defined:
 | | `Connect` | server stream | Place a call from an endpoint, and follow its progress and outcome | Placing Calls |
 | | `Attach` | bidirectional stream | A circuit's packets and control | Circuits |
 | `packet.v1.ax25.Ax25` | `Test` | unary | Ask a station to answer, at the link layer | Testing a Station |
+| | `Query` | unary | Ask a station what it can do, without a link | Asking What a Station Can Do |
 | `packet.v1.Station` | `Configuration` | unary | Read the station identity | Identity |
 | | `NeighborStat` | unary | Read the neighbor table | Neighbors |
 | | `RouteStat` | unary | Read the routing tables | Routes |
@@ -260,9 +261,10 @@ The following RPCs are defined:
 Each protocol package has a service of its own holding the streams,
 because a stream's messages are that protocol's: `rose.Rose.Attach`
 carries ROSE packets and nothing else.  What only one protocol can do is
-in its service too, as `Test` is in `ax25.Ax25`.  `arngll.Arngll` has
-`Listen` only; ARNGLL has no calls.  `packet.v1.flexnet` has no service, only the
-messages that the station's identity and `RouteStat` use.
+in its service too, as `Test` and `Query` are in `ax25.Ax25`.
+`arngll.Arngll` has `Listen` only; ARNGLL has no calls.
+`packet.v1.flexnet` has no service, only the messages that the station's
+identity and `RouteStat` use.
 
 ---
 
@@ -1452,6 +1454,47 @@ client cancels it.  Either one ends the wait, and an answer that comes
 later is dropped.  The end of the client's registration ends it too, and
 the request then fails with `NOT_REGISTERED`.
 
+## Asking What a Station Can Do
+
+A station that speaks AX.25 2.2 says in an XID frame which of the
+protocol's functions it has and how large a window and information field
+it takes.  Two stations exchange XID frames when one calls the other.
+`ax25.Ax25.Query` exchanges them without a call: it sends one XID command
+and returns what the station answered.
+
+The request names the port, the source, the destination, the digipeater
+path and perhaps a link mode, and is checked as a test is.  The client
+does not choose the parameters of the command.  They are the ones that
+the provider would offer that station if it placed a call there.
+
+The reply carries one of three answers, with how the answer was received
+and the time it took, as for a test.
+
+- `named` is an XID response with the final bit set.  It has each
+  parameter that the station named, and a parameter that the station left
+  out is absent.  The defaults that AX.25 gives an absent parameter are
+  not filled in, so a client can tell them from what the station said.
+- `refused` is a DM with the final bit set, or an FRMR, and says which.  A
+  station that speaks AX.25 2.0 answers an XID in one of these ways.  A DM
+  shows less than an FRMR does, because a station with no link may answer
+  any command so.
+- `unreadable` is an XID response whose information field cannot be
+  parsed, and carries the field.
+
+Some stations read the octets of an XID's bit fields in the other order
+and answer the order of the standard with FRMR.  After an FRMR the
+provider therefore asks once more in that order, as it does in a call,
+and returns the answer to the second command.
+
+A query makes no link and changes none.  It is refused with `NOT_LIVE` if
+the provider has a link with the station from that source on that port, if
+a call between them is being placed, or if one is ringing.  A call that
+begins while a query waits takes precedence: the query fails with
+`NOT_LIVE`, and the station's next XID belongs to the call.  A query and a
+test of the same station from the same source and port exclude each other
+with `IN_USE`, as two tests do, and a query is waited for and given up as
+a test is.
+
 ## Monitoring
 
 The monitor lets a client watch traffic it does not own.  `Monitor`
@@ -2097,9 +2140,9 @@ is `packet.v1`, are these:
 | `INVALID_ARGUMENT` | `MALFORMED` | Breaks a rule of this document or a range in the proto files; a `google.rpc.BadRequest` names the field |
 | | `TOO_LONG` | Sends an unconnected packet, a raw frame or a test longer than goes as one frame; the `ErrorInfo`'s metadata gives the longest that goes, as `largest_packet` |
 | | `NO_SUCH_PORT` | Names a port the provider does not have |
-| | `SOURCE_NOT_BOUND` | Sends a raw frame that the endpoint is neither the source of nor marked as having repeated, tests a station from an address where the client has no endpoint, or sends a NET/ROM datagram from an address where the client has no endpoint that lists its family |
+| | `SOURCE_NOT_BOUND` | Sends a raw frame that the endpoint is neither the source of nor marked as having repeated, tests or queries a station from an address where the client has no endpoint, or sends a NET/ROM datagram from an address where the client has no endpoint that lists its family |
 | | `MODE_NOT_OFFERED` | Names a link mode its port does not offer |
-| | `NOT_LIVE` | Answers a call on a link that is already up, or places a call that would join one, with an option that can be settled only when a link is set up |
+| | `NOT_LIVE` | Answers a call on a link that is already up, or places a call that would join one, with an option that can be settled only when a link is set up; or queries a station while there is a link with it or a call that is making one |
 | | `NOT_ATTACHED_FIRST` | Opens `Attach` with some other message |
 | `FAILED_PRECONDITION` | `NOT_REGISTERED` | Names no client, or one that has ended |
 | | `ALREADY_OPEN` | Opens a stream on an object that has had one, or registers again on a connection that a call was handed over on |
@@ -2111,7 +2154,7 @@ is `packet.v1`, are these:
 | `NOT_FOUND` | `UNKNOWN_DESCRIPTOR` | Gives a descriptor the provider did not issue to this client as this kind |
 | | `ENDED` | Gives the descriptor of an object that has ended |
 | | `NEIGHBOR_NOT_FOUND`, `ROUTE_NOT_FOUND` | Names a neighbor, a route or a named ROSE node that is not there, or sends a NET/ROM datagram to a node there is no route to |
-| `ALREADY_EXISTS` | `IN_USE` | Takes or uses an address that another client holds, or tests a station while another test of it from the same address and port waits |
+| `ALREADY_EXISTS` | `IN_USE` | Takes or uses an address that another client holds, or tests or queries a station while another test or query of it from the same address and port waits |
 | | `ALIAS_IN_USE` | Advertises an alias already advertised |
 | `UNIMPLEMENTED` | `PROTOCOL_NOT_OFFERED` | Needs a protocol the provider does not have, or does not have on the port it names |
 | `RESOURCE_EXHAUSTED` | `NO_ROOM` | Asks for an object the provider has no room for, or hands a call over when no more file descriptors can be passed |

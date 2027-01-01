@@ -4,6 +4,7 @@ use std::num::NonZeroU16;
 use std::time::Duration;
 
 use bytes::Bytes;
+use urf::ax25::codec::xid::Order;
 use urf::ax25::codec::{Frame, Unnumbered};
 use urf_protocol::ax25::{Final, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
 
@@ -36,6 +37,14 @@ fn xid(functions: [u8; 3], window: u8) -> Bytes {
 pub(super) const EVERY_REJECT_AT_128: [u8; 3] = [0x86, 0xA8, 0x22];
 pub(super) const SREJ_LISTS_AT_128: [u8; 3] = [0x84, 0xA8, 0x22];
 pub(super) const REJ_AT_8: [u8; 3] = [0x82, 0xA4, 0x02];
+
+#[test]
+fn a_station_is_asked_what_it_can_do_with_the_xid_a_call_to_it_begins_with() {
+    let ctx = station(Version::Auto);
+    assert_eq!(ctx.xid_command(Order::Figure), our_xid());
+    let linbpqs = ctx.xid_command(Order::Reversed);
+    assert_eq!(*linbpqs.info(), xid([0x22, 0xAC, 0x86], 4));
+}
 
 fn our_xid() -> Frame {
     Frame::command_u(remote(), local(), Unnumbered::Xid, Poll::Poll)

@@ -4,8 +4,9 @@ packetctl sets packetd's station identity, neighbors, ROSE routes and
 named ROSE nodes, and tells packetd to serve its clients and start its
 ports.  It also shows what packetd measures on each port ("The ports",
 below) and the frames that packetd sends and receives ("Watching the
-frames", below), and it tests whether a station answers ("Testing a
-station", below).
+frames", below), it tests whether a station answers ("Testing a
+station", below), and it asks a station what it can do ("Asking a
+station what it can do", below).
 It configures packetd over `packet.v1.Control` (packet-api.md, "The
 Station"), which packetd serves on its control socket.  packetd's own
 configuration holds no callsign, alias, address, neighbor or route, so
@@ -52,6 +53,7 @@ packetd restarts.
 | `packetctl route forget NODE` | Forgets a learned NET/ROM destination. |
 | `packetctl monitor [PORT]... [--capture FILE]` | Prints each frame that packetd sends or receives on the ports named, or on every port if none is named, until it is interrupted ("Watching the frames", below).  With `--capture` it also saves each frame in a new pcapng file ("Saving the frames", below). |
 | `packetctl test STATION PORT --from ADDRESS [--via DIGIPEATER]... [--count N] [--size OCTETS] [--timeout TIME]` | Sends the station AX.25 TEST commands from the address, and prints a line for each with what came back and how long it took ("Testing a station", below). |
+| `packetctl query STATION PORT --from ADDRESS [--via DIGIPEATER]... [--timeout TIME]` | Asks the station with an AX.25 XID command which functions and sizes it supports, and prints what it names ("Asking a station what it can do", below). |
 
 A ROSE route in the file does not need a separate statement for its
 neighbor.  `apply` configures the station that the route goes through as
@@ -61,12 +63,12 @@ packetd has two sockets, and packetctl takes an option for each before
 the command: `packetctl --control PATH routes`, `packetctl --server
 ADDRESS monitor`.
 
-Every command but `monitor` and `test` connects to packetd's control
-socket, the one that `control` names in packetd's own configuration.  `--control`
-gives its path.  Without that option packetctl uses the `control` line
-of the file's `packetd` block, which is written `control unix "PATH"`.
-There is no default, and if neither names a socket, packetctl says so
-and exits.
+Every command but `monitor`, `test` and `query` connects to packetd's
+control socket, the one that `control` names in packetd's own
+configuration.  `--control` gives its path.  Without that option
+packetctl uses the `control` line of the file's `packetd` block, which
+is written `control unix "PATH"`.  There is no default, and if neither
+names a socket, packetctl says so and exits.
 Whoever may connect to that socket may reconfigure the station, so the
 permissions of its directory decide who can use these commands.
 
@@ -225,6 +227,48 @@ station's own programs hold its usual addresses, and a spare SSID serves.
 A station that calls the address meanwhile gets no answer.  The test
 leaves alone any link with the station.
 
+## Asking a station what it can do
+
+`packetctl query` sends a station the XID command with which packetd
+would begin a call to it, and prints what the station names in its
+answer.  No call is made:
+
+```
+$ packetctl query N7LEM vhf0 --from KZ2X-9
+N7LEM answered with an XID in 1.204 s
+modulo: 128
+reject: SREJ/multi-SREJ
+segmentation: no
+longest information field: 256 octets
+window: 32 frames
+acknowledgment timer T1: 4096 ms
+retries N2: 10
+```
+
+A station may leave any of these out, and packetctl prints no line for
+what it leaves out.  `longest information field` and `window` are what
+the station can receive.  `compression: yes` is printed for a station
+that offers LinBPQ's compression.
+
+A station that speaks only AX.25 2.0 refuses the command:
+
+```
+N7LEM refused the XID with FRMR in 1.204 s: as far as this shows, it speaks AX.25 2.0 only
+```
+
+The refusal does not prove it, since a station may also answer DM to any
+command while there is no link.  An XID that cannot be read is shown as
+its length and its octets in hexadecimal.
+
+`--from`, `--via` and `--timeout` are those of `test`, and `query` uses
+the same socket.  The command is sent once, or twice to a station that
+answers the first with FRMR, because LinBPQ reads part of the frame in
+the other order.  The timeout covers both.  If the station does not
+answer in that time, packetctl says so and exits with a failure status;
+a refusal is an answer.  packetd refuses the query while it has a link
+with the station from the same address, or a call between them is being
+made.
+
 ## The file
 
 ```kdl
@@ -277,7 +321,7 @@ port "vhf1" {
 | Statement | Means |
 |---|---|
 | `packetd { control unix ... }` | packetd's control socket, the one that `control` names in packetd's own configuration. |
-| `packetd { server unix\|url ... }` | packetd's client socket, the one that `clients` names in packetd's own configuration.  Only `monitor` and `test` use it, and the line may be left out. |
+| `packetd { server unix\|url ... }` | packetd's client socket, the one that `clients` names in packetd's own configuration.  Only `monitor`, `test` and `query` use it, and the line may be left out. |
 | `netrom { id; alias }` | The NET/ROM node.  `id` is the address that its links, circuits and NODES broadcasts come from, and `alias` is the alias that NODES gives it; without `alias` it has none.  Without this block packetd runs no NET/ROM. |
 | `netrom { route NEIGHBOR port= quality= inp3= negative_limit= }` | A static NET/ROM route.  The neighbor is locked on the port at the quality given, 1 to 255, and packetd brings up the link to it and keeps it up.  With `inp3=#true`, packetd also measures the link with INP3.  `negative_limit="30s"`, which only a neighbor with `inp3=#true` can have, is how long the link may take to accept word that a node is lost or further away.  When it takes longer, packetd drops the link and makes it again, as INP3 asks.  The limit is a time more than zero, with its unit, and is 10 s if not given; a slow link with a large window may need more.  `negative_limit="none"` leaves a slow link up (interop-gaps.md, "INP3 without a limit for negative news"). |
 | `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links, and every X.121 address it answers for, with one `address` for each.  Without this block packetd runs no ROSE. |

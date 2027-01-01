@@ -31,6 +31,7 @@ use protocol::seq::Window;
 use strum::VariantArray as _;
 use urf::arngll;
 use urf::ax25;
+use urf::ax25::codec::xid::Order;
 use urf::ax25::wire::{Setting, Workaround};
 use urf::flexnet::Addresses;
 use urf::flexnet::codec::FLXNET;
@@ -42,6 +43,7 @@ use urf::station::wire::Step;
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
+use crate::answers::{Awaiting, Question};
 use crate::beacon::Ends;
 use crate::dama;
 use crate::heard::Arrival;
@@ -103,6 +105,12 @@ impl LinkKey {
     pub(crate) fn far_end(&self) -> Via<port::Num> {
         Via { id: self.remote, port: self.port }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotAsked {
+    Linked,
+    Waiting,
 }
 
 /// The address a link is placed from, and the port it goes out on.
@@ -1111,6 +1119,14 @@ impl Handle {
         &self.shared.answers
     }
 
+    pub(crate) fn expect_xid(&self, key: LinkKey) -> Result<Awaiting<'_>, NotAsked> {
+        let table = self.shared.links.read();
+        if table.get(&key).is_some() {
+            return Err(NotAsked::Linked);
+        }
+        self.answers().expect(key, Question::Xid).ok_or(NotAsked::Waiting)
+    }
+
     pub(crate) fn discarded(&self) -> &Arc<Discarded> {
         &self.shared.discarded
     }
@@ -1223,6 +1239,7 @@ impl Handle {
             return InsertOutcome::AtCapacity;
         }
         table.insert(key, entry);
+        self.answers().leave_xid_to_link(&key);
         InsertOutcome::Inserted(self.registered(key))
     }
 
@@ -2351,6 +2368,7 @@ impl Handle {
         };
         let holding = Holding { serial, abandoning, last_repeated, link };
         table.insert(key, Entry::Held(holding));
+        self.answers().leave_xid_to_link(&key);
         Some((held, abandoned))
     }
 
@@ -2503,6 +2521,19 @@ impl Handle {
             least_receive_limit: mac.least_receive_limit(key.remote),
             segment_unnegotiated: mac.neighbor_has(key.remote, Workaround::SegmentUnnegotiated),
         }
+    }
+
+    pub(crate) fn xid_command(
+        &self,
+        key: &LinkKey,
+        via: &[station::Id],
+        given: Option<Mode>,
+        order: Order,
+    ) -> urf::ax25::codec::Frame {
+        let mac = &self.shared.ports[&key.port];
+        let mode = mac.mode_to(Some(via.first().copied().unwrap_or(key.remote)), given);
+        let params = Self::link_params_for(mac, key, mode, via.len());
+        params.context(key).xid_command(order).with_digipeaters(via)
     }
 
     fn remembered_unless_named(&self, key: &LinkKey) -> Option<protocol::ax25::Opening> {

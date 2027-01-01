@@ -14,6 +14,7 @@ use crate::sync::{Mutex, MutexGuard};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Question {
     Test,
+    Xid,
 }
 
 impl Question {
@@ -25,6 +26,12 @@ impl Question {
             poll_final.is_set() && frame.command_response() == CommandResponse::Response;
         match self {
             Self::Test => kind == UnnumberedKind::Test && is_final_response,
+            Self::Xid => match kind {
+                UnnumberedKind::Xid => is_final_response,
+                UnnumberedKind::Dm => poll_final.is_set(),
+                UnnumberedKind::Frmr => true,
+                _ => false,
+            },
         }
     }
 }
@@ -38,7 +45,7 @@ pub(crate) struct Answer {
 
 struct Waiting {
     question: Question,
-    heard: mpsc::Sender<Answer>,
+    heard: Option<mpsc::Sender<Answer>>,
 }
 
 #[derive(Default)]
@@ -53,7 +60,7 @@ impl Answers {
             return None;
         }
         let (heard, hears) = mpsc::channel(1);
-        waiting.insert(key, Waiting { question, heard });
+        waiting.insert(key, Waiting { question, heard: Some(heard) });
         Some(Awaiting { answers: self, key, hears })
     }
 
@@ -65,17 +72,25 @@ impl Answers {
         at: Instant,
     ) -> bool {
         let waiting = self.lock();
-        let Some(waiting) = waiting.get(key) else {
+        let Some(Waiting { question, heard: Some(heard) }) = waiting.get(key) else {
             return false;
         };
         let Ok(frame) = frame.clone().into_frame(Modulus::Mod8) else {
             return false;
         };
-        if !waiting.question.is_answered_by(&frame) {
+        if !question.is_answered_by(&frame) {
             return false;
         }
-        let _ = waiting.heard.try_send(Answer { frame, reception, at });
+        let _ = heard.try_send(Answer { frame, reception, at });
         true
+    }
+
+    pub(crate) fn leave_xid_to_link(&self, key: &LinkKey) {
+        if let Some(waiting) = self.lock().get_mut(key)
+            && waiting.question == Question::Xid
+        {
+            waiting.heard = None;
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, BTreeMap<LinkKey, Waiting>> {

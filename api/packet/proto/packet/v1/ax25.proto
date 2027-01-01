@@ -240,6 +240,55 @@ message TestReply {
   google.protobuf.Duration elapsed = 3;  // from the command's handing to the port to the answer
 }
 
+message QueryRequest {
+  string port = 1;                 // TY8
+  Address source = 2;
+  Address destination = 3;
+  repeated Address via = 4;
+  optional packet.v1.LinkMode mode = 5;
+}
+
+message QueryReply {
+  oneof answer {
+    Parameters named = 1;          // an XID response
+    Refusal refused = 2;
+    Unreadable unreadable = 3;
+  }
+  optional packet.v1.Reception reception = 4;
+  google.protobuf.Duration elapsed = 5;  // from the command's handing to the port to the answer
+}
+
+// What a station's XID names.  What it leaves out is absent here.
+message Parameters {
+  optional Functions functions = 1;
+  optional uint32 receive_info = 2;      // the longest information field it takes, in octets
+  optional uint32 receive_window = 3;    // the I frames it takes unacknowledged
+  optional google.protobuf.Duration t1 = 4;
+  optional uint32 n2 = 5;
+  bool compression = 6;
+}
+
+// The HDLC optional functions that a station's XID names.
+message Functions {
+  bool reject = 1;
+  bool selective_reject = 2;
+  bool multiframe_selective_reject = 3;
+  bool modulo_8 = 4;
+  bool modulo_128 = 5;
+  bool segmenter = 6;
+}
+
+message Refusal {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_DISCONNECTED_MODE = 1;  // DM
+    REASON_FRAME_REJECT = 2;       // FRMR
+  }
+  Reason reason = 1;
+}
+
+message Unreadable { bytes info = 1; }  // an XID response whose information field cannot be parsed
+
 message Received {
   string port = 1;
   google.protobuf.Timestamp at = 2;
@@ -330,6 +379,7 @@ service Ax25 {
   rpc Connect (ConnectRequest) returns (stream ConnectEvent);
   rpc Attach (stream AttachRequest) returns (stream AttachEvent);
   rpc Test (TestRequest) returns (TestReply);
+  rpc Query (QueryRequest) returns (QueryReply);
 }
 
 message Endpoint { bytes descriptor = 1; }

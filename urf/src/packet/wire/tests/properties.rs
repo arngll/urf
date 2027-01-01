@@ -97,6 +97,8 @@ messages! {
     ax25_send_raw: any_ax25_send_raw() => v1::ax25::SendRaw;
     ax25_test_request: any_ax25_test() => v1::ax25::TestRequest;
     ax25_test_reply: any_ax25_tested() => v1::ax25::TestReply;
+    ax25_query_request: any_ax25_query() => v1::ax25::QueryRequest;
+    ax25_query_reply: any_ax25_queried() => v1::ax25::QueryReply;
     netrom_bind: any_bind::<Netrom>() => v1::netrom::Bind;
     netrom_bound: any_bound::<Netrom>() => v1::netrom::Bound;
     netrom_listen_event: any_listen_event::<Netrom>() => v1::netrom::ListenEvent;

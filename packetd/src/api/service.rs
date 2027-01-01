@@ -1274,6 +1274,16 @@ calls_served! {
             let tested = while_registered(&contact, self.test(contact.client(), test)).await?;
             Ok(Response::new(tested.into()))
         }
+
+        async fn query(
+            &self,
+            request: Request<v1::ax25::QueryRequest>,
+        ) -> Result<Response<v1::ax25::QueryReply>, Status> {
+            let contact = self.contact(&request)?;
+            let query = ax25::wire::Query::try_from(request.into_inner())?;
+            let queried = while_registered(&contact, self.query(contact.client(), query)).await?;
+            Ok(Response::new(queried.into()))
+        }
     },
     Netrom = netrom::netrom_server by place_netrom,
     Rose = rose::rose_server by place_rose,

@@ -484,8 +484,9 @@ then `packetctl up` after packetd starts.  The commands that read
 (`identity`, `neighbors`, `routes`, `ports`) use `Station` on the control
 socket.
 `packetctl monitor`, which prints the frames packetd sends and receives,
-and `packetctl test`, which tests whether a station answers, are clients
-like any other and use the client socket.
+`packetctl test`, which tests whether a station answers, and `packetctl
+query`, which asks a station what it can do, are clients like any other
+and use the client socket.
 
 ### lsockemud
 

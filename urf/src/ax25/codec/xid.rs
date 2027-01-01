@@ -55,9 +55,9 @@ bitflags! {
     /// Implicit reject is bit 1 and selective reject is bit 2, and
     /// clearing both is not allowed.  Modulo 8 is bit 10 with bit 11
     /// reset, and modulo 128 is bit 11 with bit 10 reset.  SREJ
-    /// multiframe, bit 21, is one or zero.  Everything else the figure
-    /// marks as always zero.  A peer's bits the figure has at zero are
-    /// kept as they came.
+    /// multiframe, bit 21, and the segmenter, bit 22, are one or zero.
+    /// Everything else the figure marks as always zero.  A peer's bits
+    /// the figure has at zero are kept as they came.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct HdlcOptions: u32 {
         /// Implicit reject.
@@ -78,11 +78,39 @@ bitflags! {
         const SYNC_TX = 1 << 17;
         /// SREJ multiframe: an SREJ may name more than one frame.
         const SREJ_MULTIFRAME = 1 << 21;
+        const SEGMENTER = 1 << 22;
         /// The four bits figure 4.5 has at one in every XID.
         const ALWAYS = Self::EXTENDED_ADDRESS.bits()
             | Self::TEST.bits()
             | Self::FCS16.bits()
             | Self::SYNC_TX.bits();
+    }
+}
+
+const MODULI: [(HdlcOptions, &str); 2] = [(HdlcOptions::MOD8, "8"), (HdlcOptions::MOD128, "128")];
+
+const REJECTS: [(HdlcOptions, &str); 3] = [
+    (HdlcOptions::REJ, "REJ"),
+    (HdlcOptions::SREJ, "SREJ"),
+    (HdlcOptions::SREJ_MULTIFRAME, "multi-SREJ"),
+];
+
+impl HdlcOptions {
+    pub fn moduli(self) -> String {
+        self.offered(&MODULI)
+    }
+
+    pub fn rejects(self) -> String {
+        self.offered(&REJECTS)
+    }
+
+    fn offered(self, choices: &[(Self, &str)]) -> String {
+        let words: Vec<&str> = choices
+            .iter()
+            .filter(|(option, _)| self.contains(*option))
+            .map(|(_, word)| *word)
+            .collect();
+        if words.is_empty() { "none".to_owned() } else { words.join("/") }
     }
 }
 
@@ -213,18 +241,18 @@ fn item<'a>(input: &mut &'a [u8]) -> Result<(u8, &'a [u8]), EmptyError> {
     (binary::u8, binary::length_take(binary::u8)).parse_next(input)
 }
 
-impl XidParams {
-    /// Whether this station advertises modulo-128 capability.
-    pub fn supports_mod128(&self) -> bool {
-        self.hdlc_options.contains(HdlcOptions::MOD128)
-    }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Named {
+    pub classes: Option<Classes>,
+    pub hdlc_options: Option<HdlcOptions>,
+    pub i_field_length_rx: Option<u16>,
+    pub window_size_rx: Option<u8>,
+    pub ack_timer_ms: Option<u32>,
+    pub retries: Option<u8>,
+    pub can_compress: bool,
+}
 
-    /// Whether this station supports data compression.
-    pub fn supports_compress(&self) -> bool {
-        self.can_compress
-    }
-
-    /// Parse XID parameters from the info field of an XID frame.
+impl Named {
     pub fn parse(info: &[u8]) -> Result<Self, Error> {
         Self::parser(&mut Input::new(info))
     }
@@ -247,44 +275,23 @@ impl XidParams {
 
     /// A group's items while they fit: one that runs past the group
     /// ends the reading, and an unknown one is skipped.
-    ///
-    /// What an item does not name is 6.3.2's default for AX.25 2.2,
-    /// which an XID says the station speaks: selective reject, modulo
-    /// 128, and the window the named modulus has by default, 32 at 128
-    /// and 4 at 8.  Before a connection there is nothing negotiated for
-    /// an omitted field to keep (4.3.3.7), so the default set is it.
     fn from_items(mut group: &[u8]) -> Self {
-        let mut params = Self {
-            classes: Classes::ABM | Classes::HALF_DUPLEX,
-            hdlc_options: HdlcOptions::ALWAYS | HdlcOptions::SREJ | HdlcOptions::MOD128,
-            i_field_length_rx: DEFAULT_I_FIELD_LENGTH_RX,
-            window_size_rx: DEFAULT_WINDOW_MOD128,
-            ack_timer_ms: DEFAULT_ACK_TIMER_MS,
-            retries: DEFAULT_RETRIES,
-            can_compress: false,
-        };
-        let mut window = None;
+        let mut named = Self::default();
         while let Ok((pi, pv)) = item(&mut group) {
-            match (pi, pv) {
-                (PI_WINDOW_SIZE_RX, &[named, ..]) => window = Some(named),
-                _ => params.set(pi, pv),
-            }
+            named.set(pi, pv);
         }
-        params.window_size_rx = window.unwrap_or_else(|| params.default_window());
-        params
-    }
-
-    /// The window 4.3.3.7 gives the modulus this XID names.
-    fn default_window(&self) -> u8 {
-        if self.supports_mod128() { DEFAULT_WINDOW_MOD128 } else { DEFAULT_WINDOW_MOD8 }
+        named
     }
 
     /// One item's parameter, by its identifier and the shape of its
     /// value; the wrong shape, or an unknown identifier, says nothing.
     fn set(&mut self, pi: u8, pv: &[u8]) {
         match (pi, pv) {
-            (PI_CLASSES, &[a, b, ..]) => self.classes = octets_to_classes([a, b]),
-            (PI_HDLC_OPTIONS, &[a, b, c, ..]) => self.hdlc_options = octets_to_bits([a, b, c]),
+            (PI_CLASSES, &[a, b, ..]) => self.classes = Some(octets_to_classes([a, b])),
+            (PI_HDLC_OPTIONS, &[a, b, c, ..]) => {
+                self.hdlc_options = Some(octets_to_bits([a, b, c]));
+            }
+            (PI_WINDOW_SIZE_RX, &[window, ..]) => self.window_size_rx = Some(window),
             (PI_CAN_COMPRESS | PI_COMPRESS_OK, _) => self.can_compress = true,
             _ => self.set_number(pi, pv),
         }
@@ -298,12 +305,56 @@ impl XidParams {
         };
         match pi {
             PI_I_FIELD_LENGTH_RX => {
-                self.i_field_length_rx = u16::try_from(value / 8).unwrap_or(u16::MAX);
+                self.i_field_length_rx = Some(u16::try_from(value / 8).unwrap_or(u16::MAX));
             }
-            PI_ACK_TIMER => self.ack_timer_ms = value,
-            PI_RETRIES => self.retries = u8::try_from(value).unwrap_or(u8::MAX),
+            PI_ACK_TIMER => self.ack_timer_ms = Some(value),
+            PI_RETRIES => self.retries = Some(u8::try_from(value).unwrap_or(u8::MAX)),
             _ => {}
         }
+    }
+}
+
+impl From<Named> for XidParams {
+    /// What an item does not name is 6.3.2's default for AX.25 2.2,
+    /// which an XID says the station speaks: selective reject, modulo
+    /// 128, and the window the named modulus has by default, 32 at 128
+    /// and 4 at 8.  Before a connection there is nothing negotiated for
+    /// an omitted field to keep (4.3.3.7), so the default set is it.
+    fn from(named: Named) -> Self {
+        let hdlc_options = named
+            .hdlc_options
+            .unwrap_or(HdlcOptions::ALWAYS | HdlcOptions::SREJ | HdlcOptions::MOD128);
+        Self {
+            classes: named.classes.unwrap_or(Classes::ABM | Classes::HALF_DUPLEX),
+            hdlc_options,
+            i_field_length_rx: named.i_field_length_rx.unwrap_or(DEFAULT_I_FIELD_LENGTH_RX),
+            window_size_rx: named.window_size_rx.unwrap_or_else(|| default_window(hdlc_options)),
+            ack_timer_ms: named.ack_timer_ms.unwrap_or(DEFAULT_ACK_TIMER_MS),
+            retries: named.retries.unwrap_or(DEFAULT_RETRIES),
+            can_compress: named.can_compress,
+        }
+    }
+}
+
+/// The window 4.3.3.7 gives the modulus this XID names.
+fn default_window(options: HdlcOptions) -> u8 {
+    if options.contains(HdlcOptions::MOD128) { DEFAULT_WINDOW_MOD128 } else { DEFAULT_WINDOW_MOD8 }
+}
+
+impl XidParams {
+    /// Whether this station advertises modulo-128 capability.
+    pub fn supports_mod128(&self) -> bool {
+        self.hdlc_options.contains(HdlcOptions::MOD128)
+    }
+
+    /// Whether this station supports data compression.
+    pub fn supports_compress(&self) -> bool {
+        self.can_compress
+    }
+
+    /// Parse XID parameters from the info field of an XID frame.
+    pub fn parse(info: &[u8]) -> Result<Self, Error> {
+        Named::parse(info).map(Self::from)
     }
 
     /// Encode as an XID command: the bit fields in the figure's order,

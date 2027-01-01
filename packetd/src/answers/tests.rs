@@ -71,11 +71,61 @@ fn what_is_no_answer_to_a_test_is_left_for_others() {
 }
 
 #[test]
+fn an_xid_is_answered_by_an_xid_a_dm_or_an_frmr() {
+    let answers = Answers::default();
+    for (kind, last) in [
+        (Unnumbered::Xid, Final::Final),
+        (Unnumbered::Dm, Final::Final),
+        (Unnumbered::Frmr, Final::Final),
+        (Unnumbered::Frmr, Final::NotFinal),
+    ] {
+        let mut awaiting = answers.expect(n7lem_on(1), Question::Xid).unwrap();
+        let frame = response(kind, last);
+        assert!(hears(&answers, &n7lem_on(1), &frame), "{frame:?}");
+        let answer = awaiting.answer().now_or_never().flatten().unwrap();
+        assert_eq!(answer.frame, frame);
+    }
+}
+
+#[test]
+fn what_is_no_answer_to_an_xid_is_left_for_others() {
+    let answers = Answers::default();
+    let mut awaiting = answers.expect(n7lem_on(1), Question::Xid).unwrap();
+    let command = Frame::command_u(id("KZ2X-7"), id("N7LEM"), Unnumbered::Xid, Poll::Poll);
+    for frame in [
+        command,
+        response(Unnumbered::Xid, Final::NotFinal),
+        response(Unnumbered::Dm, Final::NotFinal),
+        response(Unnumbered::Test, Final::Final),
+        response(Unnumbered::Ua, Final::Final),
+    ] {
+        assert!(!hears(&answers, &n7lem_on(1), &frame), "{frame:?}");
+    }
+    assert_eq!(awaiting.answer().now_or_never(), None);
+}
+
+#[test]
+fn a_link_takes_over_from_an_xid_and_leaves_a_test_waiting() {
+    let answers = Answers::default();
+    let mut xid = answers.expect(n7lem_on(1), Question::Xid).unwrap();
+    let mut test = answers.expect(n7lem_on(2), Question::Test).unwrap();
+    answers.leave_xid_to_link(&n7lem_on(1));
+    answers.leave_xid_to_link(&n7lem_on(2));
+    assert_eq!(xid.answer().now_or_never(), Some(None));
+    assert!(!hears(&answers, &n7lem_on(1), &response(Unnumbered::Xid, Final::Final)));
+    assert!(hears(&answers, &n7lem_on(2), &response(Unnumbered::Test, Final::Final)));
+    assert!(test.answer().now_or_never().flatten().is_some());
+    drop(xid);
+    assert!(answers.expect(n7lem_on(1), Question::Xid).is_some());
+}
+
+#[test]
 fn a_station_is_asked_one_question_at_a_time_from_one_address() {
     let answers = Answers::default();
     let awaiting = answers.expect(n7lem_on(1), Question::Test);
     assert!(awaiting.is_some());
     assert!(answers.expect(n7lem_on(1), Question::Test).is_none());
+    assert!(answers.expect(n7lem_on(1), Question::Xid).is_none());
     assert!(answers.expect(n7lem_on(2), Question::Test).is_some());
     drop(awaiting);
     assert!(answers.expect(n7lem_on(1), Question::Test).is_some());

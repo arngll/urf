@@ -89,6 +89,8 @@ struct Recorded {
     refuses_raw: bool,
     tests: Vec<v1::ax25::TestRequest>,
     test_answers: VecDeque<v1::ax25::TestReply>,
+    queries: Vec<v1::ax25::QueryRequest>,
+    query_answers: VecDeque<v1::ax25::QueryReply>,
     figures: Option<Figures>,
     routes: Option<Routes>,
     neighbors: Option<Vec<NeighborStatus>>,
@@ -1549,6 +1551,14 @@ impl Recorder {
         self.recorded().test_answers.push_back(tested.into());
     }
 
+    pub fn queries(&self) -> Vec<v1::ax25::QueryRequest> {
+        self.recorded().queries.clone()
+    }
+
+    pub fn answers_a_query_with(&self, queried: ax25::wire::Queried) {
+        self.recorded().query_answers.push_back(queried.into());
+    }
+
     pub fn refuse_raw_frames(&self) {
         self.recorded().refuses_raw = true;
     }
@@ -2111,6 +2121,24 @@ impl v1::ax25::ax25_server::Ax25 for Double {
             let mut recorded = recorder.recorded();
             recorded.tests.push(request.into_inner());
             recorded.test_answers.pop_front()
+        };
+        match answer {
+            Some(answer) => Ok(Response::new(answer)),
+            None => std::future::pending().await,
+        }
+    }
+
+    async fn query(
+        &self,
+        request: Request<v1::ax25::QueryRequest>,
+    ) -> Result<Response<v1::ax25::QueryReply>, Status> {
+        let Some(recorder) = &self.recording else {
+            return Err(self.refuses("query"));
+        };
+        let answer = {
+            let mut recorded = recorder.recorded();
+            recorded.queries.push(request.into_inner());
+            recorded.query_answers.pop_front()
         };
         match answer {
             Some(answer) => Ok(Response::new(answer)),
