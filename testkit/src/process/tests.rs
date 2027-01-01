@@ -89,14 +89,14 @@ fn a_child_that_never_says_it_fails_the_test() {
 }
 
 const PUBLISHES_X: &str =
-    r#"echo started; echo '[{"service":"x","address":"127.0.0.1:4242"}]' > "$1"; sleep 5"#;
+    r#"echo started; echo '[{"service":"x","address":"127.0.0.1:4242"}]' > "$2"; sleep 5"#;
 
 #[test]
 fn a_child_is_asked_where_a_service_it_published_is() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("sh.log");
     std::fs::write(dir.path().join("sh.ports"), "an earlier run's").unwrap();
-    let mut child = spawn_publishing(Path::new("sh"), &["-c", PUBLISHES_X], &log, &[]);
+    let mut child = spawn_publishing(Path::new("sh"), &["-c", PUBLISHES_X, "sh"], &log, &[]);
     assert_eq!(child.bound("x", Duration::from_secs(5)), "127.0.0.1:4242".parse().unwrap());
 }
 
@@ -107,7 +107,7 @@ fn a_child_is_asked_where_a_service_it_published_is() {
 fn asking_for_a_service_a_child_did_not_bind_fails_the_test() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("sh.log");
-    let mut child = spawn_publishing(Path::new("sh"), &["-c", PUBLISHES_X], &log, &[]);
+    let mut child = spawn_publishing(Path::new("sh"), &["-c", PUBLISHES_X, "sh"], &log, &[]);
     child.bound("y", Duration::from_secs(5));
 }
 
@@ -116,7 +116,7 @@ fn asking_for_a_service_a_child_did_not_bind_fails_the_test() {
 fn a_child_that_exits_before_it_publishes_fails_the_test_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("sh.log");
-    let mut child = spawn_publishing(Path::new("sh"), &["-c", "exit 3"], &log, &[]);
+    let mut child = spawn_publishing(Path::new("sh"), &["-c", "exit 3", "sh"], &log, &[]);
     child.bound("x", Duration::from_secs(60));
 }
 
