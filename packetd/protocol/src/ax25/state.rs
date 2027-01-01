@@ -135,8 +135,6 @@ pub enum ErrorCode {
     #[error("R: UI frame exceeded max length")]
     R,
     /// I response received (I-frame should be a command).
-    ///
-    /// Not currently raised — lenient for interop.
     #[error("S: I response received")]
     S,
     /// N2 timeouts: no response to enquiry.

@@ -457,6 +457,14 @@ impl Link {
         {
             return self.on_ui(ctx, frame);
         }
+        if let Event::FrameReceived(frame) = &event
+            && matches!(frame.body(), Body::I { .. })
+            && frame.command_response() == CommandResponse::Response
+            && self.connected().is_some()
+        {
+            let indications = vec![Indication::Error { code: ErrorCode::S }];
+            return (self, Effects { indications, ..Effects::EMPTY });
+        }
         match self {
             Link::Disconnected(s) => s.dispatch(ctx, event),
             Link::Settling(s) => s.dispatch(ctx, event),

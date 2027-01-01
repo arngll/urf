@@ -1345,6 +1345,12 @@ caller applies whatever its XID answer says and its own comment reads
 all and takes the modulus from the SABM(E), and LinBPQ never runs mod
 128 to begin with.
 
+An I frame is a command.  One whose C bits make it a response is
+discarded, N(R) and all, and is error S, on a link that is up or
+recovering, and the link stays as it is (C4.4c and C4.5c, whose 2017
+redraw has the code as O; urf-knn.68.673).  An I frame with its two C
+bits alike is from a station of the version before 2.0 and is taken.
+
 An N(R) a link cannot account for is error J, as the specification
 says.  Direwolf lets it by for buggy TNCs.  packetd does not, and the
 LinBPQ suite passes with the check in force: the peer that matters
