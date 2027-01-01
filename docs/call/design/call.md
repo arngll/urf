@@ -142,8 +142,8 @@ is then deleted.
 client of the packet interface and uses `urf` and `config`.  Left in `packetd`, it
 would give the packet daemon's crate a dependency on a terminal library.
 
-The screen is drawn with `ratatui`, over `crossterm`.  Both build on Linux, the
-BSDs and macOS.
+The screen is drawn with `ratatui`, over `crossterm`.  Both build on Linux
+and the BSDs.
 
 The program is divided between what happens and what is done about it.  A
 `Conversation` holds the lines, the line being typed, the history and the state
