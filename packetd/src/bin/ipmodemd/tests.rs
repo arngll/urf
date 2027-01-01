@@ -139,8 +139,17 @@ fn a_datagram_whose_trailer_agrees_is_a_frame_and_one_that_does_not_is_not() {
     let mut corrupt = datagram.clone();
     corrupt[2] ^= 0x01;
     assert_eq!(frame_in(&corrupt), None);
-    assert_eq!(frame_in(&with_trailer(b"1234567")), None, "nine bytes is a keepalive");
     assert_eq!(frame_in(&[]), None);
+}
+
+#[test]
+fn linbpqs_keepalive_has_no_trailer_that_agrees_and_is_no_frame() {
+    assert_eq!(frame_in(b"Keepalive"), None);
+}
+
+#[test]
+fn nine_bytes_whose_trailer_agrees_are_a_frame_as_any_others_are() {
+    assert_eq!(frame_in(&with_trailer(b"1234567")), Some(&b"1234567"[..]));
 }
 
 #[test]

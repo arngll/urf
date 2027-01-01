@@ -13,9 +13,7 @@
 //! The wire form is LinBPQ's and ax25ipd's: the frame's bytes, then a
 //! two-byte CRC-16/X.25 trailer, low byte first.  The trailer is
 //! checked and stripped before delivery, so what packetd sees is what
-//! was on the air, and an ARNGLL acknowledgment's CRC matches.  A
-//! nine-byte datagram that is not an ARNGLL frame is a keepalive, and
-//! is dropped.
+//! was on the air, and an ARNGLL acknowledgment's CRC matches.
 //! AX.25 and ARNGLL bytes alike are received: that is what ARNGLL over
 //! UDP means, since neither specification defines an encapsulation.
 //!
@@ -105,9 +103,6 @@ mod testing;
 /// the algorithm's final complement is applied: the residue 0xF0B8,
 /// complemented.
 const GOOD: u16 = 0x0F47;
-
-/// The length of a keepalive datagram.
-const KEEPALIVE: usize = 9;
 
 const LONGEST_BODY: usize = 65_535;
 
@@ -239,17 +234,13 @@ fn with_trailer(frame: &[u8]) -> Vec<u8> {
     datagram
 }
 
-/// The frame in a datagram, if it is one: not a keepalive, and its
-/// trailer agrees with its bytes.
+/// The frame in a datagram, if it is one: its trailer agrees with its
+/// bytes.
 fn frame_in(datagram: &[u8]) -> Option<&[u8]> {
     if datagram.len() < 3 || protocol::fcs::X25.checksum(datagram) != GOOD {
         return None;
     }
-    let frame = &datagram[..datagram.len() - 2];
-    if datagram.len() == KEEPALIVE && protocol::classify(frame).is_err() {
-        return None;
-    }
-    Some(frame)
+    Some(&datagram[..datagram.len() - 2])
 }
 
 fn first_frame(alias: Callsign, from: station::Id) -> Bytes {

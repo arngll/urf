@@ -431,10 +431,11 @@ acknowledgment.  `protocol::hops` answers for both, except that
 `broadcast` line makes a broadcast.  `Routes` in `ipmodemd/routes.rs`
 chooses the addresses without knowing which protocol a frame is.
 
-A datagram of nine octets is a keepalive, and ipmodemd drops it.  An
-ARNGLL acknowledgment from a callsign of four to six characters is nine
-octets too with its trailer, so a datagram of that length is dropped only
-if it does not hold an ARNGLL frame.
+A datagram is a frame if its trailer agrees with its octets, and ipmodemd
+drops any other.  A keepalive needs no rule of its own.  LinBPQ's is the
+nine letters `Keepalive`, whose last two are not the CRC of the rest, and
+an ARNGLL acknowledgment, which can also be nine octets, has a trailer
+that agrees.
 
 ax25ipd chooses in much the same way.  It looks up the same next station
 in its routes.  If it finds none it uses the default route, if there is
