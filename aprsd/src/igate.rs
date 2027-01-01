@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 
-use bstr::BString;
 use bytes::Bytes;
 
 use crate::beacon;
@@ -18,7 +17,7 @@ use crate::gate;
 use crate::messaging::{MessageAction, MessageQueue};
 use crate::parse;
 use crate::station::StationDb;
-use crate::types::{Message, ObjState, Payload};
+use crate::types::{Message, MessageText, ObjState, Payload};
 use crate::weather;
 use aprsd_client::{CourseSpeed, Hop, Path, Tnc2};
 use urf::ax25;
@@ -356,9 +355,9 @@ impl Igate {
         port: Option<&port::Name>,
     ) -> Vec<Action> {
         let message_actions = match payload {
-            Payload::Message(Message { text, msg_no, reply_ack, .. }) => {
+            Payload::Message(Message { text, identifier, reply_ack, .. }) => {
                 let mut actions =
-                    self.messages.process_incoming_message(source, text, msg_no.as_deref());
+                    self.messages.process_incoming_message(source, text, identifier.as_deref());
                 if let Some(msg_no) = reply_ack {
                     actions.extend(self.messages.process_ack(msg_no));
                 }
@@ -371,8 +370,8 @@ impl Igate {
         let mut actions = Vec::new();
         for action in message_actions {
             match action {
-                MessageAction::SendAck { addressee, msg_no } if !self.config.rx_only => {
-                    let info = format!(":{}:ack{msg_no}", pad_addressee(&addressee));
+                MessageAction::SendAck { addressee, identifier } if !self.config.rx_only => {
+                    let info = format!(":{}:ack{identifier}", pad_addressee(&addressee));
                     actions.push(self.send_back(port, info));
                 }
                 MessageAction::Delivered { msg_no } => {
@@ -522,7 +521,7 @@ impl Igate {
             match ma {
                 MessageAction::SendMessage { addressee, text, msg_no } => {
                     let to = format!(":{}:", pad_addressee(&addressee));
-                    let info = [to.as_bytes(), &text, b"{", msg_no.as_bytes()].concat();
+                    let info = [to.as_bytes(), text.as_bytes(), b"{", msg_no.as_bytes()].concat();
                     self.announce(&mut actions, &info);
                 }
                 MessageAction::Delivered { msg_no } => {
@@ -602,7 +601,7 @@ impl Igate {
     pub fn queue_message(
         &mut self,
         addressee: &str,
-        text: impl Into<BString>,
+        text: MessageText,
         now: u64,
     ) -> Result<String, ReceiveOnly> {
         if self.config.rx_only {
@@ -673,8 +672,13 @@ mod tests {
 
     use super::*;
     use aprsd_client::Symbol;
+    use bstr::BString;
     use std::time::Duration;
     use urf::station::Id;
+
+    fn message(text: &[u8]) -> MessageText {
+        MessageText::try_from(BString::from(text)).unwrap()
+    }
 
     fn test_config() -> AprsConfig {
         AprsConfig {
@@ -718,7 +722,7 @@ mod tests {
     #[test]
     fn a_queued_message_that_is_not_utf_8_is_sent_octet_for_octet() {
         let mut igate = Igate::new(test_config());
-        assert_eq!(igate.queue_message("W1AW", b"Tr\xE8s bien", 1000), Ok("1".to_owned()));
+        assert_eq!(igate.queue_message("W1AW", message(b"Tr\xE8s bien"), 1000), Ok("1".to_owned()));
         let transmitted: Vec<Bytes> = igate
             .tick(1000)
             .into_iter()
@@ -736,7 +740,7 @@ mod tests {
     #[test]
     fn a_queued_message_is_sent_with_its_number_and_acknowledged_by_the_addressee() {
         let mut igate = Igate::new(test_config());
-        assert_eq!(igate.queue_message("W1AW", "hello there", 1000), Ok("1".to_owned()));
+        assert_eq!(igate.queue_message("W1AW", message(b"hello there"), 1000), Ok("1".to_owned()));
         let sent: Vec<String> = igate
             .tick(1000)
             .into_iter()
@@ -1167,7 +1171,7 @@ mod tests {
     #[test]
     fn a_message_is_transmitted_through_the_beacons_path() {
         let mut igate = with_paths();
-        igate.queue_message("W1AW", "hello", T).unwrap();
+        igate.queue_message("W1AW", message(b"hello"), T).unwrap();
         assert_eq!(paths(igate.tick(T)), [["WIDE1-1", "WIDE2-2"]]);
     }
 
@@ -1200,7 +1204,7 @@ mod tests {
     #[test]
     fn an_ack_or_rej_addressed_to_another_station_leaves_our_message_pending() {
         let mut igate = with_an_object(false);
-        assert_eq!(igate.queue_message("W1AW", "hello", T), Ok("1".to_owned()));
+        assert_eq!(igate.queue_message("W1AW", message(b"hello"), T), Ok("1".to_owned()));
         for answer in [":W2XX     :ack1", ":W2XX     :rej1"] {
             assert_eq!(heard(&mut igate, answer), [format!("is: W1AW>APRS,qAR,N7LEM-9:{answer}")]);
         }
@@ -1212,16 +1216,25 @@ mod tests {
     #[test]
     fn a_reply_ack_acknowledges_our_message_and_is_acknowledged() {
         let mut igate = with_an_object(false);
-        assert_eq!(igate.queue_message("W1AW", "hello", T), Ok("1".to_owned()));
+        assert_eq!(igate.queue_message("W1AW", message(b"hello"), T), Ok("1".to_owned()));
         assert_eq!(
             heard(&mut igate, ":N7LEM-9  :hello yourself{7}1"),
             [
-                "vhf: :W1AW     :ack7",
+                "vhf: :W1AW     :ack7}1",
                 r#"MessageDelivered { msg_no: "1" }"#,
                 "is: W1AW>APRS,qAR,N7LEM-9::N7LEM-9  :hello yourself{7}1",
             ]
         );
         assert_eq!(igate.messages.pending_count(), 0);
+    }
+
+    #[test]
+    fn a_message_with_a_brace_in_its_text_and_no_number_is_not_acknowledged() {
+        let mut igate = with_an_object(false);
+        assert_eq!(
+            heard(&mut igate, ":N7LEM-9  :see {the manual"),
+            ["is: W1AW>APRS,qAR,N7LEM-9::N7LEM-9  :see {the manual"]
+        );
     }
 
     #[test]
@@ -1291,7 +1304,7 @@ mod tests {
     #[test]
     fn an_ack_that_another_igate_relays_delivers_our_message() {
         let mut igate = with_an_object(false);
-        assert_eq!(igate.queue_message("W2XX", "hello", T), Ok("1".to_owned()));
+        assert_eq!(igate.queue_message("W2XX", message(b"hello"), T), Ok("1".to_owned()));
         let ack = |addressee: &str| format!("W2XX>APRS,TCPIP,W1AW*::{addressee:<9}:ack1");
         assert_eq!(relayed(&mut igate, "W1AW", &ack("W3XX")), Vec::<String>::new());
         assert_eq!(
@@ -1304,7 +1317,7 @@ mod tests {
     #[test]
     fn an_ack_from_aprs_is_delivers_our_message() {
         let mut igate = with_an_object(false);
-        assert_eq!(igate.queue_message("W2XX", "hello", T), Ok("1".to_owned()));
+        assert_eq!(igate.queue_message("W2XX", message(b"hello"), T), Ok("1".to_owned()));
         assert_eq!(
             said(igate.process_is_packet(b"W2XX>APRS,TCPIP*::N7LEM-9  :ack1", T)),
             [r#"MessageDelivered { msg_no: "1" }"#]
@@ -1328,7 +1341,7 @@ mod tests {
     #[test]
     fn a_receive_only_station_queues_no_message() {
         let mut igate = with_an_object(true);
-        assert_eq!(igate.queue_message("W1AW", "hello", T), Err(ReceiveOnly));
+        assert_eq!(igate.queue_message("W1AW", message(b"hello"), T), Err(ReceiveOnly));
         assert_eq!(said(igate.tick(T)), Vec::<String>::new());
         assert_eq!(igate.messages.pending_count(), 0);
     }

@@ -3,6 +3,7 @@
 //! APRS data types.
 
 use aprsd_client::{CourseSpeed, Symbol, Tnc2};
+use bstr::{BString, ByteSlice};
 use urf::geo::Position;
 
 /// Power-Height-Gain descriptor.
@@ -90,12 +91,51 @@ pub struct Object {
 pub struct Message {
     pub addressee: String,
     pub text: String,
-    pub msg_no: Option<String>,
+    pub identifier: Option<String>,
     /// Piggybacked ack number (APRS reply-ack extension).
     ///
     /// In the `{XX}YY` format, `XX` is the message number and `YY` is
     /// the piggybacked ack for a previously received message.
     pub reply_ack: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageText(BString);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum BadMessageText {
+    #[error("an APRS message has at most {most} characters, and this has {0}", most = MessageText::LONGEST)]
+    TooLong(usize),
+    #[error("an APRS message cannot contain a {{")]
+    Brace,
+    #[error("an APRS message cannot contain a control character")]
+    Control,
+}
+
+impl MessageText {
+    pub const LONGEST: usize = 67;
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl TryFrom<BString> for MessageText {
+    type Error = BadMessageText;
+
+    fn try_from(text: BString) -> Result<Self, BadMessageText> {
+        let length = text.chars().count();
+        if length > Self::LONGEST {
+            return Err(BadMessageText::TooLong(length));
+        }
+        if text.contains(&b'{') {
+            return Err(BadMessageText::Brace);
+        }
+        if text.chars().any(char::is_control) {
+            return Err(BadMessageText::Control);
+        }
+        Ok(Self(text))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -142,4 +182,29 @@ pub enum Payload {
     ThirdParty { packet: Tnc2, inner: Box<Payload> },
     /// User-defined or unrecognized.
     UserDefined { raw: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused(text: &[u8]) -> Option<String> {
+        MessageText::try_from(BString::from(text)).err().map(|refused| refused.to_string())
+    }
+
+    #[test]
+    fn a_message_text_is_up_to_67_printable_characters_with_no_opening_brace() {
+        assert_eq!(refused(b""), None);
+        assert_eq!(refused(b"a | b ~ c }"), None);
+        assert_eq!(refused("\u{e9}".repeat(67).as_bytes()), None);
+        assert_eq!(
+            refused("\u{e9}".repeat(68).as_bytes()).as_deref(),
+            Some("an APRS message has at most 67 characters, and this has 68")
+        );
+        assert_eq!(refused(b"a {b").as_deref(), Some("an APRS message cannot contain a {"));
+        assert_eq!(
+            refused(b"hello\r\nW1AW>APRS:>forged").as_deref(),
+            Some("an APRS message cannot contain a control character")
+        );
+    }
 }

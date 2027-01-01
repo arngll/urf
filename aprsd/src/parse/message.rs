@@ -45,36 +45,45 @@ pub fn parse_message(data: &[u8]) -> Result<Payload, Error> {
     }
 
     // Split text from message number at `{`
-    let (msg_text, msg_no, reply_ack) = if let Some(brace_pos) = text.rfind('{') {
-        let t = &text[..brace_pos];
-        let raw_seq = &text[brace_pos + 1..];
-        // Reply-ack extension, in `{XX}YY` format: the part before `}` is
-        // the message number, and the part after is a piggybacked ack for a
-        // previously received message.
-        if let Some(close_pos) = raw_seq.find('}') {
-            let msg_num = &raw_seq[..close_pos];
-            let ack_num = &raw_seq[close_pos + 1..];
-            (
-                t.to_string(),
-                Some(msg_num.to_string()),
-                if ack_num.is_empty() { None } else { Some(ack_num.to_string()) },
-            )
-        } else {
-            (t.to_string(), Some(raw_seq.to_string()), None)
+    let (text, identifier) = match text.rsplit_once('{') {
+        Some((before, after)) if is_identifier(after.trim_end()) => {
+            (before, Some(after.trim_end()))
         }
-    } else {
-        (text, None, None)
+        _ => (text.as_str(), None),
     };
+    // Reply-ack extension, in `{XX}YY` format: the part before `}` is
+    // the message number, and the part after is a piggybacked ack for a
+    // previously received message.
+    let reply_ack = identifier
+        .and_then(|identifier| identifier.split_once('}'))
+        .map(|(_, reply_ack)| reply_ack.to_string())
+        .filter(|reply_ack| !reply_ack.is_empty());
 
-    Ok(Payload::Message(Message { addressee, text: msg_text, msg_no, reply_ack }))
+    Ok(Payload::Message(Message {
+        addressee,
+        text: text.to_string(),
+        identifier: identifier.map(str::to_string),
+        reply_ack,
+    }))
+}
+
+fn is_identifier(text: &str) -> bool {
+    match text.split_once('}') {
+        Some((number, reply_ack)) => {
+            is_number(number) && (reply_ack.is_empty() || is_number(reply_ack))
+        }
+        None => is_number(text),
+    }
+}
+
+fn is_number(text: &str) -> bool {
+    (1..=LONGEST_NUMBER).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 fn answered<'a>(text: &'a str, answer: &str) -> Option<&'a str> {
     let after = text.strip_prefix(answer)?.trim_end();
     let number = after.split_once('}').map_or(after, |(number, _)| number);
-    let is_number = (1..=LONGEST_NUMBER).contains(&number.len())
-        && number.bytes().all(|b| b.is_ascii_alphanumeric());
-    is_number.then_some(number)
+    is_number(number).then_some(number)
 }
 
 #[cfg(test)]
@@ -89,7 +98,7 @@ mod tests {
             Payload::Message(msg) => {
                 assert_eq!(msg.addressee, "W1AW");
                 assert_eq!(msg.text, "Hello World");
-                assert_eq!(msg.msg_no, Some("123".to_string()));
+                assert_eq!(msg.identifier, Some("123".to_string()));
                 assert_eq!(msg.reply_ack, None);
             }
             _ => panic!("Expected Message"),
@@ -104,7 +113,7 @@ mod tests {
             Payload::Message(msg) => {
                 assert_eq!(msg.addressee, "W1AW");
                 assert_eq!(msg.text, "Testing");
-                assert_eq!(msg.msg_no, None);
+                assert_eq!(msg.identifier, None);
                 assert_eq!(msg.reply_ack, None);
             }
             _ => panic!("Expected Message"),
@@ -120,7 +129,7 @@ mod tests {
             Payload::Message(msg) => {
                 assert_eq!(msg.addressee, "W1AW");
                 assert_eq!(msg.text, "Hello");
-                assert_eq!(msg.msg_no, Some("123".to_string()));
+                assert_eq!(msg.identifier, Some("123}45".to_string()));
                 assert_eq!(msg.reply_ack, Some("45".to_string()));
             }
             _ => panic!("Expected Message"),
@@ -134,7 +143,7 @@ mod tests {
         let result = parse_message(data).unwrap();
         match result {
             Payload::Message(msg) => {
-                assert_eq!(msg.msg_no, Some("123".to_string()));
+                assert_eq!(msg.identifier, Some("123}".to_string()));
                 assert_eq!(msg.reply_ack, None);
             }
             _ => panic!("Expected Message"),
@@ -190,6 +199,27 @@ mod tests {
                 Some(Payload::MessageAck { addressee: "W1AW".to_owned(), msg_no: "12".to_owned() })
             );
         }
+    }
+
+    fn numbered(data: &[u8]) -> Option<(String, Option<String>)> {
+        match parse_message(data) {
+            Ok(Payload::Message(message)) => Some((message.text, message.identifier)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_brace_not_followed_by_a_message_number_is_part_of_the_text() {
+        for said in
+            ["see {the manual", "hello{", "hello{123456", "hello{1-2", "hello{}12", "a {b} c"]
+        {
+            let data = format!("W1AW     :{said}");
+            assert_eq!(numbered(data.as_bytes()), Some((said.to_owned(), None)));
+        }
+        assert_eq!(
+            numbered(b"W1AW     :a {b} c{12a \r"),
+            Some(("a {b} c".to_owned(), Some("12a".to_owned())))
+        );
     }
 
     #[test]

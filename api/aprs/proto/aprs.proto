@@ -37,6 +37,7 @@ message MessagesPendingReply {
 
 message SendMessageRequest {
   string addressee = 1;
+  // At most 67 characters, with no { and no control character.
   bytes text = 2;
 }
 

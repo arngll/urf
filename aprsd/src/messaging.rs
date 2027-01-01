@@ -5,7 +5,7 @@
 //! Tracks outbound messages until they are acknowledged, and retries them
 //! at increasing intervals.
 
-use bstr::BString;
+use crate::types::MessageText;
 
 /// Maximum number of times a message is sent.
 const MAX_RETRIES: u8 = 5;
@@ -17,7 +17,7 @@ const BASE_RETRY_SECS: u64 = 30;
 #[derive(Debug, Clone)]
 struct QueuedMessage {
     addressee: String,
-    text: BString,
+    text: MessageText,
     msg_no: String,
     retries: u8,
     next_send: u64,
@@ -27,9 +27,9 @@ struct QueuedMessage {
 #[derive(Debug, Clone, PartialEq)]
 pub enum MessageAction {
     /// Send a message packet.
-    SendMessage { addressee: String, text: BString, msg_no: String },
+    SendMessage { addressee: String, text: MessageText, msg_no: String },
     /// Send an ACK for a received message.
-    SendAck { addressee: String, msg_no: String },
+    SendAck { addressee: String, identifier: String },
     /// A message was delivered (ACK received).
     Delivered { msg_no: String },
     /// A message was rejected (REJ received).
@@ -57,13 +57,13 @@ impl MessageQueue {
     }
 
     /// Queue a new outbound message and return its message number.
-    pub fn queue_message(&mut self, addressee: &str, text: impl Into<BString>, now: u64) -> String {
+    pub fn queue_message(&mut self, addressee: &str, text: MessageText, now: u64) -> String {
         let msg_no = format!("{}", self.next_msg_no);
         self.next_msg_no += 1;
 
         self.outbound.push(QueuedMessage {
             addressee: addressee.to_string(),
-            text: text.into(),
+            text,
             msg_no: msg_no.clone(),
             retries: 0,
             next_send: now,
@@ -78,14 +78,14 @@ impl MessageQueue {
         &self,
         addressee: &str,
         _text: &str,
-        msg_no: Option<&str>,
+        identifier: Option<&str>,
     ) -> Vec<MessageAction> {
         let mut actions = Vec::new();
 
-        if let Some(no) = msg_no {
+        if let Some(identifier) = identifier {
             actions.push(MessageAction::SendAck {
                 addressee: addressee.to_string(),
-                msg_no: no.to_string(),
+                identifier: identifier.to_string(),
             });
         }
 
@@ -162,11 +162,16 @@ impl Default for MessageQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bstr::BString;
+
+    fn text(text: &str) -> MessageText {
+        MessageText::try_from(BString::from(text)).unwrap()
+    }
 
     #[test]
     fn test_queue_message() {
         let mut q = MessageQueue::new();
-        let no = q.queue_message("W1AW", "Hello", 100);
+        let no = q.queue_message("W1AW", text("Hello"), 100);
         assert_eq!(no, "1");
         assert_eq!(q.pending_count(), 1);
     }
@@ -174,15 +179,15 @@ mod tests {
     #[test]
     fn test_message_numbers_increment() {
         let mut q = MessageQueue::new();
-        let n1 = q.queue_message("A", "x", 100);
-        let n2 = q.queue_message("B", "y", 100);
+        let n1 = q.queue_message("A", text("x"), 100);
+        let n2 = q.queue_message("B", text("y"), 100);
         assert_ne!(n1, n2);
     }
 
     #[test]
     fn test_tick_sends_message() {
         let mut q = MessageQueue::new();
-        q.queue_message("W1AW", "Hello", 100);
+        q.queue_message("W1AW", text("Hello"), 100);
         let actions = q.tick(100);
         assert_eq!(actions.len(), 1);
         assert!(matches!(&actions[0], MessageAction::SendMessage { .. }));
@@ -191,7 +196,7 @@ mod tests {
     #[test]
     fn test_tick_retry_backoff() {
         let mut q = MessageQueue::new();
-        q.queue_message("W1AW", "Hello", 100);
+        q.queue_message("W1AW", text("Hello"), 100);
 
         // First send
         let actions = q.tick(100);
@@ -209,7 +214,7 @@ mod tests {
     #[test]
     fn test_ack_removes_message() {
         let mut q = MessageQueue::new();
-        let no = q.queue_message("W1AW", "Hello", 100);
+        let no = q.queue_message("W1AW", text("Hello"), 100);
         let actions = q.process_ack(&no);
         assert_eq!(actions.len(), 1);
         assert!(matches!(&actions[0], MessageAction::Delivered { .. }));
@@ -219,7 +224,7 @@ mod tests {
     #[test]
     fn test_rej_removes_message() {
         let mut q = MessageQueue::new();
-        let no = q.queue_message("W1AW", "Hello", 100);
+        let no = q.queue_message("W1AW", text("Hello"), 100);
         let actions = q.process_rej(&no);
         assert_eq!(actions.len(), 1);
         assert!(matches!(&actions[0], MessageAction::Rejected { .. }));
@@ -229,7 +234,7 @@ mod tests {
     #[test]
     fn test_timeout_after_max_retries() {
         let mut q = MessageQueue::new();
-        q.queue_message("W1AW", "Hello", 0);
+        q.queue_message("W1AW", text("Hello"), 0);
 
         // Exhaust all retries
         let mut time = 0u64;
@@ -250,7 +255,9 @@ mod tests {
         let q = MessageQueue::new();
         let actions = q.process_incoming_message("W1AW", "Hi", Some("42"));
         assert_eq!(actions.len(), 1);
-        assert!(matches!(&actions[0], MessageAction::SendAck { msg_no, .. } if msg_no == "42"));
+        assert!(
+            matches!(&actions[0], MessageAction::SendAck { identifier, .. } if identifier == "42")
+        );
     }
 
     #[test]

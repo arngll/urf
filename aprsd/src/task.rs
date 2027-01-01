@@ -385,6 +385,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_text_that_cannot_be_an_aprs_message_is_refused_through_the_service() {
+        let (tx, mut commands) = tokio::sync::mpsc::channel(1);
+        let mut client = client_of(tx).await;
+        let message =
+            aprs_api::SendMessageRequest { addressee: "W1AW".into(), text: "a {brace".into() };
+        let status = client.send_message(message).await.unwrap_err();
+        assert_eq!(
+            (status.code(), status.message()),
+            (tonic::Code::InvalidArgument, "an APRS message cannot contain a {")
+        );
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn an_object_is_killed_through_the_service() {
         let (tx, mut commands) = tokio::sync::mpsc::channel(1);
         tokio::spawn(async move {

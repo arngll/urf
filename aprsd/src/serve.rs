@@ -5,6 +5,8 @@
 
 use aprs_api as pb;
 use aprs_api::aprs_server::{Aprs, AprsServer};
+use aprsd::types::MessageText;
+use bstr::BString;
 use tonic::{Request, Response, Status};
 
 use crate::handle::Handle;
@@ -58,9 +60,11 @@ impl Aprs for Service {
         request: Request<pb::SendMessageRequest>,
     ) -> Result<Response<pb::SendMessageReply>, Status> {
         let pb::SendMessageRequest { addressee, text } = request.into_inner();
+        let text = MessageText::try_from(BString::from(text))
+            .map_err(|refused| Status::invalid_argument(refused.to_string()))?;
         let number = self
             .handle
-            .send_message(addressee, text.into())
+            .send_message(addressee, text)
             .await
             .map_err(gone)?
             .map_err(|refused| Status::failed_precondition(refused.to_string()))?;
