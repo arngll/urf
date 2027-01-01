@@ -322,6 +322,20 @@ last a country or a continent that routing knows (`urf_mail::ha`).  Anything
 else is refused, and the answer shows an example.  The home BBS is still any
 one word.
 
+A user whose home BBS is itself written as a hierarchical address need not
+say it twice.  `HOMEBBS KZ2X.#EMA.MA.USA.NOAM` sets the home BBS to that, and
+the hierarchical address as well.  `KZ2X.AMPR.ORG` is not taken for one,
+because routing knows no area `ORG`.  Some Internet domains have the name of
+a continent, so a hostname such as `KZ2X.EU` is taken for a hierarchical
+address, which is also how a BBS would write it.  If both are given, the
+qualifier is the one that is used.
+
+A home BBS that is not a hierarchical address, given without the qualifier,
+clears the one that the profile had.  That address belonged to the former
+home BBS, and a user who moved and said only the new name would otherwise
+have mail sent to the old one.  The answer says which hierarchical address
+was set or cleared.
+
 Where mail is routed by a user's home, the hierarchical address is used if
 the profile has one, and the home BBS if not.  The same address is the one
 that a change offers to the user's White Pages record, so it is what a
