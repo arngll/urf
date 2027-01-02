@@ -27,7 +27,7 @@ use crate::busy::Report;
 use crate::neighbor::tests::{logged, logged_at};
 use crate::pids::Carries;
 use crate::port;
-use crate::switch::LinkParams;
+use crate::switch::{LinkParams, StartedOver};
 
 mod remembered;
 mod stream;
@@ -244,6 +244,16 @@ fn neighbor_with_options(link: &[ax25::wire::Workaround]) -> port::Neighbor {
     let link = link.iter().copied().collect();
     let options = urf::station::wire::NeighborOptions { link, ..Default::default() };
     port::Neighbor { via: ax25::wire::Path::DIRECT, mode: None, max_calls: None, options }
+}
+
+fn rose_calls_survive_resets_by_n7lem(lt: &LinkThread) {
+    let options = urf::station::wire::NeighborOptions {
+        calls_survive_link_reset: true,
+        ..Default::default()
+    };
+    let n7lem = port::Neighbor { options, ..neighbor_with_options(&[]) };
+    let mac = lt.switch.mac(port::num(1)).expect("port 1");
+    mac.neighbors_are(BTreeMap::from([(id("N7LEM"), n7lem)]));
 }
 
 fn n7lem_is_given(lt: &LinkThread, options: &[ax25::wire::Workaround]) {
@@ -2426,12 +2436,12 @@ fn a_unit_half_put_together_when_the_session_asks_for_a_reset_goes_with_the_rese
 }
 
 #[test]
-fn what_layer_3_wrote_goes_again_on_a_link_its_session_asks_to_reset() {
+fn what_netrom_wrote_goes_again_on_a_link_its_session_asks_to_reset() {
     let mut link = Layer3::beside_text();
-    link.writes(Owner::Rose, &Bytes::from_static(b"one"));
+    link.writes(Owner::Netrom, &Bytes::from_static(b"one"));
     assert_eq!(link.sent().len(), 1);
     deliver(&mut link.lt, &link.frame_tx, &peer_says(SupervisoryKind::Rr, 1));
-    link.writes(Owner::Rose, &Bytes::from_static(b"two"));
+    link.writes(Owner::Netrom, &Bytes::from_static(b"two"));
     let two = link.sent();
     link.lt.handle_request(reset_request(), Writer::Text);
     link.hears_response(Unnumbered::Ua);
@@ -3049,6 +3059,7 @@ struct Layer3 {
     text: session::Session,
     netrom: session::Session,
     rose: session::Session,
+    rose_rx: crossbeam_channel::Receiver<switch::FromLink>,
 }
 
 impl Layer3 {
@@ -3069,7 +3080,9 @@ impl Layer3 {
             end
         };
         let (netrom, rose) = (owned(Owner::Netrom), owned(Owner::Rose));
-        Self { lt, frame_tx, port_rx, text, netrom, rose }
+        let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
+        lt.runs_with_tap(Owner::Rose, rose_tx);
+        Self { lt, frame_tx, port_rx, text, netrom, rose, rose_rx }
     }
 
     fn writes(&mut self, owner: Owner, data: &Bytes) {
@@ -3101,12 +3114,13 @@ impl Layer3 {
 }
 
 #[test]
-fn what_layer_3_wrote_and_the_peer_had_not_acknowledged_goes_again_when_the_link_starts_over() {
+fn what_layer_3_wrote_and_the_peer_had_not_acknowledged_goes_again_where_calls_survive_a_reset() {
     let [taken, typed, nodes, plp] =
         [&b"taken"[..], b"typed", b"nodes", b"plp"].map(Bytes::from_static);
     let again = vec![(Pid::NetRom, nodes.clone()), (Pid::X25Plp, plp.clone())];
     let written = || {
         let mut link = Layer3::beside_text();
+        rose_calls_survive_resets_by_n7lem(&link.lt);
         link.writes(Owner::Netrom, &taken);
         link.types(&typed);
         link.writes(Owner::Netrom, &nodes);
@@ -3131,6 +3145,81 @@ fn what_layer_3_wrote_and_the_peer_had_not_acknowledged_goes_again_when_the_link
     link.hears_response(Unnumbered::Ua);
     assert_eq!(link.sent(), again);
     assert_eq!((link.netrom.try_recv(), link.rose.try_recv()), (None, None));
+    assert!(link.rose_rx.is_empty(), "ROSE keeps its end");
+}
+
+fn rose_begins_again(rose_rx: &crossbeam_channel::Receiver<switch::FromLink>) -> StartedOver {
+    match rose_rx.try_recv() {
+        Ok(switch::FromLink::StartedOver(started_over)) => started_over,
+        other => panic!("a link that started over, not {other:?}"),
+    }
+}
+
+const RESTART_REQUEST: Bytes = Bytes::from_static(&[0x10, 0x00, 0xFB, 0x00, 0x00]);
+
+#[test]
+fn nothing_rose_wrote_on_a_link_goes_on_it_once_it_has_started_over() {
+    let sabm = |link: &mut Layer3| link.hears(&sabm_frame());
+    let frmr = |link: &mut Layer3| {
+        link.hears_response(Unnumbered::Frmr);
+        link.hears_response(Unnumbered::Ua);
+    };
+    for starts_over in [sabm, frmr] {
+        let mut link = Layer3::beside_text();
+        link.writes(Owner::Netrom, &Bytes::from_static(b"taken"));
+        for write in [&b"1"[..], b"2", b"3", b"4", b"5"] {
+            link.writes(Owner::Rose, &Bytes::from_static(write));
+        }
+        assert_eq!(link.sent().len(), WINDOW, "the last two wait for the window");
+        link.hears(&peer_says(SupervisoryKind::Rnr, 1));
+        link.rose.send(Pid::X25Plp, Bytes::from_static(b"unread")).unwrap();
+
+        starts_over(&mut link);
+        assert!(link.lt.is_up());
+        assert_eq!(link.sent(), vec![]);
+        let StartedOver { key, ended, mut session } = rose_begins_again(&link.rose_rx);
+        assert_eq!(key, link.lt.key);
+        assert_eq!(rest(&mut session), [up()]);
+        link.rose.send(Pid::X25Plp, Bytes::from_static(b"late")).unwrap();
+        session.send(Pid::X25Plp, RESTART_REQUEST).unwrap();
+        stepped(&mut link.lt, Instant::now());
+        assert_eq!(link.sent(), [(Pid::X25Plp, RESTART_REQUEST)]);
+
+        assert_eq!(rest(&mut link.rose), []);
+        drop(ended);
+        assert!(link.rose.send(Pid::X25Plp, Bytes::from_static(b"gone")).is_err());
+        assert!(link.rose_rx.is_empty(), "told once");
+    }
+}
+
+#[test]
+fn rose_reads_that_a_link_started_over_between_the_packets_before_and_after() {
+    let mut link = Layer3::beside_text();
+    link.hears(&i_frame_with(0, Pid::X25Plp, b"before"));
+    link.hears(&sabm_frame());
+    link.hears(&i_frame_with(0, Pid::X25Plp, b"after"));
+
+    assert_eq!(&next_tapped(&link.rose_rx).data[..], b"before");
+    let _started_over = rose_begins_again(&link.rose_rx);
+    let after = next_tapped(&link.rose_rx);
+    assert_eq!((&after.data[..], after.session.is_none()), (&b"after"[..], true));
+    assert!(link.rose_rx.is_empty());
+}
+
+#[test]
+fn what_rose_wrote_before_it_let_a_link_go_does_not_go_on_it_once_it_has_started_over() {
+    let mut link = Layer3::beside_text();
+    link.writes(Owner::Rose, &Bytes::from_static(b"plp"));
+    assert_eq!(link.sent().len(), 1);
+    link.rose.disconnect().unwrap();
+    stepped(&mut link.lt, Instant::now());
+    link.hears(&peer_says(SupervisoryKind::Rnr, 0));
+
+    link.hears(&i_frame_with(0, Pid::NetRom, b"nodes"));
+    link.hears(&sabm_frame());
+    assert_eq!(link.sent(), vec![]);
+    assert!(link.rose_rx.is_empty(), "ROSE has no use for the link");
+    assert_eq!(rest(&mut link.rose), [Received::Closed(Closed::Local)]);
 }
 
 fn segment(header: &[u8], data: &[u8]) -> (Pid, Bytes) {
@@ -3212,17 +3301,23 @@ fn a_call_given_up_in_the_wake_its_frame_lifetime_runs_out_still_waits_two_lifet
 }
 
 #[test]
-fn a_link_let_go_after_a_frmr_and_asked_for_again_is_a_reset_to_layer_3() {
-    let mut link = Layer3::beside_text();
-    link.writes(Owner::Rose, &Bytes::from_static(b"plp"));
-    assert_eq!(link.sent().len(), 1);
-    link.hears_response(Unnumbered::Frmr);
-    link.hears_response(Unnumbered::Ua);
-    link.hears_response(Unnumbered::Ua);
-    assert!(link.lt.is_up());
-    assert_eq!(link.sent(), vec![]);
-    let reset = [Received::Reset(Reset::FrameReject)];
-    assert_eq!([rest(&mut link.netrom), rest(&mut link.rose)], [reset.clone(), reset]);
+fn a_link_let_go_after_a_frmr_and_asked_for_again_is_a_reset_to_netrom_and_a_new_link_to_rose() {
+    for calls_survive in [false, true] {
+        let mut link = Layer3::beside_text();
+        if calls_survive {
+            rose_calls_survive_resets_by_n7lem(&link.lt);
+        }
+        link.writes(Owner::Rose, &Bytes::from_static(b"plp"));
+        assert_eq!(link.sent().len(), 1);
+        link.hears_response(Unnumbered::Frmr);
+        link.hears_response(Unnumbered::Ua);
+        link.hears_response(Unnumbered::Ua);
+        assert!(link.lt.is_up());
+        assert_eq!(link.sent(), vec![]);
+        assert_eq!(rest(&mut link.netrom), [Received::Reset(Reset::FrameReject)]);
+        let StartedOver { mut session, .. } = rose_begins_again(&link.rose_rx);
+        assert_eq!(rest(&mut session), [up()]);
+    }
 }
 
 #[test]
@@ -6287,11 +6382,14 @@ fn text_is_unacknowledged_until_a_link_started_over_after_a_frmr_is_up_again() {
 #[test]
 fn a_text_circuit_that_follows_another_on_a_link_has_none_of_its_resets() {
     let (mut lt, frame_tx, _port_rx, text, _rose) = link_rose_and_text_use();
+    let (rose_tx, rose_rx) = crossbeam_channel::unbounded();
+    lt.runs_with_tap(Owner::Rose, rose_tx);
     let now = Instant::now();
     frame_tx.send(&peer_says(SupervisoryKind::Rr, 0)).unwrap();
     stepped(&mut lt, now);
     frame_tx.send(&sabm_frame()).unwrap();
     stepped(&mut lt, now);
+    let _rose = rose_begins_again(&rose_rx);
     assert_eq!(text.figures().resets, 1);
     drop(text);
     stepped(&mut lt, now);
@@ -6943,7 +7041,7 @@ fn a_network_layer_that_gives_up_a_link_others_use_has_it_start_over() {
     let [taken, typed, nodes, plp] =
         [&b"taken"[..], b"typed", b"nodes", b"plp"].map(Bytes::from_static);
     for (giver, again) in
-        [(Owner::Netrom, (Pid::X25Plp, plp.clone())), (Owner::Rose, (Pid::NetRom, nodes.clone()))]
+        [(Owner::Netrom, vec![]), (Owner::Rose, vec![(Pid::NetRom, nodes.clone())])]
     {
         let mut link = Layer3::beside_text();
         link.writes(Owner::Netrom, &taken);
@@ -6965,7 +7063,7 @@ fn a_network_layer_that_gives_up_a_link_others_use_has_it_start_over() {
         assert_eq!(told_but_progress(stays), []);
 
         link.hears_response(Unnumbered::Ua);
-        assert_eq!(link.sent(), [again]);
+        assert_eq!(link.sent(), again);
         assert_eq!(told_but_progress(&mut link.text), [Received::Reset(Reset::FrameReject)]);
         assert!(link.lt.is_up());
     }
@@ -7848,8 +7946,8 @@ fn everyone_on_a_link_has_what_the_link_has_now_when_the_peer_has_set_it_up_agai
     let (mut lt, frame_tx, _port_rx, text) = connected_at(Modulus::Mod128, false);
     let (attachment, circuit) = session::attach();
     lt.serve(switch::Served::Circuit(ip(), attachment, None));
-    let (attachment, rose) = session::attach();
-    lt.serve(switch::Served::Layer3(Owner::Rose, attachment));
+    let (attachment, netrom) = session::attach();
+    lt.serve(switch::Served::Layer3(Owner::Netrom, attachment));
     step_now(&mut lt);
     let link = |ends: [&session::Session; 3]| ends.map(|end| end.figures().link);
     let v22 = session::Effective {
@@ -7858,9 +7956,9 @@ fn everyone_on_a_link_has_what_the_link_has_now_when_the_peer_has_set_it_up_agai
         segments: true,
         ..v20()
     };
-    assert_eq!(link([&text, &circuit, &rose]), [Some(v22); 3]);
+    assert_eq!(link([&text, &circuit, &netrom]), [Some(v22); 3]);
     deliver(&mut lt, &frame_tx, &sabm_frame());
-    assert_eq!(link([&text, &circuit, &rose]), [Some(v20()); 3]);
+    assert_eq!(link([&text, &circuit, &netrom]), [Some(v20()); 3]);
 }
 
 #[test]
@@ -7903,6 +8001,7 @@ fn a_message_in_segments_the_old_link_took_is_put_together_though_a_sabm_ends_se
 #[test]
 fn a_write_the_new_link_cannot_send_is_dropped_and_the_one_behind_it_goes_at_once() {
     let (mut lt, frame_tx, port_rx, _session) = connected_at(Modulus::Mod128, false);
+    rose_calls_survive_resets_by_n7lem(&lt);
     let (attachment, _rose) = session::attach();
     lt.serve(switch::Served::Layer3(Owner::Rose, attachment));
     rose_writes(&mut lt, 700);

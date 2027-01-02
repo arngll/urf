@@ -388,13 +388,14 @@ fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
             call: BTreeSet::from([rose::wire::Workaround::NoInterrupts]),
             no_diagnostics: false,
             dce_when_restarts_cross: true,
+            calls_survive_link_reset: true,
         },
         ..w2xyz()
     };
     assert_eq!(
         changed(
-            "neighbor add K2ABC-7 vhf --option dce_when_restarts_cross --option nointerrupts \
-             --option long_info_fields"
+            "neighbor add K2ABC-7 vhf --option calls_survive_link_reset \
+             --option dce_when_restarts_cross --option nointerrupts --option long_info_fields"
         ),
         Ok(Change::NeighborAdd(k2abc.clone()))
     );
@@ -415,16 +416,16 @@ fn a_neighbor_is_added_with_its_options_and_shown_with_them() {
     assert_eq!(
         plan::neighbors(&[status]),
         "neighbor K2ABC-7 port vhf options long_info_fields nointerrupts \
-         dce_when_restarts_cross configured sent 0 received 0\n"
+         dce_when_restarts_cross calls_survive_link_reset configured sent 0 received 0\n"
     );
     assert_eq!(
         check(
             "port \"vhf\" {\n    neighbor \"K2ABC-7\" {\n        options {\n            \
-             dce_when_restarts_cross\n            nointerrupts\n            \
+             calls_survive_link_reset\n            dce_when_restarts_cross\n            nointerrupts\n            \
              long_info_fields\n        }\n    }\n}\n"
         ),
         "port vhf\nneighbor K2ABC-7 port vhf options long_info_fields nointerrupts \
-         dce_when_restarts_cross\n"
+         dce_when_restarts_cross calls_survive_link_reset\n"
     );
 }
 
@@ -459,6 +460,7 @@ fn every_option_is_added_by_its_name() {
         call: rose::wire::Workaround::iter().collect(),
         no_diagnostics: true,
         dce_when_restarts_cross: true,
+        calls_survive_link_reset: true,
     };
     let k2abc = Neighbor { via: Path::DIRECT, mode: None, netrom: None, options, ..w2xyz() };
     assert_eq!(
@@ -466,7 +468,8 @@ fn every_option_is_added_by_its_name() {
             "neighbor add W2XYZ vhf --option long_info_fields --option segment_unnegotiated \
              --option long_data_packets --option message_per_packet --option nointerrupts \
              --option resend_after_reset --option confirms_collisions \
-             --option nodiagnostics --option dce_when_restarts_cross"
+             --option nodiagnostics --option dce_when_restarts_cross \
+             --option calls_survive_link_reset"
         ),
         Ok(Change::NeighborAdd(k2abc))
     );

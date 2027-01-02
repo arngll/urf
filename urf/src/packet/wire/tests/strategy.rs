@@ -1397,12 +1397,15 @@ pub(super) fn any_neighbor() -> impl Strategy<Value = Neighbor> {
         let quality = quality.and_then(|worth| Quality::new(worth.get()));
         netrom::wire::NeighborSettings { quality, inp3 }
     });
-    let options = (some_of(), some_of(), any::<bool>(), any::<bool>()).prop_map(
-        |(link, call, no_diagnostics, dce_when_restarts_cross)| NeighborOptions {
-            link,
-            call,
-            no_diagnostics,
-            dce_when_restarts_cross,
+    let options = (some_of(), some_of(), any::<[bool; 3]>()).prop_map(
+        |(link, call, [no_diagnostics, dce_when_restarts_cross, calls_survive_link_reset])| {
+            NeighborOptions {
+                link,
+                call,
+                no_diagnostics,
+                dce_when_restarts_cross,
+                calls_survive_link_reset,
+            }
         },
     );
     (

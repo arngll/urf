@@ -577,6 +577,7 @@ port "vhf" {
         call: BTreeSet::from([rose::wire::Workaround::NoInterrupts]),
         no_diagnostics: false,
         dce_when_restarts_cross: false,
+        calls_survive_link_reset: false,
     };
     let k2abc = Neighbor { options, ..neighbor("K2ABC-7", None) };
     assert_eq!(file.identity.neighbors, [k2abc, neighbor("W2XYZ", None)]);
@@ -597,6 +598,7 @@ port "vhf" {
             confirms_collisions
             nodiagnostics
             dce_when_restarts_cross
+            calls_survive_link_reset
         }
     }
 }
@@ -607,6 +609,7 @@ port "vhf" {
         call: rose::wire::Workaround::iter().collect(),
         no_diagnostics: true,
         dce_when_restarts_cross: true,
+        calls_survive_link_reset: true,
     };
     assert_eq!(file.identity.neighbors, [Neighbor { options, ..neighbor("K2ABC-7", None) }]);
 }
@@ -704,6 +707,11 @@ fn an_option_a_prefix_cannot_have_is_refused_saying_why() {
     assert_eq!(
         refused("dce_when_restarts_cross"),
         "invalid value for rose prefix 2080 options: 'dce_when_restarts_cross' \
+         (a neighbor's option, not a prefix's)"
+    );
+    assert_eq!(
+        refused("calls_survive_link_reset"),
+        "invalid value for rose prefix 2080 options: 'calls_survive_link_reset' \
          (a neighbor's option, not a prefix's)"
     );
     assert_eq!(

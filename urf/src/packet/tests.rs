@@ -1575,6 +1575,7 @@ mod tables {
                     call: BTreeSet::from([rose::wire::Workaround::MessagePerPacket]),
                     no_diagnostics: false,
                     dce_when_restarts_cross: false,
+                    calls_survive_link_reset: false,
                 },
             },
             configured: false,

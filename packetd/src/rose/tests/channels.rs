@@ -270,10 +270,15 @@ fn a_call_that_must_move_and_has_no_other_channel_ends_and_the_neighbors_is_take
     assert_eq!(l.heard(), vec![on(lci(1), theirs)]);
 }
 
-fn starts_over(rose: &mut super::super::Rose, neighbor: &Neighbor) {
-    neighbor.link.say(crate::session::Received::Reset(crate::session::Reset::Remote));
+fn starts_over(rose: &mut super::super::Rose, neighbor: Neighbor) -> Neighbor {
+    use crate::switch::{FromLink, LinkKey, StartedOver};
+    let (again, session) = Neighbor::new(&neighbor.via.id.to_string());
+    again.link.say(link_up());
+    let key = LinkKey { local: rose.node, ..link_to(neighbor.via) };
+    let started_over = StartedOver { key, ended: neighbor.link, session };
     let now = rose.now;
-    step_at(rose, now);
+    assert!(rose.step(Picked::Tap(FromLink::StartedOver(started_over)), now));
+    again
 }
 
 #[test]
@@ -288,7 +293,7 @@ fn a_link_that_starts_over_clears_its_calls_and_takes_its_role_from_the_restart_
     r.sends(&mut rose, &on(lci(2), PacketBody::CallAccepted));
     assert_eq!(connected_on(&mut reader), lci(2));
 
-    starts_over(&mut rose, &r);
+    let r = starts_over(&mut rose, r);
     assert_eq!(told(&mut reader), vec![Received::Closed(Closed::LinkFailure)]);
     assert_eq!(l.heard(), vec![refused_here(lci(7), Cause::OutOfOrder, &here())]);
     assert_eq!(r.heard(), vec![restart_request()]);
@@ -301,7 +306,7 @@ fn a_link_that_starts_over_clears_its_calls_and_takes_its_role_from_the_restart_
 fn a_confirmation_after_the_link_starts_over_does_not_make_the_restarts_before_it_cross() {
     let (mut rose, _switch) = rose_at(HERE);
     let r = restarted_with_ours_unconfirmed(&mut rose, "N0R");
-    starts_over(&mut rose, &r);
+    let r = starts_over(&mut rose, r);
     assert_eq!(r.heard(), vec![restart_request()]);
     r.sends(&mut rose, &restart_confirmation());
     assert_eq!(first_channel_to(&mut rose, &r), vec![lci(4095)]);
@@ -311,9 +316,102 @@ fn a_confirmation_after_the_link_starts_over_does_not_make_the_restarts_before_i
 fn a_call_not_yet_accepted_goes_to_the_next_neighbor_when_its_link_starts_over() {
     let (mut rose, l, r) = switching();
     let (_ours, mut reader) = called_on(&mut rose, &r, lci(1));
-    starts_over(&mut rose, &r);
+    let r = starts_over(&mut rose, r);
     assert_eq!(r.heard(), vec![restart_request()]);
     assert_eq!(channels_heard(&l), vec![lci(1)]);
     l.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     assert_eq!(connected_on(&mut reader), lci(1));
+}
+
+#[test]
+fn what_rose_wrote_before_it_read_that_the_link_started_over_is_lost_with_the_call() {
+    let (mut rose, l, r) = switching();
+    accepted_from_l_to_r(&mut rose, &l, &r);
+    l.sends(&mut rose, &on(lci(7), data(0, 0, b"late")));
+    let now = rose.now;
+    step_at(&mut rose, now);
+    let _ = l.heard();
+
+    let r = starts_over(&mut rose, r);
+    assert_eq!(r.heard(), vec![restart_request()]);
+    assert_eq!(l.heard(), vec![refused_here(lci(7), Cause::OutOfOrder, &here())]);
+    r.sends(&mut rose, &restart_confirmation());
+    assert_eq!(r.heard(), vec![]);
+}
+
+#[test]
+fn what_waits_for_the_restart_is_dropped_when_the_link_starts_over() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let r = asked_to_restart(&mut rose, "N0R");
+    route_through(&mut rose, &r);
+    let (mut reader, _writer) = place_call(&mut rose);
+    assert_eq!(r.heard(), vec![], "the CALL REQUEST waits");
+
+    let r = starts_over(&mut rose, r);
+    assert_eq!(r.heard(), vec![restart_request()]);
+    r.sends(&mut rose, &restart_confirmation());
+    assert_eq!(r.heard(), vec![]);
+    let closed = crate::session::Received::Closed(crate::session::Closed::LinkFailure);
+    assert_eq!(told(&mut reader).last(), Some(&closed));
+}
+
+struct End {
+    rose: super::super::Rose,
+    far: Neighbor,
+}
+
+impl End {
+    fn of_a_link(node: &str, to: &str) -> Self {
+        let (setup, _switch, _tap) = setup_at(HERE);
+        let node = id(node);
+        let (_handle, mut rose) =
+            super::super::build(super::super::Setup { node, ..setup }, Instant::now());
+        let (far, session) = Neighbor::new(to);
+        far.link.say(link_up());
+        rose.links.adopt(crate::switch::LinkKey { local: node, ..link_to(far.via) }, session);
+        let now = rose.now;
+        step_at(&mut rose, now);
+        Self { rose, far }
+    }
+
+    fn starts_over(self) -> Self {
+        let Self { mut rose, far } = self;
+        let far = starts_over(&mut rose, far);
+        Self { rose, far }
+    }
+
+    fn hears(&mut self, packets: &[Packet]) {
+        for packet in packets {
+            let key = crate::switch::LinkKey { local: self.rose.node, ..link_to(self.far.via) };
+            let data = packet.encode().into();
+            self.rose.on_tapped(crate::switch::Tapped { key, data, session: None });
+        }
+    }
+
+    fn says(&self) -> Vec<Packet> {
+        self.far.heard()
+    }
+
+    fn calls_on(&mut self) -> Vec<Lci> {
+        first_channel_to(&mut self.rose, &self.far)
+    }
+}
+
+#[test]
+fn ends_whose_restarts_cross_on_a_link_that_then_starts_over_number_from_opposite_ends() {
+    let mut l = End::of_a_link("N0L", "N0R");
+    let r = End::of_a_link("N0R", "N0L");
+    assert_eq!((l.says(), r.says()), (vec![restart_request()], vec![restart_request()]));
+    l.hears(&[restart_request()]);
+    assert_eq!(l.says(), vec![restart_confirmation()]);
+
+    let (mut l, mut r) = (l.starts_over(), r.starts_over());
+    assert_eq!((l.says(), r.says()), (vec![restart_request()], vec![restart_request()]));
+    l.hears(&[restart_request()]);
+    r.hears(&[restart_request()]);
+    assert_eq!((l.says(), r.says()), (vec![restart_confirmation()], vec![restart_confirmation()]));
+    l.hears(&[restart_confirmation()]);
+    r.hears(&[restart_confirmation()]);
+    assert_eq!((l.says(), r.says()), (vec![], vec![]));
+    assert_eq!((l.calls_on(), r.calls_on()), (vec![lci(4095)], vec![lci(1)]));
 }

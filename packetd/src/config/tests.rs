@@ -1618,9 +1618,13 @@ fn an_option_a_port_cannot_have_is_refused_saying_why() {
     assert_eq!(refused("keep_link_up"), "port \"vhf\" options = \"keep_link_up\": no such option");
     let twice = "long_info_fields; long_info_fields";
     assert_eq!(refused(twice), "port \"vhf\" options = \"long_info_fields\": listed twice");
-    for option in
-        ["segment_unnegotiated", "nointerrupts", "nodiagnostics", "dce_when_restarts_cross"]
-    {
+    for option in [
+        "segment_unnegotiated",
+        "nointerrupts",
+        "nodiagnostics",
+        "dce_when_restarts_cross",
+        "calls_survive_link_reset",
+    ] {
         assert_eq!(
             refused(option),
             format!("port \"vhf\" options = \"{option}\": a neighbor's option, not a port's")

@@ -90,6 +90,7 @@ fn segmenting_and(option: Workaround) -> NeighborOptions {
         call: BTreeSet::from([option]),
         no_diagnostics: false,
         dce_when_restarts_cross: false,
+        calls_survive_link_reset: false,
     }
 }
 

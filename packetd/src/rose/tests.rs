@@ -4380,6 +4380,7 @@ fn a_call_through_a_neighbor_with_other_options_is_reset_for_a_longer_data_packe
         ]),
         no_diagnostics: true,
         dce_when_restarts_cross: true,
+        calls_survive_link_reset: true,
     };
     let (mut rose, _l, r) = switching_through_n0r_with(others);
     let (mut reader, _writer) = place_call(&mut rose);

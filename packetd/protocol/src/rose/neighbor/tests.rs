@@ -59,20 +59,15 @@ fn the_dte_numbers_channels_from_the_top_and_the_dce_from_the_bottom() {
 }
 
 #[test]
-fn t0_asks_again_and_a_lost_link_forgets_what_waited() {
+fn t0_asks_again() {
     let mut a = Neighbor::default();
     let _ = a.send(call_accepted(1));
     let again = a.t0_expired();
     assert_eq!(again.transmit, vec![RESTART_REQUEST]);
     assert_eq!(again.t0, Some(TimerChange::Start(T0)));
-    a.link_lost();
-    assert!(!a.is_restarted());
-    let asked = a.send(call_accepted(4));
-    assert_eq!(asked.transmit, vec![RESTART_REQUEST], "the request, not the packet");
 }
 
-/// What waits for the restart is counted until it goes, and forgotten
-/// when the link is lost.
+/// What waits for the restart is counted until it goes.
 #[test]
 fn what_waits_for_the_restart_is_counted() {
     let mut a = Neighbor::default();
@@ -81,11 +76,6 @@ fn what_waits_for_the_restart_is_counted() {
     let _ = a.send(call_accepted(2));
     assert_eq!(a.waiting(), 2);
     let _ = a.on_channel_zero(&restart_confirmation(), Role::Dte);
-    assert_eq!(a.waiting(), 0);
-    a.link_lost();
-    let _ = a.send(call_accepted(3));
-    assert_eq!(a.waiting(), 1);
-    a.link_lost();
     assert_eq!(a.waiting(), 0);
 }
 
@@ -245,16 +235,6 @@ fn a_request_that_is_not_dte_originated_leaves_this_end_the_dte_even_when_it_cro
         }
     );
     assert_eq!(a.role(), Role::Dte);
-    let _ = a.on_channel_zero(&restart_confirmation(), Role::Dce);
-    assert_eq!(a.role(), Role::Dte);
-}
-
-#[test]
-fn an_end_that_was_the_dce_is_the_dte_once_it_asks_again_after_its_link_is_lost() {
-    let mut a = Neighbor::default();
-    let _ = a.on_channel_zero(&restart_request(), Role::Dce);
-    a.link_lost();
-    let _ = a.restart();
     let _ = a.on_channel_zero(&restart_confirmation(), Role::Dce);
     assert_eq!(a.role(), Role::Dte);
 }

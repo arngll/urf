@@ -772,6 +772,7 @@ fn a_neighbor_lists_each_option_of_each_kind_once() {
         ]),
         no_diagnostics: false,
         dce_when_restarts_cross: false,
+        calls_survive_link_reset: false,
     };
     let given = Neighbor::try_from(neighbor(vec![1], vec![3, 1])).unwrap();
     assert_eq!(given.options, expected);
@@ -808,6 +809,17 @@ fn a_neighbor_that_is_the_dce_when_restarts_cross_is_the_same_both_ways() {
     assert_eq!(
         given.options,
         NeighborOptions { dce_when_restarts_cross: true, ..NeighborOptions::default() }
+    );
+    assert_eq!(v1::Neighbor::from(given), wire);
+}
+
+#[test]
+fn a_neighbor_whose_calls_survive_a_link_reset_is_the_same_both_ways() {
+    let wire = v1::Neighbor { calls_survive_link_reset: true, ..wire_neighbor_with_max_calls(254) };
+    let given = Neighbor::try_from(wire.clone()).unwrap();
+    assert_eq!(
+        given.options,
+        NeighborOptions { calls_survive_link_reset: true, ..NeighborOptions::default() }
     );
     assert_eq!(v1::Neighbor::from(given), wire);
 }

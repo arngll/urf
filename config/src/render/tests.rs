@@ -901,12 +901,15 @@ fn identity() -> BoxedStrategy<Identity> {
         vec(any::<station::Id>(), 0..=8),
         option::of(mode),
         option::of(max_calls()),
-        (some_of(), some_of(), any::<bool>(), any::<bool>()).prop_map(
-            |(link, call, no_diagnostics, dce_when_restarts_cross)| NeighborOptions {
-                link,
-                call,
-                no_diagnostics,
-                dce_when_restarts_cross,
+        (some_of(), some_of(), any::<[bool; 3]>()).prop_map(
+            |(link, call, [no_diagnostics, dce_when_restarts_cross, calls_survive_link_reset])| {
+                NeighborOptions {
+                    link,
+                    call,
+                    no_diagnostics,
+                    dce_when_restarts_cross,
+                    calls_survive_link_reset,
+                }
             },
         ),
     )
@@ -1311,6 +1314,7 @@ fn a_ports_neighbors_limit_and_options_are_written_in_one_order() {
             ]),
             no_diagnostics: true,
             dce_when_restarts_cross: true,
+            calls_survive_link_reset: true,
         },
     };
     let port = identity::Port {
@@ -1325,7 +1329,8 @@ fn a_ports_neighbors_limit_and_options_are_written_in_one_order() {
         super::document(vec![super::port(&port)]),
         "port \"vhf\" {\n    neighbor \"K2ABC-7\" max_calls=254 {\n        options {\n            \
          long_info_fields\n            message_per_packet\n            nointerrupts\n            \
-         nodiagnostics\n            dce_when_restarts_cross\n        }\n    }\n}\n"
+         nodiagnostics\n            dce_when_restarts_cross\n            \
+         calls_survive_link_reset\n        }\n    }\n}\n"
     );
 }
 
