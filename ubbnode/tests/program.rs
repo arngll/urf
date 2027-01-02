@@ -349,10 +349,7 @@ fn a_session_finds_chatd_through_stationd_chats_there_and_is_told_when_it_closes
     let path = dir.path().join("chatd.sock");
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let config = chatd::test_util::config(dir.path(), "chat {\n}\n");
-    let served = {
-        let _runtime = runtime.enter();
-        chatd::test_util::listening(&config, &path)
-    };
+    let served = runtime.block_on(chatd::test_util::listening(&config, &path));
     let general = Topic::Chat(chatd_client::chat::Topic::default());
     let w1aw = "W1AW".parse::<urf::station::Id>().unwrap();
     let mut seated = runtime.block_on(served.client.sit(&w1aw, Conference::Chat)).unwrap();

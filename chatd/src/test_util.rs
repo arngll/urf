@@ -27,19 +27,19 @@ pub fn config(directory: &Path, conferences: &str) -> Config {
     Config::parse(&settings.parse().expect("KDL")).expect("a chatd stanza")
 }
 
-fn started(
+async fn started(
     config: &Config,
     packetd: Option<&Arc<Protocol>>,
     clock: &Clock,
 ) -> (Conferences, CancellationToken) {
     let cancel = CancellationToken::new();
     let conferences =
-        Conferences::start(config, packetd, clock, &cancel).expect("a place to publish");
+        Conferences::start(config, packetd, clock, &cancel).await.expect("a place to publish");
     (conferences, cancel)
 }
 
-pub fn served(config: &Config, packetd: Option<&Arc<Protocol>>, clock: &Clock) -> Served {
-    let (conferences, cancel) = started(config, packetd, clock);
+pub async fn served(config: &Config, packetd: Option<&Arc<Protocol>>, clock: &Clock) -> Served {
+    let (conferences, cancel) = started(config, packetd, clock).await;
     let (ours, theirs) = UnixStream::pair().expect("a socket pair");
     let incoming = tokio_stream::once(Ok::<_, std::io::Error>(ours)).chain(tokio_stream::pending());
     tokio::spawn(crate::router(conferences.clone()).serve_with_incoming(incoming));
@@ -47,8 +47,8 @@ pub fn served(config: &Config, packetd: Option<&Arc<Protocol>>, clock: &Clock) -
     Served { client, conferences, cancel }
 }
 
-pub fn listening(config: &Config, at: &Path) -> Served {
-    let (conferences, cancel) = started(config, None, &Clock::system());
+pub async fn listening(config: &Config, at: &Path) -> Served {
+    let (conferences, cancel) = started(config, None, &Clock::system()).await;
     let listener = UnixListener::bind(at).expect("a socket for chatd");
     let incoming = UnixListenerStream::new(listener);
     tokio::spawn(crate::router(conferences.clone()).serve_with_incoming(incoming));

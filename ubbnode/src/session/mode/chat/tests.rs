@@ -63,8 +63,8 @@ async fn a_caller_joins_hears_and_says_in_bpq_form() {
         asked(&mut fake).await,
         Asked::Say { topic: general(), kind: Kind::Line, text: "hello all".into(), to: None }
     );
-    fake.publish(&down(said(&general(), me("W1AW", "Hiram"), "hello all", None)));
-    fake.publish(&down(said(&general(), here("KZ2X", "Dan"), "hi Hiram", None)));
+    fake.publish(&down(said(&general(), me("W1AW", "Hiram"), "hello all", None))).await;
+    fake.publish(&down(said(&general(), here("KZ2X", "Dan"), "hi Hiram", None))).await;
     shown(&written, "KZ2X: hi Hiram\n").await;
     feed.send(Bytes::from_static(b"/S KZ2X see you\r")).await.unwrap();
     assert_eq!(
@@ -77,7 +77,7 @@ async fn a_caller_joins_hears_and_says_in_bpq_form() {
         }
     );
     let private = down(said(&general(), here("KZ2X", "Dan"), "bye now", Some("W1AW")));
-    fake.tell(&Address::Station("W1AW".into()), &private);
+    fake.tell(&Address::Station("W1AW".into()), &private).await;
     let all = shown(&written, "*** Private from KZ2X: bye now\n").await;
     feed.send(Bytes::from_static(b"/B\r")).await.unwrap();
     let (left, _mode) = running.await.unwrap();

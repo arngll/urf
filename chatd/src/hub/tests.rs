@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::Duration;
+
 use super::*;
 use chatd_client::chat::Topic as Room;
+use chatd_client::conference::Subscription;
 
 const NOW: Timestamp = Timestamp::constant(1_760_000_000, 0);
+const PROBE: Duration = Duration::from_millis(50);
+const WITHIN: Duration = Duration::from_secs(20);
 
 fn general() -> Topic {
     Topic::Chat(Room::new("General"))
@@ -290,4 +295,51 @@ async fn a_conference_that_has_ended_does_not_answer_that_it_is_empty() {
     assert_eq!(ended.topics().await, None);
     assert_eq!(ended.history(general()).await, None);
     assert_eq!(ended.send(Request::Leave { client: ClientId(1), topic: general() }).await, None);
+}
+
+fn numbered(sequence: u64) -> Sent {
+    let said = line(&general(), here("KZ2X", "Dan"), "hello", None);
+    to_topic(&general(), down(sequence, said))
+}
+
+async fn subscribed(publisher: &Publisher) -> Subscription {
+    Subscription::open(publisher.endpoint(), Conference::Chat, "W1AW").await.unwrap()
+}
+
+async fn first_heard(
+    publisher: &Publisher,
+    subscription: &mut Subscription,
+    repeated: &Sent,
+) -> Down {
+    let heard = async {
+        loop {
+            publisher.send(repeated);
+            if let Ok(Some(down)) = tokio::time::timeout(PROBE, subscription.next()).await {
+                return down;
+            }
+        }
+    };
+    tokio::time::timeout(WITHIN, heard).await.expect("the subscription takes effect")
+}
+
+#[tokio::test]
+async fn a_publisher_binds_where_one_that_was_killed_left_its_socket() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("conferences.sock");
+    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    assert!(path.exists());
+    let publisher = Publisher::bind(&path).await.unwrap();
+    assert_eq!(publisher.endpoint(), format!("ipc://{}", path.display()));
+    let mut subscription = subscribed(&publisher).await;
+    let heard = first_heard(&publisher, &mut subscription, &numbered(1)).await;
+    assert_eq!(heard, numbered(1).down);
+}
+
+#[tokio::test]
+async fn a_subscriber_hears_nothing_that_was_published_before_it_subscribed() {
+    let (_directory, publisher) = listening::publisher().await;
+    publisher.send(&numbered(1));
+    let mut subscription = subscribed(&publisher).await;
+    let heard = first_heard(&publisher, &mut subscription, &numbered(2)).await;
+    assert_eq!(heard, numbered(2).down);
 }

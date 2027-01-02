@@ -36,12 +36,12 @@ struct Station {
     users: userd_client::Client,
 }
 
-fn served(config: &chatd::config::Config) -> Chatd {
-    let served = chatd::test_util::served(config, None, &Clock::fixed(NOW));
+async fn served(config: &chatd::config::Config) -> Chatd {
+    let served = chatd::test_util::served(config, None, &Clock::fixed(NOW)).await;
     Chatd { conferences: served.client, passer: Passer::default() }
 }
 
-fn station(kdl: &str, config_path: &Path) -> Station {
+async fn station(kdl: &str, config_path: &Path) -> Station {
     let mut config = urf_config::testing::parse(kdl).unwrap();
     config.storage.dir = ":memory:".into();
     let directory = tempfile::tempdir().unwrap();
@@ -59,10 +59,13 @@ fn station(kdl: &str, config_path: &Path) -> Station {
         )
     })
     .unwrap();
-    let chatd = config.chatd_stanza().map(|stanza| {
-        let stanza = urf::service::stanza("chatd", &stanza).unwrap();
-        served(&chatd::config::Config::parse(&stanza).unwrap())
-    });
+    let chatd = match config.chatd_stanza() {
+        Some(stanza) => {
+            let stanza = urf::service::stanza("chatd", &stanza).unwrap();
+            Some(served(&chatd::config::Config::parse(&stanza).unwrap()).await)
+        }
+        None => None,
+    };
     let sessions = userd::test_util::sessions();
     let server = Server::new(
         config_path.to_owned(),
@@ -181,7 +184,7 @@ async fn bar(users: &userd_client::Client, callsign: &str) {
 
 #[tokio::test]
 async fn who_serves_a_call_over_the_air_is_decided_by_who_calls_and_what_they_called() {
-    let station = station(EVERY_SERVICE, Path::new("/nonexistent/station.kdl"));
+    let station = station(EVERY_SERVICE, Path::new("/nonexistent/station.kdl")).await;
     bar(&station.users, "G4KLX").await;
     for (caller, called, expected) in [
         ("KZ2X-7", "N7LEM", "ubbnode node as node"),
@@ -240,7 +243,7 @@ impl OnTheAir {
     async fn new(kdl: &str, prepared: impl FnOnce(&mut Station)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("station.kdl"), kdl).unwrap();
-        let mut station = station(kdl, &dir.path().join("station.kdl"));
+        let mut station = station(kdl, &dir.path().join("station.kdl")).await;
         prepared(&mut station);
         let Station { directory, config, router, sessions, mheard, .. } = station;
         let (double, packetd) = Double::recording();
@@ -479,7 +482,7 @@ async fn a_caller_is_told_to_call_again_when_userd_does_not_answer_within_five_s
 
     keep_warnings();
     let userd = userd_double::Userd::withholding("G4KLX");
-    let mut station = station(NODE, Path::new("/nonexistent/station.kdl"));
+    let mut station = station(NODE, Path::new("/nonexistent/station.kdl")).await;
     station.router.auth = userd.client.auth.clone();
     let (mut circuit, call) = ringing("G4KLX-7", "KZ2X-7");
     let rang = tokio::time::Instant::now();
@@ -498,7 +501,7 @@ async fn a_caller_is_told_to_call_again_when_userd_is_not_there() {
 
     let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
     drop(theirs);
-    let mut station = station(NODE, Path::new("/nonexistent/station.kdl"));
+    let mut station = station(NODE, Path::new("/nonexistent/station.kdl")).await;
     station.router.auth = userd_client::Client::over(ours).unwrap().auth;
     let (mut circuit, call) = ringing("G4KLX-8", "KZ2X-7");
     station.router.route(call).await;
@@ -510,7 +513,7 @@ async fn a_rose_caller_that_gives_no_ax25_address_gets_no_session() {
     use urf::session::Router as _;
 
     keep_warnings();
-    let station = station(NODE, Path::new("/nonexistent/station.kdl"));
+    let station = station(NODE, Path::new("/nonexistent/station.kdl")).await;
     let (mut circuit, mut call) = ringing("W1AW", "KZ2X-7");
     call.info.protocol = Protocol::Rose;
     call.info.remote = Address::X121("2403110200".parse::<urf::rose::Address>().unwrap());
@@ -589,10 +592,10 @@ async fn a_caller_that_is_no_link_partner_goes_to_ubbnode_from_the_same_address(
 async fn a_station_only_chatd_knows_for_a_chat_node_is_passed_to_it() {
     let mut passed = None;
     let elsewhere = tempfile::tempdir().unwrap();
+    let knows = "chat {\n    link {\n        remote \"W1AW-5\"\n    }\n}\n";
+    let chatd = served(&chatd::test_util::config(elsewhere.path(), knows)).await;
     let station = OnTheAir::new(UNLINKED, |station| {
-        let knows = "chat {\n    link {\n        remote \"W1AW-5\"\n    }\n}\n";
-        let config = chatd::test_util::config(elsewhere.path(), knows);
-        station.router.chatd = Some(served(&config));
+        station.router.chatd = Some(chatd);
         passed = Some(connected(station));
     })
     .await;
@@ -619,7 +622,7 @@ fn unanswering(station: &mut Station) -> Unanswering {
 #[tokio::test(start_paused = true)]
 async fn a_caller_is_taken_for_a_person_when_chatd_does_not_answer_within_250_ms() {
     keep_warnings();
-    let mut station = station(UNLINKED, Path::new("/nonexistent/station.kdl"));
+    let mut station = station(UNLINKED, Path::new("/nonexistent/station.kdl")).await;
     let _chatd = unanswering(&mut station);
     let asked = tokio::time::Instant::now();
     let is_node = tokio::time::timeout(WITHIN, station.router.is_chat_node(&id("G4KLX-9"))).await;

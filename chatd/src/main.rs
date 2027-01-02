@@ -34,6 +34,7 @@ async fn main() -> anyhow::Result<()> {
     let packetd = packetd(&service.station).await;
     let never = CancellationToken::new();
     let conferences = Conferences::start(&config, packetd.as_ref(), &Clock::system(), &never)
+        .await
         .with_context(|| format!("cannot publish at {}", config.publisher.display()))?;
     tokio::spawn(chatd::links::answer(conferences.clone(), passed));
     log::info!("chatd is up; it publishes at {}", config.publisher.display());

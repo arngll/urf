@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use zeromq::SocketSend;
+
 use super::*;
 
 #[test]
@@ -103,4 +105,64 @@ fn a_descriptor_for_chat_is_numbered_one_and_one_for_convers_two() {
     assert_eq!((Conference::Chat.number(), Conference::Convers.number()), (1, 2));
     assert_eq!(Conference::try_from(3), Err(NotAConference(3)));
     assert_eq!(NotAConference(3).to_string(), "3 is the number of no conference");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_subscription_is_given_up_after_five_seconds_when_nobody_publishes() {
+    let directory = tempfile::tempdir().unwrap();
+    let endpoint = format!("ipc://{}", directory.path().join("conferences.sock").display());
+    let refused = Subscription::open(&endpoint, Conference::Chat, "KZ2X").await.err();
+    let Some(Error::Events(zeromq::ZmqError::ConnectTimeout(after))) = refused else {
+        panic!("not given up: {refused:?}")
+    };
+    assert_eq!(after, std::time::Duration::from_secs(5));
+}
+
+struct Counted {
+    socket: SubSocket,
+    reads: mpsc::UnboundedSender<()>,
+}
+
+#[tonic::async_trait]
+impl SocketRecv for Counted {
+    async fn recv(&mut self) -> zeromq::ZmqResult<ZmqMessage> {
+        let _ = self.reads.send(());
+        self.socket.recv().await
+    }
+}
+
+fn joined(sequence: u64) -> Down {
+    let member =
+        Member { callsign: "KZ2X".into(), node: Node::Here, attributes: Attributes::default() };
+    let event = Event::Arrived { topic: Topic::Chat(Room::new("General")), member };
+    Down { at: Timestamp::constant(1_760_000_000, 0), origin: Node::Here, sequence, event }
+}
+
+#[tokio::test]
+async fn a_subscriber_that_falls_behind_has_the_first_1000_events_and_loses_the_rest() {
+    let directory = tempfile::tempdir().unwrap();
+    let endpoint = format!("ipc://{}", directory.path().join("conferences.sock").display());
+    let mut publisher = zeromq::XPubSocket::new();
+    publisher.bind(&endpoint).await.unwrap();
+    let mut socket = SubSocket::new();
+    socket.subscribe("chat/").await.unwrap();
+    socket.connect(&endpoint).await.unwrap();
+    let request = publisher.recv().await.unwrap();
+    assert_eq!(request.get(0).unwrap().as_ref(), b"\x01chat/");
+    let (reads, mut read) = mpsc::unbounded_channel();
+    let mut subscription = Subscription::over(Counted { socket, reads });
+
+    let general = Address::Topic(Topic::Chat(Room::new("General")));
+    for sequence in 1..=1025 {
+        publisher.send(message(&general, &joined(sequence))).await.unwrap();
+    }
+    for _ in 1..=1026 {
+        read.recv().await.unwrap();
+    }
+
+    for sequence in 1..=1000 {
+        assert_eq!(subscription.next().await, Some(joined(sequence)));
+    }
+    publisher.send(message(&general, &joined(1026))).await.unwrap();
+    assert_eq!(subscription.next().await, Some(joined(1026)));
 }

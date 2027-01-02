@@ -172,10 +172,9 @@ them, so they work on a system that has no `/proc`.
 
 ## What is not known yet
 
-lsockemud does not build on these systems today for another reason: it
-reads its configuration with `urf-config`, which links ZeroMQ through
-chatd's client.  [conferences](../../chatd/design/conferences.md)
-proposes how that ends.
+Whether lsockemud builds on these systems has not been tried.  It reads
+its configuration with `urf-config`, which links chatd's client, and that
+needs no C library for ZeroMQ.
 
 The sources of ax25-apps and ax25-tools include headers under `linux/`
 that no BSD has.  Which of those programs compile with librax25's headers

@@ -79,8 +79,8 @@ async fn a_caller_names_themselves_moves_and_speaks_as_convers_shows_it() {
         asked(&mut fake).await,
         Asked::Say { topic: channel(5), kind: Kind::Line, text: "rain here".into(), to: None }
     );
-    fake.publish(&down(said(&channel(5), here("KZ2X", "dan"), "sun here", None)));
-    fake.publish(&down(Event::Arrived { topic: channel(5), member: here("VK2DOT", "") }));
+    fake.publish(&down(said(&channel(5), here("KZ2X", "dan"), "sun here", None))).await;
+    fake.publish(&down(Event::Arrived { topic: channel(5), member: here("VK2DOT", "") })).await;
     let all = shown(&written, "*** vk2dot has joined channel 5.\n").await;
     feed.send(Bytes::from_static(b"/bye\r")).await.unwrap();
     let (left, _mode) = running.await.unwrap();

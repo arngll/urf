@@ -104,7 +104,7 @@ each session that the user has open.
 
 **`chatd`** is the chat and CONVERS server.  It publishes what happens
 in a conference on a ZeroMQ `PUB` socket, an `ipc://` endpoint that
-stationd names in its stanza, and `ubbnode` and `webd` subscribe to it.
+stationd names in its stanza, and `ubbnode` subscribes to it.
 It has no broker and no listener that stationd is configured with.
 
 **`webd`** is the HTTP(S) server: the status and administration pages,

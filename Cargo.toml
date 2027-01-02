@@ -210,7 +210,7 @@ weather-api = { path = "api/weather" }
 webpki-roots = "1"
 wildmatch = "2.6.1"
 winnow = "1"
-zmq = "0.10"
+zeromq = { version = "0.7", default-features = false, features = ["tokio-runtime", "ipc-transport"] }
 
 [profile.dev.package."*"]
 opt-level = 2

@@ -614,7 +614,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let config = chatd::test_util::config(directory.path(), "chat {\n}\n");
         let clock = urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0));
-        let served = chatd::test_util::served(&config, None, &clock);
+        let served = chatd::test_util::served(&config, None, &clock).await;
         let operator = urf::station::testing::who("W1AW");
         ts.users.auth.set_password(&operator, "secret").await.unwrap();
         let state = HttpState { chat: Some(served.client), ..state_for(&ts) };
@@ -642,7 +642,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let config = chatd::test_util::config(directory.path(), "chat {\n}\n");
         let clock = urf::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0));
-        let served = chatd::test_util::served(&config, None, &clock);
+        let served = chatd::test_util::served(&config, None, &clock).await;
         let french = chatd_client::conference::Topic::Chat(Topic::new(b"Fran\xE7ais"));
         let kz2x = "KZ2X".parse::<urf::station::Id>().unwrap();
         served.client.post(&kz2x, &french, b"Tr\xE8s bien".into()).await.unwrap();

@@ -28,9 +28,9 @@ struct Chatd {
     _directory: tempfile::TempDir,
 }
 
-fn chatd(stanza: &str) -> Chatd {
+async fn chatd(stanza: &str) -> Chatd {
     let directory = tempfile::tempdir().unwrap();
-    let served = served(&config(directory.path(), stanza), None, &Clock::fixed(NOW));
+    let served = served(&config(directory.path(), stanza), None, &Clock::fixed(NOW)).await;
     let (passer, taken) = pair().unwrap();
     tokio::spawn(answer(served.conferences, Passed::over(taken).unwrap()));
     let (double, packetd) = Double::recording();
@@ -60,7 +60,7 @@ async fn soon(what: &str, mut ready: impl FnMut() -> bool) {
 
 #[tokio::test]
 async fn a_chat_partners_call_is_answered_and_greeted_as_a_link() {
-    let chatd = chatd("chat {\n    link {\n        remote \"W1AW-5\"\n    }\n}\n");
+    let chatd = chatd("chat {\n    link {\n        remote \"W1AW-5\"\n    }\n}\n").await;
     chatd.is_passed(1);
     chatd.sends(GREETING.as_bytes()).await;
     assert_eq!(chatd.packetd.answers().len(), 1);
@@ -69,7 +69,7 @@ async fn a_chat_partners_call_is_answered_and_greeted_as_a_link() {
 
 #[tokio::test]
 async fn a_convers_partners_call_is_answered_and_its_host_is_greeted_in_turn() {
-    let chatd = chatd("convers {\n    host \"n7lem\"\n    link \"W1AW-5\"\n}\n");
+    let chatd = chatd("convers {\n    host \"n7lem\"\n    link \"W1AW-5\"\n}\n").await;
     chatd.is_passed(2);
     soon("the call is answered", || chatd.packetd.answers().len() == 1).await;
     chatd.packetd.send_on(0, Bytes::from_static(b"/\xff\x80HOST w1aw 1.0\r"));
@@ -78,7 +78,7 @@ async fn a_convers_partners_call_is_answered_and_its_host_is_greeted_in_turn() {
 
 #[tokio::test]
 async fn a_call_from_a_station_with_no_link_is_disconnected() {
-    let chatd = chatd("chat {\n    link {\n        remote \"VK2DOT\"\n    }\n}\n");
+    let chatd = chatd("chat {\n    link {\n        remote \"VK2DOT\"\n    }\n}\n").await;
     chatd.is_passed(1);
     soon("the circuit is disconnected", || chatd.packetd.disconnects(0) == 1).await;
     assert_eq!(chatd.packetd.written(0), Vec::<Bytes>::new());
@@ -86,7 +86,7 @@ async fn a_call_from_a_station_with_no_link_is_disconnected() {
 
 #[tokio::test]
 async fn a_call_for_a_conference_that_is_not_run_is_not_answered() {
-    let chatd = chatd("chat {\n    link {\n        remote \"W1AW-5\"\n    }\n}\n");
+    let chatd = chatd("chat {\n    link {\n        remote \"W1AW-5\"\n    }\n}\n").await;
     chatd.is_passed(2);
     chatd.is_passed(3);
     chatd.is_passed(1);
@@ -97,7 +97,7 @@ async fn a_call_for_a_conference_that_is_not_run_is_not_answered() {
 #[tokio::test]
 async fn a_rose_caller_that_gives_no_ax25_address_is_disconnected() {
     keep_warnings();
-    let chatd = chatd("chat {\n    link {\n        remote \"W1AW-5\"\n    }\n}\n");
+    let chatd = chatd("chat {\n    link {\n        remote \"W1AW-5\"\n    }\n}\n").await;
     chatd.packetd.rose_circuits_as(Some(rose_established()));
     let remote = Party { ax25: None, ..rose_caller().remote };
     let caller = Caller { remote, ..rose_caller() };

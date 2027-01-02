@@ -9,8 +9,11 @@ use super::{ClientId, Publisher, Request, Service};
 
 const PROBE: Duration = Duration::from_millis(50);
 
-pub(crate) fn publisher() -> Publisher {
-    Publisher::bind("tcp://127.0.0.1:*").expect("a loopback publisher")
+pub(crate) async fn publisher() -> (tempfile::TempDir, Publisher) {
+    let directory = tempfile::tempdir().expect("a directory for the socket");
+    let path = directory.path().join("conferences.sock");
+    let publisher = Publisher::bind(&path).await.expect("a place to publish");
+    (directory, publisher)
 }
 
 pub(crate) struct Listener {
@@ -28,7 +31,7 @@ pub(crate) async fn member(
     let caller = call.parse::<station::Id>().expect("an address");
     let conference: Conference = topic.conference();
     let mut subscription =
-        Subscription::open(publisher.endpoint(), conference, call).expect("subscribed");
+        Subscription::open(publisher.endpoint(), conference, call).await.expect("subscribed");
     let client = service.seat(caller).await.expect("seated");
     service.join(client, topic.clone(), attributes.clone()).await.expect("joined");
     loop {

@@ -71,62 +71,25 @@ only its display state (verbose, sounds).  `chatd` holds whatever other
 stations can see of a member.
 
 **A subscriber that falls behind** loses events.  Each subscriber has a
-queue of 1000 messages, and when it is full the `PUB` socket drops what
-does not fit without telling anyone.  A subscriber also misses whatever
-is published before its connection is up, which is a moment after it
-subscribes.  Joining a topic returns its members for that reason.
+queue of 1000 events, which is in the subscriber and not in `chatd`.  A
+task in `Subscription` reads the `SUB` socket all the time and puts each
+event in the queue, and when the queue is full it drops the new event.  A
+session stops taking events from its queue while its caller's link is
+busy with what it has already been sent, so it falls behind when the link
+is slower than the talk in the room.  The other subscribers lose nothing
+and do not wait.  An event's position in the order of its topic shows a
+session that it has missed some.  The `zeromq` crate has no limit on what
+waits in `chatd` for a subscriber, and it is because the task always reads
+that events do not collect there.
 
-### Events on the stream of the seat
+**A subscriber misses** whatever is published before its subscription
+reaches `chatd`, which is a moment after it connects.  Joining a topic
+returns its members for that reason.  A session that cannot connect to
+the `PUB` socket within five seconds is refused the conference.
 
-*Proposed on 1 January 2027, and neither approved nor built.*
-
-ZeroMQ is a second connection between `ubbnode` and `chatd`.  The first is
-the gRPC stream that `Sit` returns, which stays open for as long as the
-session has its seat and carries one message, the seat's number.
-`Seated::next` already waits on both.  The proposal is that `chatd` sends
-the events on that stream, and that ZeroMQ goes.
-
-After the seat's number, each message on the stream is a `Down`.  `chatd`
-sends an event to every seat that is joined to its topic, and a private
-line or an invitation to the seats of the callsign or name it is for and to
-the speaker's.  A session therefore gets what concerns it and nothing else,
-where today it gets the events of every room in the conference and drops
-those of the others.  A session that has joined a topic misses no event
-after the list of members in the answer to `Join`, because there is no
-subscription that has still to take effect.
-
-Each seat has a queue in `chatd` of 1000 events, as each subscriber has
-today.  A session falls behind when its caller's link is slower than the
-talk in the room.  When the queue is full, `chatd` drops the new event for
-that seat alone, and the other seats are not delayed.  `chatd` never waits
-for a seat.  An event's position in the order of its topic shows a session
-that it has missed some, as it does now.
-
-What is removed is the `PUB` socket and `conferences.sock`, `Endpoint`, the
-`to/<CALLSIGN>/` topics, the publisher's thread in `chatd`, the
-subscriber's thread in each `ubbnode`, and the `zmq` crate with the copy of
-ZeroMQ that it compiles.  stationd, `webd` and `ubbnode` link that copy
-because all of `chatd-client` is one library, although of the three only
-`ubbnode` subscribes.  The copy does not compile on FreeBSD or OpenBSD, so
-none of those programs can be built there.
-
-If ZeroMQ stays, every program uses the `zeromq` crate in place of `zmq`.
-It is written in Rust and compiles no C library, so it takes the C library
-out of stationd as well.  Two things would be different from the proposal.
-`ubbnode` would still have two connections to `chatd`.  And the crate keeps
-up to 100,000 events for a subscriber that falls behind, a number that a
-program cannot change, where the limit today is 1000.  A caller whose link
-is too slow for the room is shown what is in the queue before anything
-newer, so a longer queue leaves them further behind.
-
-Dividing `chatd-client` in two, so that stationd does not link the
-subscriber, was considered as well.  It would let stationd build on the
-BSDs, but not `chatd` or `ubbnode`.
-
-ZeroMQ would be the better choice if programs that hold no seat had to hear
-everything that is said, or if programs on other machines did.  There are
-none today.  A program that only listens could be served by a request of its
-own that returns a stream.
+Both ends use the `zeromq` crate, which is written in Rust.  The crate
+does not bind a path that exists, so when `chatd` starts it first removes
+the socket that an earlier `chatd` may have left.
 
 ## Asking for something
 
@@ -190,10 +153,10 @@ Chat and CONVERS have separate topics and no bridge, so a chat member
 and a CONVERS member never see each other.  Each has a task that owns
 the conference and a `chatd::hub::Hub`, which holds its members, topics,
 sequences and history.  The hub is a pure state machine that answers
-each request and returns what to publish.  `hub::Publisher` owns the
-`PUB` socket on a thread of its own.  Each conference keeps the last
-1440 lines of each room or channel, both those said here and those heard
-over its links.  Private lines are not kept.
+each request and returns what to publish.  `hub::Publisher` is the
+handle of the task that owns the `PUB` socket.  Each conference keeps
+the last 1440 lines of each room or channel, both those said here and
+those heard over its links.  Private lines are not kept.
 
 A private line is published under the `to/` topic of every member of the
 conference whose callsign or name it is for, and under the speaker's,

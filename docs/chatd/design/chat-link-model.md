@@ -483,8 +483,9 @@ The model leaves out:
   check;
 - CONVERS.
 
-Delivery to the users here is taken to be reliable, though a ZeroMQ
-subscriber that falls behind loses what its queue cannot hold
+Delivery to the users here is taken to be reliable, though a subscriber
+that falls behind loses what its queue of 1000 events cannot hold, and
+one misses what is published before its subscription reaches `chatd`
 ([conferences](conferences.md)).
 
 ## The code

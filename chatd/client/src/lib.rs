@@ -12,4 +12,6 @@ pub enum Error {
     Status(#[from] tonic::Status),
     #[error("a malformed {0}")]
     Malformed(&'static str),
+    #[error("chatd's events: {0}")]
+    Events(#[from] zeromq::ZmqError),
 }

@@ -95,8 +95,8 @@ compares packetd with other implementations.
 | macOS | Not tried yet.  `ipgated` has code for it that has never run. |
 
 On the BSDs and illumos there is no node, BBS or chat yet.  `stationd` and
-the programs it starts do not build there, because the ZeroMQ library that
-is compiled into them has no configuration for those systems.
+the programs it starts have not been tried there.  The ZeroMQ that they
+use is written in Rust and needs no C library.
 
 There is no modem for a sound card there that can be relied on yet.
 timberwolf builds and its tests pass on all of them, but it has not been
@@ -121,8 +121,8 @@ own protocol stack, run on Linux only so far.
 The build needs Rust 1.95 or later, the Protocol Buffers compiler
 (`protoc`), `cmake`, `pkg-config` and a C compiler.  On Linux it
 also needs the ALSA development files, which are timberwolf's.
-The TLS library, ZeroMQ and SQLite are compiled in, so nothing
-else has to be installed for them.
+The TLS library and SQLite are compiled in, so nothing else has
+to be installed for them.
 
 A station runs the programs of these packages:
 

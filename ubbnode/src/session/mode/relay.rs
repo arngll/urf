@@ -274,7 +274,7 @@ mod tests {
         let mut state = test_state();
         state.idle_limit = IdleLimit::After(Duration::from_secs(300));
         let began = state.last_activity;
-        fake.publish(&down(Event::Arrived { topic, member: here("KZ2X", "Dan") }));
+        fake.publish(&down(Event::Arrived { topic, member: here("KZ2X", "Dan") })).await;
         let clock = async {
             was_heard.await.unwrap();
             tokio::time::pause();

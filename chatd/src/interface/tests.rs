@@ -27,9 +27,9 @@ struct Chatd {
     _directory: tempfile::TempDir,
 }
 
-fn chatd(stanza: &str) -> Chatd {
+async fn chatd(stanza: &str) -> Chatd {
     let directory = tempfile::tempdir().unwrap();
-    let served = served(&config(directory.path(), stanza), None, &Clock::fixed(NOW));
+    let served = served(&config(directory.path(), stanza), None, &Clock::fixed(NOW)).await;
     Chatd { served, _directory: directory }
 }
 
@@ -81,7 +81,7 @@ async fn heard(seated: &mut Seated) -> Event {
 
 #[tokio::test]
 async fn a_member_who_joins_speaks_and_leaves_is_heard_doing_so_by_another() {
-    let chatd = chatd(BOTH);
+    let chatd = chatd(BOTH).await;
     let mut w1aw = seated(&chatd, "W1AW").await;
     hears_everything(&mut w1aw, "Hiram").await;
     let mut kz2x = seated(&chatd, "KZ2X").await;
@@ -112,7 +112,7 @@ async fn a_member_who_joins_speaks_and_leaves_is_heard_doing_so_by_another() {
 
 #[tokio::test]
 async fn a_line_a_name_and_a_topic_reach_another_session_octet_for_octet() {
-    let chatd = chatd(BOTH);
+    let chatd = chatd(BOTH).await;
     let french = Topic::Chat(Room::new(b"Fran\xE7ais"));
     let mut w1aw = seated(&chatd, "W1AW").await;
     hears_everything(&mut w1aw, "Hiram").await;
@@ -150,7 +150,7 @@ async fn a_line_a_name_and_a_topic_reach_another_session_octet_for_octet() {
 
 #[tokio::test]
 async fn a_station_socket_joins_and_speaks_as_its_sessions_caller() {
-    let chatd = chatd("chat {\n}\n");
+    let chatd = chatd("chat {\n}\n").await;
     let mut kz2x = seated(&chatd, "KZ2X").await;
     let attributes = named("W1AW");
     let members = kz2x.join(&general(), &attributes).await.unwrap();
@@ -183,7 +183,7 @@ async fn a_station_socket_joins_and_speaks_as_its_sessions_caller() {
 
 #[tokio::test]
 async fn a_member_whose_seat_is_dropped_has_left() {
-    let chatd = chatd(BOTH);
+    let chatd = chatd(BOTH).await;
     let mut w1aw = seated(&chatd, "W1AW").await;
     hears_everything(&mut w1aw, "Hiram").await;
     let mut kz2x = seated(&chatd, "KZ2X").await;
@@ -201,7 +201,7 @@ async fn a_member_whose_seat_is_dropped_has_left() {
 
 #[tokio::test]
 async fn a_member_is_told_when_the_conference_closes() {
-    let chatd = chatd(BOTH);
+    let chatd = chatd(BOTH).await;
     let mut w1aw = seated(&chatd, "W1AW").await;
     chatd.served.cancel.cancel();
     assert_eq!(next(&mut w1aw).await, None);
@@ -209,7 +209,7 @@ async fn a_member_is_told_when_the_conference_closes() {
 
 #[tokio::test]
 async fn a_post_is_kept_and_its_poster_is_one_of_the_users() {
-    let chatd = chatd(BOTH);
+    let chatd = chatd(BOTH).await;
     let client = &chatd.served.client;
     client.post(&id("K9WEB"), &general(), "hello".into()).await.unwrap();
     let history = client.history(&general()).await.unwrap();
@@ -230,7 +230,7 @@ async fn a_post_is_kept_and_its_poster_is_one_of_the_users() {
 
 #[tokio::test]
 async fn the_links_are_listed_and_a_station_is_a_partner_of_the_conference_that_links_to_it() {
-    let chatd = chatd(BOTH);
+    let chatd = chatd(BOTH).await;
     let client = &chatd.served.client;
     let links = client.links().await.unwrap();
     let [ChatLink { id: linked, alias: None, life }] = links.as_slice() else {
@@ -257,7 +257,7 @@ fn refusal<T>(answer: Result<T, Error>) -> (Code, String) {
 
 #[tokio::test]
 async fn a_conference_the_station_does_not_run_is_refused_by_name() {
-    let chatd = chatd("chat {\n}\n");
+    let chatd = chatd("chat {\n}\n").await;
     let client = &chatd.served.client;
     let no_convers = (Code::Unavailable, "this station runs no Convers conference".to_owned());
     assert_eq!(refusal(client.sit(&id("KZ2X"), Conference::Convers).await), no_convers);
@@ -279,7 +279,7 @@ fn why<T>(answer: Result<Response<T>, Status>) -> (Code, String) {
 
 #[tokio::test]
 async fn a_malformed_request_is_refused_with_its_reason() {
-    let chatd = chatd(BOTH);
+    let chatd = chatd(BOTH).await;
     let mut client = raw(&chatd);
     let invalid = |why: &str| (Code::InvalidArgument, why.to_owned());
     let unset = invalid("topic is unset");

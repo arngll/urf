@@ -2,17 +2,19 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use bstr::BString;
 use chat_api::v1;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::{Request, Response, Status};
+use zeromq::{Socket, SocketRecv, SocketSend, XPubSocket};
 
 use crate::Error;
 use crate::conference::{
     Address, Attributes, ChatLink, Conference, Conferences, Down, Kind, KnownNode, Member, Seat,
-    Topic, frames,
+    Topic, message,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,12 +56,14 @@ pub const FAKE_SEAT: Seat = Seat(1);
 pub struct FakeConferences {
     pub asked: tokio::sync::mpsc::UnboundedReceiver<Asked>,
     answers: Shared,
-    publisher: zmq::Socket,
+    publisher: XPubSocket,
     subscriptions: usize,
     away: Arc<AtomicBool>,
+    _directory: tempfile::TempDir,
 }
 
 const SUBSCRIPTIONS: usize = 2;
+const SUBSCRIBED_WITHIN: Duration = Duration::from_secs(5);
 
 impl FakeConferences {
     pub fn members(&self, members: Vec<Member>) {
@@ -90,20 +94,25 @@ impl FakeConferences {
         answers(&self.answers).seats.clear();
     }
 
-    pub fn tell(&mut self, to: &Address, down: &Down) {
+    async fn subscribed(&mut self) {
         while self.subscriptions < SUBSCRIPTIONS {
-            let subscribed =
-                self.publisher.recv_bytes(0).expect("a subscriber within five seconds");
-            if subscribed.first() == Some(&1) {
+            let request = self.publisher.recv().await.expect("a subscription");
+            if request.get(0).is_some_and(|frame| frame.first() == Some(&1)) {
                 self.subscriptions += 1;
             }
         }
-        self.publisher.send_multipart(frames(to, down), 0).expect("the fake publishes");
     }
 
-    pub fn publish(&mut self, down: &Down) {
+    pub async fn tell(&mut self, to: &Address, down: &Down) {
+        tokio::time::timeout(SUBSCRIBED_WITHIN, self.subscribed())
+            .await
+            .expect("a subscriber within five seconds");
+        self.publisher.send(message(to, down)).await.expect("the fake publishes");
+    }
+
+    pub async fn publish(&mut self, down: &Down) {
         let to = Address::Topic(down.event.topic().clone());
-        self.tell(&to, down);
+        self.tell(&to, down).await;
     }
 }
 
@@ -287,14 +296,11 @@ impl v1::conferences_server::Conferences for Conferring {
     }
 }
 
-const SUBSCRIBED_WITHIN: i32 = 5000;
-
 pub async fn fake_conferences() -> (Conferences, FakeConferences) {
-    let publisher = zmq::Context::new().socket(zmq::XPUB).expect("an XPUB socket");
-    publisher.set_rcvtimeo(SUBSCRIBED_WITHIN).expect("a receive timeout");
-    publisher.bind("tcp://127.0.0.1:*").expect("a loopback port");
-    let endpoint =
-        publisher.get_last_endpoint().expect("the bound endpoint").expect("a UTF-8 endpoint");
+    let directory = tempfile::tempdir().expect("a directory for the publisher's socket");
+    let endpoint = format!("ipc://{}", directory.path().join("conferences.sock").display());
+    let mut publisher = XPubSocket::new();
+    publisher.bind(&endpoint).await.expect("a place to publish");
     let (asked, asked_rx) = tokio::sync::mpsc::unbounded_channel();
     let shared = Shared::default();
     let service = Conferring { asked, answers: shared.clone(), endpoint };
@@ -310,7 +316,13 @@ pub async fn fake_conferences() -> (Conferences, FakeConferences) {
         v1::conferences_server::ConferencesServer::with_interceptor(service, answers_unless_away);
     let router = tonic::transport::Server::builder().add_service(served);
     tokio::spawn(router.serve_with_incoming(incoming));
-    let fake =
-        FakeConferences { asked: asked_rx, answers: shared, publisher, subscriptions: 0, away };
+    let fake = FakeConferences {
+        asked: asked_rx,
+        answers: shared,
+        publisher,
+        subscriptions: 0,
+        away,
+        _directory: directory,
+    };
     (Conferences::over(urf::dial::over(theirs)), fake)
 }

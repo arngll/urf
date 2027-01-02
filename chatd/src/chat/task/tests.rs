@@ -78,7 +78,8 @@ async fn a_configured_link_and_a_node_heard_of_are_answered_and_nobody_else() {
         links: vec![super::super::server::LinkCfg { id: id("VK2DOT"), alias: None }],
     };
     let cancel = tokio_util::sync::CancellationToken::new();
-    let chat = spawn(config, None, listening::publisher(), Clock::fixed(NOW), cancel);
+    let (_directory, publisher) = listening::publisher().await;
+    let chat = spawn(config, None, publisher, Clock::fixed(NOW), cancel);
     assert!(chat.answers(&id("VK2DOT")).await);
     assert!(!chat.answers(&id("KB1XYZ")).await);
     assert!(!chat.answers(&id("W1AW")).await);
@@ -102,7 +103,7 @@ async fn a_configured_link_and_a_node_heard_of_are_answered_and_nobody_else() {
 
 #[tokio::test]
 async fn a_line_said_here_crosses_the_chat_link_and_a_line_from_the_peer_is_heard_by_all() {
-    let publisher = listening::publisher();
+    let (_directory, publisher) = listening::publisher().await;
     let config = Config {
         node_id: id("N7LEM"),
         alias: None,
@@ -176,7 +177,7 @@ async fn a_web_post_joins_its_poster_on_the_chat_link_and_the_timer_logs_them_ou
         links: vec![super::super::server::LinkCfg { id: id("VK2DOT"), alias: None }],
     };
     let cancel = tokio_util::sync::CancellationToken::new();
-    let publisher = listening::publisher();
+    let (_directory, publisher) = listening::publisher().await;
     let chat = spawn(config, None, publisher, Clock::fixed(NOW), cancel.clone());
     let (near, far) = urf::circuit::pair(64);
     assert!(chat.answer(&id("VK2DOT"), near).await.is_ok());
@@ -218,7 +219,8 @@ async fn two_sessions_of_one_address_are_one_user_on_the_chat_link_until_the_las
         links: vec![super::super::server::LinkCfg { id: id("VK2DOT"), alias: None }],
     };
     let cancel = tokio_util::sync::CancellationToken::new();
-    let chat = spawn(config, None, listening::publisher(), Clock::fixed(NOW), cancel.clone());
+    let (_directory, publisher) = listening::publisher().await;
+    let chat = spawn(config, None, publisher, Clock::fixed(NOW), cancel.clone());
     let (near, far) = urf::circuit::pair(64);
     assert!(chat.answer(&id("VK2DOT"), near).await.is_ok());
     let mut peer = Peer { circuit: far, held: Vec::new() };

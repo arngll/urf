@@ -21,6 +21,7 @@ use urf::circuit::Circuit;
 use urf::packetd::Protocol;
 use urf::station;
 use urf::time::Clock;
+use zeromq::ZmqError;
 
 use crate::config::Config;
 
@@ -32,13 +33,13 @@ pub struct Conferences {
 }
 
 impl Conferences {
-    pub fn start(
+    pub async fn start(
         config: &Config,
         packetd: Option<&Arc<Protocol>>,
         clock: &Clock,
         cancel: &CancellationToken,
-    ) -> Result<Self, zmq::Error> {
-        let publisher = hub::Publisher::bind(&format!("ipc://{}", config.publisher.display()))?;
+    ) -> Result<Self, ZmqError> {
+        let publisher = hub::Publisher::bind(&config.publisher).await?;
         let chat = chat::Config::of(config).map(|chat| {
             chat::spawn(chat, packetd, publisher.clone(), clock.clone(), cancel.child_token())
         });

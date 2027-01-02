@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::Path;
 
 use bstr::{BStr, BString};
 use jiff::Timestamp;
@@ -12,6 +13,7 @@ use chatd_client::conference::{
 };
 use urf::station;
 use urf::time::Clock;
+use zeromq::{PubSocket, Socket, SocketSend, ZmqError, ZmqMessage};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Published {
@@ -517,27 +519,27 @@ impl Service {
 
 #[derive(Clone)]
 pub struct Publisher {
-    frames: std::sync::mpsc::Sender<[Vec<u8>; 2]>,
+    messages: mpsc::UnboundedSender<ZmqMessage>,
     endpoint: String,
 }
 
-const OUTSTANDING: i32 = 1000;
-
 impl Publisher {
-    pub fn bind(endpoint: &str) -> Result<Self, zmq::Error> {
-        let socket = zmq::Context::new().socket(zmq::PUB)?;
-        socket.set_sndhwm(OUTSTANDING)?;
-        socket.bind(endpoint)?;
-        let endpoint = socket.get_last_endpoint()?.unwrap_or_else(|_| endpoint.to_owned());
-        let (frames, sent) = std::sync::mpsc::channel::<[Vec<u8>; 2]>();
-        std::thread::spawn(move || {
-            while let Ok(frames) = sent.recv() {
-                if let Err(e) = socket.send_multipart(frames, 0) {
+    pub async fn bind(path: &Path) -> Result<Self, ZmqError> {
+        match tokio::fs::remove_file(path).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        let mut socket = PubSocket::new();
+        let endpoint = socket.bind(&format!("ipc://{}", path.display())).await?.to_string();
+        let (messages, mut sent) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Some(message) = sent.recv().await {
+                if let Err(e) = socket.send(message).await {
                     log::warn!("the conference publisher: {e}");
                 }
             }
         });
-        Ok(Self { frames, endpoint })
+        Ok(Self { messages, endpoint })
     }
 
     pub fn endpoint(&self) -> &str {
@@ -545,7 +547,7 @@ impl Publisher {
     }
 
     pub(crate) fn send(&self, sent: &Sent) {
-        let _ = self.frames.send(chatd_client::conference::frames(&sent.to, &sent.down));
+        let _ = self.messages.send(chatd_client::conference::message(&sent.to, &sent.down));
     }
 }
 

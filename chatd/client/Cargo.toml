@@ -10,20 +10,23 @@ description = "The client of chatd: the station's chat and CONVERS conferences"
 workspace = true
 
 [features]
-test-util = ["dep:tokio-stream"]
+test-util = ["dep:tempfile", "dep:tokio-stream"]
 
 [dependencies]
 bstr.workspace = true
 chat-api.workspace = true
 jiff.workspace = true
 prost.workspace = true
+tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio.workspace = true
 tokio-stream = { workspace = true, optional = true }
 tonic.workspace = true
 urf = { path = "../../urf", default-features = false, features = ["dial", "packet-api"] }
-zmq.workspace = true
+zeromq.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 urf = { path = "../../urf", default-features = false, features = ["test-util"] }

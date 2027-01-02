@@ -3,7 +3,9 @@
 use bstr::{BStr, BString};
 use chat_api::v1;
 use jiff::Timestamp;
+use tokio::sync::mpsc;
 use tonic::transport::Channel;
+use zeromq::{Socket, SocketOptions, SocketRecv, SubSocket, ZmqMessage};
 
 use urf::netrom;
 use urf::station;
@@ -402,24 +404,28 @@ impl From<&Down> for v1::Down {
 }
 
 pub struct Subscription {
-    downs: tokio::sync::mpsc::Receiver<Down>,
+    downs: mpsc::Receiver<Down>,
 }
 
-const HEARD: usize = 256;
-const LISTENING: i32 = 500;
+const SUBSCRIBER_QUEUE: usize = 1000;
 
 impl Subscription {
-    pub fn open(endpoint: &str, conference: Conference, me: &str) -> Result<Self, Error> {
-        let context = zmq::Context::new();
-        let socket = context.socket(zmq::SUB).map_err(malformed("subscription"))?;
-        socket.set_rcvtimeo(LISTENING).map_err(malformed("subscription"))?;
-        socket.connect(endpoint).map_err(malformed("subscription"))?;
-        socket.set_subscribe(conference.prefix().as_bytes()).map_err(malformed("subscription"))?;
+    pub async fn open(endpoint: &str, conference: Conference, me: &str) -> Result<Self, Error> {
         let private = Address::Station(me.into()).frame();
-        socket.set_subscribe(&private).map_err(malformed("subscription"))?;
-        let (heard, downs) = tokio::sync::mpsc::channel(HEARD);
-        std::thread::spawn(move || listen(&socket, &heard));
-        Ok(Self { downs })
+        let private = std::str::from_utf8(&private).map_err(malformed("caller"))?;
+        let mut options = SocketOptions::default();
+        options.connect_timeout(urf::dial::REPLY);
+        let mut socket = SubSocket::with_options(options);
+        socket.subscribe(conference.prefix()).await?;
+        socket.subscribe(private).await?;
+        socket.connect(endpoint).await?;
+        Ok(Self::over(socket))
+    }
+
+    fn over(socket: impl SocketRecv + Send + 'static) -> Self {
+        let (heard, downs) = mpsc::channel(SUBSCRIBER_QUEUE);
+        tokio::spawn(listen(socket, heard));
+        Self { downs }
     }
 
     pub async fn next(&mut self) -> Option<Down> {
@@ -427,25 +433,31 @@ impl Subscription {
     }
 }
 
-fn listen(socket: &zmq::Socket, heard: &tokio::sync::mpsc::Sender<Down>) {
-    use prost::Message as _;
-    while !heard.is_closed() {
-        let Ok(frames) = socket.recv_multipart(0) else { continue };
-        let Some(body) = frames.get(1) else { continue };
-        let Some(down) =
-            v1::Down::decode(body.as_slice()).ok().and_then(|down| Down::try_from(down).ok())
-        else {
-            continue;
+async fn listen(mut socket: impl SocketRecv, heard: mpsc::Sender<Down>) {
+    loop {
+        let received = tokio::select! {
+            () = heard.closed() => return,
+            received = socket.recv() => received,
         };
-        if heard.blocking_send(down).is_err() {
-            return;
+        let Ok(message) = received else { continue };
+        if let Some(down) = published(&message) {
+            let _ = heard.try_send(down);
         }
     }
 }
 
-pub fn frames(address: &Address, down: &Down) -> [Vec<u8>; 2] {
+fn published(message: &ZmqMessage) -> Option<Down> {
     use prost::Message as _;
-    [address.frame(), v1::Down::from(down).encode_to_vec()]
+    let body = message.get(1)?;
+    let down = v1::Down::decode(body.as_ref()).ok()?;
+    Down::try_from(down).ok()
+}
+
+pub fn message(address: &Address, down: &Down) -> ZmqMessage {
+    use prost::Message as _;
+    let mut message = ZmqMessage::from(address.frame());
+    message.push_back(v1::Down::from(down).encode_to_vec().into());
+    message
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -597,7 +609,7 @@ impl Conferences {
         let caller = caller.to_string();
         let mut client = self.client.clone();
         let endpoint = client.endpoint(v1::EndpointRequest {}).await?.into_inner().address;
-        let subscription = Subscription::open(&endpoint, conference, &caller)?;
+        let subscription = Subscription::open(&endpoint, conference, &caller).await?;
         let request =
             v1::SitRequest { caller, conference: v1::Conference::from(conference).into() };
         let mut held = client.sit(request).await?.into_inner();
