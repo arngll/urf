@@ -8,14 +8,14 @@ paper that it first ran on an RMNC at the beginning of 1989, as version
 Germany, Austria, Switzerland, and their neighbors.
 
 This document has three parts.  The first says how a FlexNet network
-routes, from the published papers.  The second says what two FlexNet
-nodes send each other, which the papers leave out.  The third is a
-design for packetd to take part in such a network as a node, beside
-NET/ROM, ROSE and ARNGLL.  **All of the design is built but the search
-for a station, which is the last of the work in "Order of work".**  A node
-that is configured finds neighbors on the ports set to do so, learns the
-network and announces what it has learned, other nodes learn the way to it
-and through it, and calls placed by it and through it follow the table.
+routes, from the published papers.  The second says what two FlexNet nodes
+send each other, which the papers leave out.  The third is a design for
+packetd to take part in such a network as a node, beside NET/ROM, ROSE and
+ARNGLL.  **All of the design is built but the sending of a search for a
+station, which is the last of the work in "Order of work".**  A node that is
+configured finds neighbors on the ports set to do so, learns the network
+and announces what it has learned, other nodes learn the way to it and
+through it, and calls placed by it and through it follow the table.
 
 ## Sources
 
@@ -661,8 +661,9 @@ machine that is given messages and ticks and says what to send.
 `routes` is the table: what each neighbor announced, which is used, what
 is owed to each neighbor, the hold-down and the ceiling.  `discovery`
 decides when the node announces itself, which stations are new neighbors
-and which are forgotten ("Finding neighbors").  Time is given to them, so
-tests run them without a clock.
+and which are forgotten ("Finding neighbors").  `polls` remembers the
+polled UI frames that the node has sent on, whose answers it lets through
+("The search").  Time is given to them, so tests run them without a clock.
 
 `peer` does not hold the table and `routes` does not hold a link.  A
 `peer` is told that its link came up, and whether we placed it, that the
@@ -699,15 +700,13 @@ a relaxed `peer` to a neighbor that takes no heed of turns.  The tests of
 `flexnet_neighbors.tla`, check its invariants after each, and then check
 that the two join once nothing more fails.
 
-The thread in packetd owns one `routes`, one `discovery` and a `peer` for
-each neighbor.
-It places and answers the links with the calls the NET/ROM router uses
-for its neighbors, reads and writes them under PID 0xCE, and feeds the
-state machines.  A message that cannot be read is ignored.  It exposes a
-handle with typed requests, as every
-thread does: to resolve an address to a neighbor and port, with whether
-the neighbor is a digipeater on the way or the address is its own, and to
-read the table.
+The thread in packetd owns one `routes`, one `discovery`, one `polls` and a
+`peer` for each neighbor.  It places and answers the links with the calls
+the NET/ROM router uses for its neighbors, reads and writes them under PID
+0xCE, and feeds the state machines.  A message that cannot be read is
+ignored.  It exposes a handle with typed requests, as every thread does: to
+resolve an address to a neighbor and port, with whether the neighbor is a
+digipeater on the way or the address is its own, and to read the table.
 
 Whether our hello goes at once depends on who placed the link, so the link
 thread says that when it reports a link up.  When both nodes call at once
@@ -900,7 +899,9 @@ because the parameters it settles are those of the caller's link and not of
 the one onward.  Any other frame that is not of a link we hold is treated as
 it would be for an address of ours.  A DISC, and an I, RR, RNR or REJ frame
 that is a command, is answered with DM, and a TEST command with a TEST.  A
-response, such as a UA or a DM, is not answered and goes no further.
+response, such as a UA or a DM, is not answered and goes no further, except
+that a DM with the final bit is sent on if it answers a poll that the node
+sent on ("The search").
 
 The two links are joined by the splice that also joins a ROSE user's link to
 its ROSE call (`packetd/src/splice.rs`).  It passes on what each side says
@@ -914,15 +915,16 @@ other side is sent the line `Link failure with DB0FHN` under PID 0xF0, with
 the address of the station at the far end of the failed link.  A link that
 starts over with a new SABM is not told to the other side.
 
-A UI frame through the node goes to the thread in the same way and takes the
-same way onward, with the same path, but nothing is kept of it and nobody is
-answered.  Its poll bit, its PID and its information are unchanged.  One
-with more than 300 octets of information is dropped.  The limit is one on
-frames that the node sends on, so it does not apply to a connection, whose
-two links each divide data into frames of their own.  A UI frame whose next
-station is in no table and was never heard is dropped too.  That includes a
-beacon sent through the node to an address such as `BEACON`, which a plain
-digipeater would repeat.
+A UI frame through the node goes to the thread in the same way and takes
+the same way onward, with the same path, but nobody is answered, and
+nothing is kept of it unless it has the poll bit ("The search").  Its poll
+bit, its PID and its information are unchanged.  One with more than 300
+octets of information is dropped.  The limit is one on frames that the node
+sends on, so it does not apply to a connection, whose two links each divide
+data into frames of their own.  A UI frame whose next station is in no
+table and was never heard is dropped too.  That includes a beacon sent
+through the node to an address such as `BEACON`, which a plain digipeater
+would repeat.
 
 ## Finding neighbors
 
@@ -1040,29 +1042,26 @@ link is left to `flexnet_link.tla`.
 
 ## The search
 
-The search is not built with the finding of neighbors.  Part of it
-packetd does already, and the rest waits for the owner.
+packetd answers a search for one of its own addresses, and passes on
+other nodes' searches and the answers to them.  It sends no search of its
+own.
 
-A polled UI frame for an address that packetd answers, from a station
-with no link to it, is answered with a DM along the path reversed, as
-AX.25 says.  A search for one of the node's addresses is therefore
-answered today.  A search on its way through the node is a UI frame
-through the node, and is sent on.
+A polled UI frame for an address that packetd answers, from a station with
+no link to it, is answered with a DM along the path reversed, as AX.25
+says.  A search for one of the node's addresses is therefore answered.  A
+search on its way through the node is a UI frame through the node, and is
+sent on.
 
-The DM that answers a search does not get back through the node.  The
-node sends on a UI frame, and joins two links for a SABM; a DM through
-it that belongs to no joined connection is to the node a frame for a
-link that it does not have, and goes no further.
-
-*Approved by the owner on 2 January 2027, and not built yet:* the node
-sends on a DM only if it answers a polled UI frame that the node itself
-sent on a short time before.  When the node sends on a UI frame with the
-poll bit, it remembers the frame's source and destination and the port it
-went out on, for 30 seconds.  A DM with the final bit that arrives on that
-port, from that destination to that source, is sent on along its path as a
-UI frame is, and the node then forgets the entry, so that one poll lets one
-DM through.  The node remembers at most 64 polls, and one more than that
-is sent on without being remembered.  Every other DM is treated as now.
+The DM that answers a search belongs to no connection that the node has
+joined.  The node sends on such a DM only if it answers a polled UI frame
+that the node itself sent on a short time before.  When the node sends on a
+UI frame with the poll bit, it remembers the frame's source and destination
+and the port it went out on, for 30 seconds.  A DM with the final bit that
+arrives on that port, from that destination to that source, is sent on
+along its path as a UI frame is, and the node then forgets the entry, so
+that one poll lets one DM through.  The node remembers at most 64 polls,
+and one more than that is sent on without being remembered.  Every other DM
+that belongs to no link of the node's goes no further.
 
 Sending on every DM that belongs to no joined connection would be simpler,
 but such a DM can do harm where it arrives, because a station ends its link
@@ -1078,12 +1077,13 @@ let pass in silence.
 FluxNet sends on any DM except one that would arrive or go out as a frame
 of a link it holds, and it holds such frames back until both links of a
 joined connection have ended.  That protects a connection while the node
-has it, and not a call that comes after.  The rule proposed here sends
-nothing on unless it was asked for, and a search has the searching node as
-its source, whereas a connection through the node has a user's address, so
-the two are seldom between the same pair of stations.  Its cost is that the
-node keeps something about a UI frame, which it does not do today.  If a node does search for a station while it has a call of
-its own to that station through us, the DM can still end that call.
+has it, and not a call that comes after.  packetd's rule sends nothing on
+unless it was asked for, and a search has the searching node as its source,
+whereas a connection through the node has a user's address, so the two are
+seldom between the same pair of stations.  Its cost is that the node has to
+remember each polled UI frame for a while.  If a node does search for a
+station while it has a call of its own to that station through us, the DM
+can still end that call.
 
 To send a search, a client has to ask for one, and nothing in the packet
 interface sends a polled UI frame and reports the DM that answers it.
@@ -1216,10 +1216,9 @@ Each stage leaves a node that behaves correctly toward its neighbors.
    announcing of learned destinations to other neighbors.  Stations on
    our own ports can then enter the network through us.
 5. Finding neighbors by the `FLXNET` frames, and the search.  The
-   finding of neighbors is built, as "Finding neighbors" has it.
-   Of the search, passing the answering DM back through the node comes
-   next, once the owner has approved the rule that "The search" proposes
-   for it, and sending a search waits for the request that "The search"
+   finding of neighbors is built, as "Finding neighbors" has it.  Of
+   the search, the passing on of searches and of the DMs that answer them
+   is built, and sending a search waits for the request that "The search"
    says the packet interface lacks.
 
 Compression is not offered at any stage.
@@ -1236,7 +1235,9 @@ said on the other has gone into it, the line that names a failed link
 included; and that when one link has ended the other does too.  It has a
 configuration for each of five faults that these have to find.  The choice
 of the way onward and the rewriting of the path are under no model and have
-worked examples and a property test.
+worked examples and a property test.  Which DMs the node sends on is under
+no model either, and has worked examples in
+`packetd/src/flexnet/tests/passing.rs`.
 
 Which frames the node takes is in the switch's model of a heard frame,
 `docs/packetd/formal/digipeat.tla`, beside the digipeater's rules and the
@@ -1387,3 +1388,6 @@ whatever its speed, and first when the ports start.  An announcement
 that came through a digipeater is not taken.  A neighbor is forgotten by
 a time of three minutes and not by a count of chances.  The search is
 left as "The search" says, and its older way is not built.
+
+On 2 January 2027 the owner approved the rule by which the node sends on a
+DM that answers a polled UI frame, as "The search" gives it.

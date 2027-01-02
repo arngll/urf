@@ -178,15 +178,35 @@ pub(crate) enum FromLink {
     StartedOver(StartedOver),
     Broadcast { via: Via<port::Num>, info: Bytes },
     Call(Box<Calling>),
-    Ui(Box<PassingUi>),
+    Passing(Box<PassingFrame>),
     ChannelClear(port::Num),
     User(Box<UserLink>),
 }
 
 #[derive(Debug)]
-pub(crate) struct PassingUi {
+pub(crate) struct PassingFrame {
+    pub(crate) heard_on: port::Num,
     pub(crate) passing: Passing,
-    pub(crate) frame: urf::ax25::codec::Ui,
+    pub(crate) frame: Unlinked,
+}
+
+#[derive(Debug)]
+pub(crate) enum Unlinked {
+    Ui(ax25::codec::Ui),
+    FinalDm(ax25::codec::Frame),
+}
+
+impl Unlinked {
+    fn read(frame: &ax25::codec::Addressed) -> Option<Self> {
+        match frame.unnumbered()? {
+            UnnumberedKind::Ui => frame.ui().map(Self::Ui),
+            UnnumberedKind::Dm => {
+                let dm = frame.clone().into_frame(Modulus::Mod8).ok()?;
+                dm.poll_final().then_some(Self::FinalDm(dm))
+            }
+            _ => None,
+        }
+    }
 }
 
 pub(crate) struct Calling {
@@ -1784,8 +1804,9 @@ impl Handle {
     }
 
     fn pass_to_flexnet(&self, heard: Heard, passing: Passing) {
-        if let Some(frame) = heard.frame.ui() {
-            self.tell_flexnet(FromLink::Ui(Box::new(PassingUi { passing, frame })));
+        if let Some(frame) = Unlinked::read(&heard.frame) {
+            let passing = PassingFrame { heard_on: heard.key.port, passing, frame };
+            self.tell_flexnet(FromLink::Passing(Box::new(passing)));
             return;
         }
         if is_xid_command(&heard.frame) {

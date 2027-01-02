@@ -777,7 +777,7 @@ impl served::Thread for Rose {
             Picked::Aborted(key, clear) => self.aborted(key, clear),
             Picked::Tap(FromLink::ChannelClear(port)) => self.cut_streams(Some(port)),
             Picked::Tap(FromLink::User(user)) => self.on_user(*user),
-            Picked::Tap(FromLink::Broadcast { .. } | FromLink::Call(_) | FromLink::Ui(_))
+            Picked::Tap(FromLink::Broadcast { .. } | FromLink::Call(_) | FromLink::Passing(_))
             | Picked::Nothing => {}
         }
         self.fire_timers();

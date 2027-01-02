@@ -748,7 +748,10 @@ impl served::Thread for Router {
             Picked::Tap(FromLink::Up(key, _)) => self.link_started_over(key.far_end()),
             Picked::Tap(FromLink::ChannelClear(port)) => self.cut_streams(Some(port)),
             Picked::Tap(
-                FromLink::StartedOver(_) | FromLink::Call(_) | FromLink::Ui(_) | FromLink::User(_),
+                FromLink::StartedOver(_)
+                | FromLink::Call(_)
+                | FromLink::Passing(_)
+                | FromLink::User(_),
             )
             | Picked::Nothing => {}
         }

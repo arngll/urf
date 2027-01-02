@@ -2,6 +2,7 @@
 
 pub mod discovery;
 pub mod peer;
+pub mod polls;
 pub mod routes;
 pub mod through;
 

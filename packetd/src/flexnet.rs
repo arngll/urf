@@ -7,12 +7,13 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use protocol::flexnet::discovery::{Discovery, Found, Sender};
 use protocol::flexnet::peer::{Caller, Effects, LinkRequest, News, Peer, Role, Tick};
+use protocol::flexnet::polls::{Poll, Polls};
 use protocol::flexnet::routes::{self, Table};
 use protocol::flexnet::through::{MAX_UI_INFO, Onward, Passing};
 use protocol::netrom::routing::Via;
 use tokio::sync::oneshot;
 use tracing::{debug, info};
-use urf::ax25::codec::Frame;
+use urf::ax25::codec::{Frame, Ui};
 use urf::ax25::wire::Path;
 use urf::flexnet::codec::{FLXNET, Message, Ticks};
 use urf::flexnet::{Addresses, Rules};
@@ -25,7 +26,9 @@ use crate::neighbor::{Links, NeighborLink, Polled};
 use crate::port;
 use crate::served::{self, Picked};
 use crate::session;
-use crate::switch::{self, Calling, CameUp, FromLink, LinkKey, Owner, PassingUi, Tapped};
+use crate::switch::{
+    self, Calling, CameUp, FromLink, LinkKey, Owner, PassingFrame, Tapped, Unlinked,
+};
 
 mod through;
 
@@ -148,6 +151,7 @@ pub(crate) struct Flexnet {
     links: Links<Link>,
     neighbors: Vec<Neighbor>,
     joined: Vec<Joined>,
+    polls: Polls<port::Num>,
     tap: crossbeam_channel::Receiver<FromLink>,
     commands: crossbeam_channel::Receiver<Command>,
     quiescing: served::Quiescing,
@@ -183,6 +187,7 @@ impl Flexnet {
             links: Links::new(Owner::Flexnet, node.addresses.lowest()),
             neighbors: configured,
             joined: Vec::new(),
+            polls: Polls::default(),
             tap,
             commands,
             quiescing: served::Quiescing::default(),
@@ -417,7 +422,7 @@ impl Flexnet {
                 }
             }
             FromLink::Call(call) => self.on_call(*call),
-            FromLink::Ui(ui) => self.on_ui(*ui),
+            FromLink::Passing(frame) => self.on_passing(*frame),
             FromLink::Broadcast { via, .. } => self.on_announcement(via),
             FromLink::StartedOver(_) | FromLink::ChannelClear(_) | FromLink::User(_) => {}
         }
@@ -502,18 +507,44 @@ impl Flexnet {
         ));
     }
 
-    fn on_ui(&self, PassingUi { passing, frame }: PassingUi) {
-        let (source, destination) = (*frame.path().src_id(), *frame.path().dst_id());
-        if frame.info().len() > MAX_UI_INFO {
-            debug!(%source, %destination, "FlexNet: dropped a UI frame that is too long to pass on");
-            return;
+    fn on_passing(&mut self, PassingFrame { heard_on, passing, frame }: PassingFrame) {
+        match frame {
+            Unlinked::Ui(ui) if ui.info().len() > MAX_UI_INFO => {
+                debug!(source = %ui.path().src_id(), destination = %ui.path().dst_id(),
+                    "FlexNet: dropped a UI frame that is too long to pass on");
+            }
+            Unlinked::Ui(ui) => self.on_ui(&passing, ui),
+            Unlinked::FinalDm(dm) => self.on_final_dm(heard_on, &passing, dm),
         }
-        let Some((port, onward)) = self.onward(&passing) else {
+    }
+
+    fn on_ui(&mut self, passing: &Passing, frame: Ui) {
+        let (source, destination) = (*frame.path().src_id(), *frame.path().dst_id());
+        let Some((port, onward)) = self.onward(passing) else {
             debug!(%source, %destination, "FlexNet: no way onward for a UI frame");
             return;
         };
+        if frame.poll_final().is_set() {
+            self.polls.remember(self.ticks(), Poll { source, destination, port });
+        }
         let route = switch::Route::along(onward.repeated, onward.ahead);
         self.switch.send_through(port, &route, frame.into());
+    }
+
+    fn on_final_dm(&mut self, heard_on: port::Num, passing: &Passing, dm: Frame) {
+        let (from, to) = (*dm.src_id(), *dm.dst_id());
+        let Some((port, onward)) = self.onward(passing) else {
+            debug!(%from, %to, "FlexNet: no way onward for a DM");
+            return;
+        };
+        let poll = Poll { source: to, destination: from, port: heard_on };
+        if !self.polls.take(self.ticks(), &poll) {
+            debug!(%from, %to, port = %heard_on,
+                "FlexNet: dropped a DM that answers no poll the node sent on");
+            return;
+        }
+        let route = switch::Route::along(onward.repeated, onward.ahead);
+        self.switch.send_through(port, &route, dm);
     }
 
     fn onward(&self, passing: &Passing) -> Option<(port::Num, Onward)> {
