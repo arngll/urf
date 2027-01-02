@@ -478,6 +478,33 @@ async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up()
     assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: false, tries: 4 }));
 }
 
+#[tokio::test]
+async fn two_messages_of_the_same_octets_to_a_station_need_an_ack_each() {
+    let mut station = station();
+    let mut acks = std::mem::replace(&mut station.acks, mpsc::unbounded_channel().1);
+    let client = station.registered().await;
+    let one = station.sends_arngll(&client, message(to_station("N7LEM")));
+    let another = station.sends_arngll(&client, message(to_station("N7LEM")));
+    let answered = async {
+        let (_, first) = acks.recv().await.unwrap();
+        let (_, second) = acks.recv().await.unwrap();
+        let sent: Vec<port::Leaving> = station.vhf.try_iter().collect();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].to_vec(), sent[1].to_vec());
+
+        hears_an_ack_of(&station, &sent[0]);
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(first.is_closed(), "the first is acknowledged");
+        assert!(!second.is_closed(), "the second still waits");
+        hears_an_ack_of(&station, &sent[1]);
+    };
+    let (one, another, ()) = tokio::join!(one, another, answered);
+    let acknowledged = Sent::Arngll(v1::arngll::Sent { acknowledged: true, tries: 1 });
+    assert_eq!([one.unwrap(), another.unwrap()], [acknowledged; 2]);
+}
+
 fn relayed_by(relay: &str, direction: Direction, asks: bool) -> FrameInfo {
     let relay = Some((ham(relay), direction));
     FrameInfo::data(ham("N7LEM"), ham("KZ2X"), relay).with_ack_requested(asks)

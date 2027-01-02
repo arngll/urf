@@ -14,7 +14,7 @@ fn from(call: &str) -> Ack {
 }
 
 #[test]
-fn an_ack_heard_reaches_whoever_awaited_it_on_that_port_once() {
+fn each_ack_heard_reaches_the_one_sender_that_has_awaited_it_longest_on_that_port() {
     let awaited = Awaited::default();
     let ack = from("N7LEM");
     let mut one = awaited.expect(port::num(1), ack);
@@ -22,10 +22,23 @@ fn an_ack_heard_reaches_whoever_awaited_it_on_that_port_once() {
     let mut other_port = awaited.expect(port::num(2), ack);
     awaited.heard(port::num(1), ack);
     assert_eq!(one.try_recv(), Ok(ack));
-    assert_eq!(another.try_recv(), Ok(ack));
-    assert!(other_port.try_recv().is_err(), "port 2 heard nothing");
+    assert!(another.try_recv().is_err(), "one ack is for one sender");
     awaited.heard(port::num(1), ack);
     assert!(one.try_recv().is_err(), "told once");
+    assert_eq!(another.try_recv(), Ok(ack));
+    assert!(other_port.try_recv().is_err(), "port 2 heard nothing");
+}
+
+#[test]
+fn an_ack_passes_over_a_sender_that_gave_up() {
+    let awaited = Awaited::default();
+    let ack = from("N7LEM");
+    let gone = awaited.expect(port::num(1), ack);
+    let mut waiting = awaited.expect(port::num(1), ack);
+    drop(gone);
+    awaited.heard(port::num(1), ack);
+    assert_eq!(waiting.try_recv(), Ok(ack));
+    assert!(awaited.is_empty());
 }
 
 #[test]
