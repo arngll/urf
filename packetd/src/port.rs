@@ -172,6 +172,21 @@ impl Waits {
             Self::AsLongAsItTakes | Self::SentOnUntil(_) | Self::HelloUntil { .. } => None,
         }
     }
+
+    pub(crate) fn left_at(&self, now: Instant) -> Option<Duration> {
+        match self {
+            Self::AsLongAsItTakes => None,
+            Self::SentOnUntil(until) | Self::HelloUntil { until, .. } => {
+                Some(until.saturating_duration_since(now))
+            }
+        }
+    }
+
+    pub(crate) fn tell_went_out(&self) {
+        if let Self::HelloUntil { went_out, .. } = self {
+            went_out.tell();
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

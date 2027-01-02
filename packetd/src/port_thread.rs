@@ -20,7 +20,7 @@ use urf::arngll::link::Framing;
 use crate::busy;
 use crate::dama::{self, Departure, Sending};
 use crate::modem_adapter::{PortHandle, TransmitRequest};
-use crate::port::{Leaving, Mac, Num, Waits};
+use crate::port::{Leaving, Mac, Num};
 use crate::switch;
 
 /// Port-side connection to the switch: the shared routing table and
@@ -233,17 +233,13 @@ impl Port {
         self.switch.transmitted((self.port_id, &self.mac), &leaving);
         let Leaving { frame, modulus: _, mode, link, waits } = leaving;
         let (modulation, framing) = crate::link_mode::asked(mode);
-        let went_out = match waits {
-            Waits::HelloUntil { went_out, .. } => Some(went_out),
-            Waits::AsLongAsItTakes | Waits::SentOnUntil(_) => None,
-        };
         place.send(TransmitRequest {
             modulation,
             framing,
             payload: frame,
             skip_persistence,
             link,
-            went_out,
+            waits,
         });
     }
 }

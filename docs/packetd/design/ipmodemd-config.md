@@ -415,6 +415,17 @@ to, whether it is still being made or is up, so a call to such a station
 fails at once with the reason "no route".  No other refusal ends a link:
 a TCP peer that is not connected may be back before the next retry.
 
+A frame for a UDP peer is sent at once.  A frame for a TCP peer is queued
+until the connection has taken the frames before it, which a peer that
+reads slowly can delay.  packetd may say how long a frame may wait
+(`longest_wait_ns` in `TransmitRequest`), and ipmodemd then drops the
+frame if its turn has not come by the end of that time.  It answers such a
+frame once it has written or dropped it, and with `too_late` in the second
+case.  Any other frame for a TCP peer is answered when it is queued.  A
+frame for several peers is accepted if one of them has taken it.
+What the connection itself still holds after ipmodemd has written the
+frame is out of its reach.
+
 An ARNGLL frame for a station that has not been heard is refused in the
 same way: `no route names ARNGLL station KA5D and it has not been
 heard`, with `no_route`.  So is an acknowledgment that answers no frame

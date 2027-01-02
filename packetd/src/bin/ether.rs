@@ -53,7 +53,7 @@ use listen::{Connection, Listen, connection_of};
 use packetd::fault::Impairments;
 use packetd::modems::{
     self, CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, no_channel, refused,
-    unknown_channel,
+    too_late, unknown_channel,
 };
 use urf::listen;
 
@@ -374,6 +374,9 @@ impl Ether {
         let Ok(channel) = self.channel(&request.channel) else {
             return refused(unknown_channel(&request.channel));
         };
+        if request.longest_wait_ns == Some(0) {
+            return too_late();
+        }
         // The air took it either way; what it does with it is below.
         let accepted = accepted();
         let nth = channel.transmitted.fetch_add(1, Ordering::Relaxed);

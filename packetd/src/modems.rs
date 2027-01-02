@@ -46,12 +46,17 @@ pub fn every_channel<T: Clone + Send + 'static>(
 
 /// The answer to a transmit the modem took.
 pub fn accepted() -> modem::TransmitResponse {
-    modem::TransmitResponse { accepted: true, error: String::new(), no_route: false }
+    modem::TransmitResponse { accepted: true, ..Default::default() }
 }
 
 /// The answer to a transmit the modem would not take, and why.
 pub fn refused(error: String) -> modem::TransmitResponse {
-    modem::TransmitResponse { accepted: false, error, no_route: false }
+    modem::TransmitResponse { error, ..Default::default() }
+}
+
+pub fn too_late() -> modem::TransmitResponse {
+    let error = "the frame was not sent before its deadline".to_owned();
+    modem::TransmitResponse { too_late: true, ..refused(error) }
 }
 
 /// A carrier-detect event for `channel` saying `up`.  What a real

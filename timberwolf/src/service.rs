@@ -7,6 +7,7 @@ use crate::tx::{TxRequest, TxResult};
 
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures::TryStreamExt;
 use modem_api::modem_server::Modem;
@@ -52,7 +53,7 @@ impl ModemService {
     ) -> Answers {
         let channels = Arc::clone(&self.channels);
         let answers = requests
-            .map_ok(move |request| answer(queue(&channels, request)))
+            .map_ok(move |request| answer(queue(&channels, request, Instant::now())))
             .try_buffered(QUEUED_PER_STREAM);
         Box::pin(answers)
     }
@@ -61,6 +62,7 @@ impl ModemService {
 fn queue(
     channels: &ChannelMap,
     request: modem_api::TransmitRequest,
+    taken_at: Instant,
 ) -> Result<oneshot::Receiver<TxResult>, String> {
     let handle = channels
         .get(&request.channel)
@@ -91,6 +93,7 @@ fn queue(
             framing,
             modulation,
             skip_persistence: request.skip_persistence,
+            deadline: request.longest_wait_ns.map(|wait| taken_at + Duration::from_nanos(wait)),
             reply,
         })
         .map_err(|_| "channel processing thread not running")?;
@@ -107,12 +110,13 @@ async fn answer(
         Err(refusal) => TxResult::Error(refusal),
     };
     Ok(match result {
-        TxResult::Accepted => {
-            modem_api::TransmitResponse { accepted: true, error: String::new(), no_route: false }
-        }
-        TxResult::Error(error) => {
-            modem_api::TransmitResponse { accepted: false, error, no_route: false }
-        }
+        TxResult::Accepted => modem_api::TransmitResponse { accepted: true, ..Default::default() },
+        TxResult::TooLate => modem_api::TransmitResponse {
+            error: "the channel was not clear before the frame's deadline".into(),
+            too_late: true,
+            ..Default::default()
+        },
+        TxResult::Error(error) => modem_api::TransmitResponse { error, ..Default::default() },
     })
 }
 

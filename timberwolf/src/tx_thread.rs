@@ -178,7 +178,12 @@ pub struct Transmitter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Turn {
     Key,
+    TooLate,
     Stopped,
+}
+
+fn has_passed(deadline: Option<Instant>, now: Instant) -> bool {
+    deadline.is_some_and(|deadline| now >= deadline)
 }
 
 impl Transmitter {
@@ -221,10 +226,21 @@ impl Transmitter {
         }
     }
 
-    fn wait_for_clear_channel(&mut self, channel_id: &str, persistence: Persistence) -> Turn {
+    fn wait_for_clear_channel(
+        &mut self,
+        channel_id: &str,
+        persistence: Persistence,
+        deadline: Option<Instant>,
+    ) -> Turn {
         let started = self.clock.now();
         let mut reported = false;
-        while self.slot(persistence) == Slot::Defer {
+        loop {
+            if has_passed(deadline, self.clock.now()) {
+                return Turn::TooLate;
+            }
+            if self.slot(persistence) == Slot::Key {
+                break;
+            }
             self.clock.sleep(self.access.slot_time.duration());
             if self.is_out_of_time() {
                 return Turn::Stopped;
@@ -436,8 +452,16 @@ impl<'a> Burst<'a> {
 
     /// Adds queued requests to the burst until one does not belong in it,
     /// and returns that one.
-    fn gather(&mut self, rx: &std::sync::mpsc::Receiver<TxRequest>) -> Option<TxRequest> {
+    fn gather(
+        &mut self,
+        rx: &std::sync::mpsc::Receiver<TxRequest>,
+        now: Instant,
+    ) -> Option<TxRequest> {
         while let Ok(request) = rx.try_recv() {
+            if has_passed(request.deadline, now) {
+                let _ = request.reply.send(TxResult::TooLate);
+                continue;
+            }
             if let Some(next) = self.take(request) {
                 return Some(next);
             }
@@ -535,6 +559,7 @@ pub fn run_tx(
     while !transmitter.is_out_of_time()
         && let Some(request) = next.take().or_else(|| next_request(rx, &transmitter.stop))
     {
+        let deadline = request.deadline;
         let Some(mut burst) = Burst::begin(request, channel, &mut encoders) else {
             continue;
         };
@@ -543,15 +568,22 @@ pub fn run_tx(
         } else {
             transmitter.access.persistence
         };
-        if transmitter.wait_for_clear_channel(&channel.channel_id, persistence) == Turn::Stopped {
-            let error = "timberwolf stopped before the channel was clear";
-            burst.answer(&TxResult::Error(error.into()));
-            break;
+        match transmitter.wait_for_clear_channel(&channel.channel_id, persistence, deadline) {
+            Turn::Key => {}
+            Turn::TooLate => {
+                burst.answer(&TxResult::TooLate);
+                continue;
+            }
+            Turn::Stopped => {
+                let error = "timberwolf stopped before the channel was clear";
+                burst.answer(&TxResult::Error(error.into()));
+                break;
+            }
         }
         let result = transmitter.transmit(&channel.channel_id, |keyed| {
             burst.send_preamble(keyed)?;
             while next.is_none() {
-                next = burst.gather(rx);
+                next = burst.gather(rx, keyed.clock.now());
                 if !burst.has_unsent_frames() {
                     break;
                 }

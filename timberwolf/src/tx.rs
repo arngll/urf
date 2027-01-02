@@ -4,6 +4,8 @@
 //! channel, which uses the encoder for the requested modulation.  The
 //! modulation must be one of those configured on the channel.
 
+use std::time::Instant;
+
 use bytes::Bytes;
 
 use crate::config::{Framing, Modulation};
@@ -18,6 +20,7 @@ pub struct TxRequest {
     /// Which modulation to use (must be in the channel's configured set).
     pub modulation: Modulation,
     pub skip_persistence: bool,
+    pub deadline: Option<Instant>,
     /// Channel for the result, which the gRPC service returns to the
     /// client.
     pub reply: tokio::sync::oneshot::Sender<TxResult>,
@@ -27,5 +30,6 @@ pub struct TxRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TxResult {
     Accepted,
+    TooLate,
     Error(String),
 }

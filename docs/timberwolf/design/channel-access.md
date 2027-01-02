@@ -152,6 +152,24 @@ its draw, and goes out in the same burst if it has the same modulation and
 framing.  An unmarked frame that joins a burst whose first frame is marked
 goes out with it.
 
+A client may also say how long a frame may wait for a clear channel
+(`longest_wait_ns` in `TransmitRequest`).  This is for a frame that does harm
+when it arrives late, such as one that packetd's switch sends on (see "The
+spanning tree" in
+[packet-switch](/docs/packetd/design/packet-switch.md)).  The client and
+timberwolf do not share a clock, so the client gives a length of time, and
+timberwolf sets the frame's deadline by counting it from when it takes the
+request.  Before each slot in which it could key, the TX thread compares the
+deadline of the burst's first frame with its clock.  If the deadline has
+come, it drops the frame without keying, answers it with `too_late` in
+`TransmitResponse`, and goes on to the next frame in the queue.  A frame that
+would join a burst is dropped in the same way if its deadline came while it
+was in the queue.  Once the radio is keyed, the first frame is sent to its
+end, and so is a frame that has joined the burst, because the channel was
+clear in time for both.  A frame that waits behind others is dropped and
+answered only when its turn comes.  A frame for which the client gives no
+time waits without a limit.
+
 timberwolf reads no more of a stream while 256 of its frames are unanswered
 (`QUEUED_PER_STREAM` in `timberwolf/src/service.rs`), so that a client that
 never stops sending cannot fill timberwolf's memory.  When a stream ends
@@ -296,12 +314,12 @@ receiver's ambient level has been measured (see "`DcdTracker`" in
 nothing before it has listened.  The model starts with a clear channel, which
 allows a station to key earlier than timberwolf does.
 
-A frame waits for as long as carrier detect is busy.  A receiver whose
-squelch opens on noise, or a card with a noisy input, can therefore keep a
-station from transmitting with nothing on the air to explain it.  When a frame has
-waited a minute (`LONG_WAIT`) and carrier detect is busy, the TX thread
-logs a warning with the channel, and logs again when the channel clears.
-Each wait is reported once.
+A frame without a deadline waits for as long as carrier detect is busy.  A
+receiver whose squelch opens on noise, or a card with a noisy input, can
+therefore keep a station from transmitting with nothing on the air to
+explain it.  When a frame has waited a minute (`LONG_WAIT`) and carrier
+detect is busy, the TX thread logs a warning with the channel, and logs
+again when the channel clears.  Each wait is reported once.
 
 After a transmission the TX thread waits one slot before it contends again,
 which is the phase `rxstart` of the model.  Carrier detect was muted while
@@ -634,6 +652,7 @@ is full-duplex, which transmits without regard to carrier detect anyway.
   station key where the model does not, but the frames still queued when
   timberwolf gives the card up are not sent.
 * The request to stop, after which not every queued frame is sent.
+* A frame's deadline, after which that frame is not sent.
 * The key timer.  In the model the TX thread always takes the step
   LimitReached when it is due, and the key timer exists for the case in which
   the thread does not.

@@ -8,17 +8,17 @@
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use urf::packet::link::{Mode, Occupancy};
 use urf::retry::Backoff;
 
 use crossbeam_channel::Sender;
 use tokio_stream::wrappers::ReceiverStream;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::busy::Report;
-use crate::port::{NoRoute, WentOut};
+use crate::port::{NoRoute, Waits};
 
 /// Channel capacity for per-port frame queues.
 const CHANNEL_CAPACITY: usize = 64;
@@ -72,7 +72,24 @@ pub(crate) struct TransmitRequest {
     pub(crate) payload: bytes::Bytes,
     pub(crate) skip_persistence: bool,
     pub(crate) link: Option<Sender<NoRoute>>,
-    pub(crate) went_out: Option<WentOut>,
+    pub(crate) waits: Waits,
+}
+
+impl TransmitRequest {
+    fn on_channel(self, channel: &str, now: Instant) -> (modem_api::TransmitRequest, Unanswered) {
+        let Self { modulation, framing, payload, skip_persistence, link, waits } = self;
+        let longest_wait_ns =
+            waits.left_at(now).map(|left| u64::try_from(left.as_nanos()).unwrap_or(u64::MAX));
+        let request = modem_api::TransmitRequest {
+            channel: channel.to_owned(),
+            modulation: modulation as i32,
+            framing: framing as i32,
+            payload,
+            skip_persistence,
+            longest_wait_ns,
+        };
+        (request, Unanswered { link, waits })
+    }
 }
 
 /// Handle to the running modem adapter.
@@ -450,7 +467,17 @@ const MAX_UNANSWERED: usize = 64;
 
 struct Unanswered {
     link: Option<Sender<NoRoute>>,
-    went_out: Option<WentOut>,
+    waits: Waits,
+}
+
+fn dropped_for(answer: &modem_api::TransmitResponse) -> Option<&'static str> {
+    if answer.accepted {
+        None
+    } else if answer.too_late {
+        Some("modem_too_late")
+    } else {
+        Some("transmit_rejected")
+    }
 }
 
 struct TransmitStream<'a> {
@@ -518,19 +545,11 @@ impl<'a> TransmitStream<'a> {
     }
 
     fn hand_over(&mut self, request: TransmitRequest) {
-        let TransmitRequest { modulation, framing, payload, skip_persistence, link, went_out } =
-            request;
-        let request = modem_api::TransmitRequest {
-            channel: self.channel.to_owned(),
-            modulation: modulation as i32,
-            framing: framing as i32,
-            payload,
-            skip_persistence,
-        };
+        let (request, unanswered) = request.on_channel(self.channel, Instant::now());
         if self.unanswered.is_empty() {
             self.is_sending(true);
         }
-        self.unanswered.push_back(Unanswered { link, went_out });
+        self.unanswered.push_back(unanswered);
         if let Some(frames) = &self.frames {
             let _ = frames.try_send(request);
         }
@@ -541,15 +560,19 @@ impl<'a> TransmitStream<'a> {
         if self.unanswered.is_empty() {
             self.is_sending(false);
         }
-        let Some(Unanswered { link, went_out }) = answers else {
+        let Some(Unanswered { link, waits }) = answers else {
             return;
         };
-        if let Some(went_out) = went_out.filter(|_| result.accepted) {
-            went_out.tell();
+        if result.accepted {
+            waits.tell_went_out();
         }
-        if !result.accepted {
-            crate::metrics::record_frame_dropped("transmit_rejected");
-            warn!(channel = %self.channel, error = result.error, "transmit rejected by modem");
+        if let Some(reason) = dropped_for(result) {
+            crate::metrics::record_frame_dropped(reason);
+            if result.too_late {
+                debug!(channel = %self.channel, reason, "frame dropped by the modem: it waited too long to go out");
+            } else {
+                warn!(channel = %self.channel, error = result.error, "transmit rejected by modem");
+            }
         }
         if let Some(link) = link.filter(|_| result.no_route) {
             let _ = link.try_send(NoRoute);

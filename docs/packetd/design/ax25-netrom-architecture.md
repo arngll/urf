@@ -4451,10 +4451,26 @@ the table, and for each modem:
 
 The modem answers each frame when it has sent or refused it, in the
 order of the frames.  timberwolf answers all the frames of a
-transmission once it has unkeyed.  `ipmodemd` answers a frame when it has
-sent the datagram or has found that it has no address to send it to, and
-`ether` as soon as it takes the frame, since its carrier is up while the
-frame is on the air.  A refusal is logged.
+transmission once it has unkeyed.  `ipmodemd` answers a frame when it
+has sent the datagram, has queued the frame for a TCP peer or has found
+that it has no address to send it to, and `ether` as soon as it takes
+the frame, since its carrier is up while the frame is on the air.  A
+refusal is logged.
+
+A request may say how long the frame may still wait to be sent
+(`longest_wait_ns` in `TransmitRequest`), which the modem counts from when
+it takes the request.  packetd gives one to the frames that its switch
+sends on and to hellos when the spanning tree is on
+([packet-switch.md](packet-switch.md)).  The adapter works it out when it
+hands the frame over, from the time by which the frame has to go, so that
+the time spent opening a stream counts too.  A modem drops a frame that it
+has not begun to send by then and answers `too_late`.  packetd counts that
+frame for `modem_too_late` and not for `transmit_rejected`.  timberwolf
+drops the frame when the channel has not cleared
+([channel-access.md](/docs/timberwolf/design/channel-access.md)), and
+`ipmodemd` when it is still queued for a TCP peer
+([ipmodemd-config.md](ipmodemd-config.md)).  `ether` holds no frame back,
+so it drops only one that may not wait at all.
 
 A refusal also says whether the modem has a route to the frame's next
 station (`no_route` in `TransmitResponse`).  Most refusals say nothing of
@@ -7253,7 +7269,8 @@ a DAMA master (see DAMA slave, below).
    A frame on its way to a port's thread says how long it may wait there
    (`port::Waits`).  The thread drops one that has waited too long when it
    would give it to the modem, and counts it for `switched_too_late`, or
-   for `hello_too_late` when it is a hello.  A hello also carries a flag,
+   for `hello_too_late` when it is a hello.  The modem adapter gives the
+   modem what is left of the time.  A hello also carries a flag,
    `port::WentOut`, which the modem adapter sets when the modem answers
    that it sent the frame, and which the tree reads when the hello time
    ends.

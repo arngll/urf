@@ -49,10 +49,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use clap::Parser;
-use tokio::io::AsyncWriteExt;
+use futures_util::TryStreamExt;
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::mpsc::error::TrySendError;
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_stream::{Stream, StreamExt};
@@ -66,7 +67,7 @@ use urf_protocol::ax25::Pid;
 pub use modem_api as modem;
 
 use packetd::modems::{
-    self, CHANNEL_DEPTH, accepted, carrier_event, every_channel, no_channel, refused,
+    self, CHANNEL_DEPTH, accepted, carrier_event, every_channel, no_channel, refused, too_late,
     unknown_channel,
 };
 use urf::port_file::Listeners;
@@ -269,7 +270,7 @@ enum Peer {
     /// The stream task writes what is put here while it holds a
     /// connection.  The outbox is closed while it holds none.
     Tcp {
-        outbox: watch::Receiver<mpsc::Sender<Vec<u8>>>,
+        outbox: watch::Receiver<mpsc::Sender<Outgoing>>,
         framing: Framing,
     },
 }
@@ -321,6 +322,70 @@ impl Peer {
             Self::Tcp { .. } => None,
         }
     }
+}
+
+struct Outgoing {
+    octets: Vec<u8>,
+    waits: Waits,
+}
+
+enum Waits {
+    AsLongAsItTakes,
+    Until { deadline: Instant, outcome: oneshot::Sender<Outcome> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Written,
+    TooLate,
+}
+
+enum Taken {
+    Sent,
+    ToBeWritten(Vec<oneshot::Receiver<Outcome>>),
+}
+
+impl Outgoing {
+    fn new(octets: Vec<u8>, deadline: Option<Instant>) -> (Self, Taken) {
+        let Some(deadline) = deadline else {
+            return (Self { octets, waits: Waits::AsLongAsItTakes }, Taken::Sent);
+        };
+        let (outcome, told) = oneshot::channel();
+        let waits = Waits::Until { deadline, outcome };
+        (Self { octets, waits }, Taken::ToBeWritten(vec![told]))
+    }
+
+    async fn write_to(self, stream: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {
+        match self.waits {
+            Waits::AsLongAsItTakes => stream.write_all(&self.octets).await,
+            Waits::Until { deadline, outcome } if Instant::now() >= deadline => {
+                let _ = outcome.send(Outcome::TooLate);
+                Ok(())
+            }
+            Waits::Until { outcome, .. } => {
+                stream.write_all(&self.octets).await?;
+                let _ = outcome.send(Outcome::Written);
+                Ok(())
+            }
+        }
+    }
+}
+
+async fn answer(taken: Result<Taken, modem::TransmitResponse>) -> modem::TransmitResponse {
+    let outcomes = match taken {
+        Ok(Taken::Sent) => return accepted(),
+        Ok(Taken::ToBeWritten(outcomes)) => outcomes,
+        Err(refusal) => return refusal,
+    };
+    let mut answer = refused("the TCP connection ended before the frame was written".to_owned());
+    for outcome in outcomes {
+        match outcome.await {
+            Ok(Outcome::Written) => return accepted(),
+            Ok(Outcome::TooLate) => answer = too_late(),
+            Err(_) => {}
+        }
+    }
+    answer
 }
 
 /// A channel: the peers on it, and what has been received on it.
@@ -577,19 +642,27 @@ impl Ipmodemd {
         self.udp[socket].send_to(&datagram, to).await.map_err(|e| e.to_string())
     }
 
-    async fn send_to_peer(&self, peer: &Peer, frame: &[u8]) -> Result<(), String> {
+    async fn send_to_peer(
+        &self,
+        peer: &Peer,
+        frame: &[u8],
+        deadline: Option<Instant>,
+    ) -> Result<Taken, String> {
         match peer {
             Peer::Udp { socket, address } => {
                 let address = (*address.borrow()).ok_or("the peer's address is not known")?;
-                self.send_udp(*socket, address, frame).await
+                self.send_udp(*socket, address, frame).await?;
+                Ok(Taken::Sent)
             }
             Peer::Tcp { outbox, framing } => {
                 let framed = self.framed(*framing, frame)?;
-                let bytes = framing.on_stream(&framed).map_err(|e| e.to_string())?;
-                outbox.borrow().try_send(bytes).map_err(|e| match e {
+                let octets = framing.on_stream(&framed).map_err(|e| e.to_string())?;
+                let (outgoing, taken) = Outgoing::new(octets, deadline);
+                outbox.borrow().try_send(outgoing).map_err(|e| match e {
                     TrySendError::Closed(_) => "the TCP peer is not connected".to_owned(),
                     TrySendError::Full(_) => "the TCP peer is not keeping up".to_owned(),
-                })
+                })?;
+                Ok(taken)
             }
         }
     }
@@ -599,9 +672,11 @@ impl Ipmodemd {
         channel: &Channel,
         addresses: Vec<Address>,
         frame: &[u8],
-    ) -> Result<(), String> {
+        deadline: Option<Instant>,
+    ) -> Result<Taken, String> {
         let mut sent_to = Vec::new();
-        let mut taken = false;
+        let mut sent_at_once = false;
+        let mut to_be_written = Vec::new();
         let mut refusal = None;
         for address in addresses {
             if let Some(at) = channel.udp_address(address) {
@@ -610,12 +685,17 @@ impl Ipmodemd {
                 }
                 sent_to.push(at);
             }
-            let sent = match address {
-                Address::Peer(peer) => self.send_to_peer(&channel.peers[peer], frame).await,
-                Address::Stranger { socket, at } => self.send_udp(socket, at, frame).await,
+            let taken = match address {
+                Address::Peer(peer) => {
+                    self.send_to_peer(&channel.peers[peer], frame, deadline).await
+                }
+                Address::Stranger { socket, at } => {
+                    self.send_udp(socket, at, frame).await.map(|()| Taken::Sent)
+                }
             };
-            match sent {
-                Ok(()) => taken = true,
+            match taken {
+                Ok(Taken::Sent) => sent_at_once = true,
+                Ok(Taken::ToBeWritten(outcomes)) => to_be_written.extend(outcomes),
                 Err(error) => {
                     let channel = &channel.reception.channel;
                     tracing::debug!(%channel, %error, "a peer was not sent a frame");
@@ -623,30 +703,37 @@ impl Ipmodemd {
                 }
             }
         }
-        if taken {
-            return Ok(());
+        if sent_at_once {
+            return Ok(Taken::Sent);
+        }
+        if !to_be_written.is_empty() {
+            return Ok(Taken::ToBeWritten(to_be_written));
         }
         Err(refusal.unwrap_or_else(|| "the channel has no address to send to".to_owned()))
     }
 
-    async fn transmit_frame(&self, request: modem::TransmitRequest) -> modem::TransmitResponse {
+    async fn transmit_frame(
+        &self,
+        request: modem::TransmitRequest,
+    ) -> Result<Taken, modem::TransmitResponse> {
         let Some(channel) = self.channels.get(&request.channel) else {
-            return refused(unknown_channel(&request.channel));
+            return Err(refused(unknown_channel(&request.channel)));
         };
+        if request.longest_wait_ns == Some(0) {
+            return Err(too_late());
+        }
         let frame = &request.payload;
-        let now = Instant::now().into_std();
-        let found = channel.reception.stations().addresses_for(frame, now);
+        let now = Instant::now();
+        let deadline = request.longest_wait_ns.map(|wait| now + Duration::from_nanos(wait));
+        let found = channel.reception.stations().addresses_for(frame, now.into_std());
         let addresses = match found {
             Ok(addresses) => addresses,
             Err(why) => {
                 let no_route = matches!(why, NotSent::Unknown(_) | NotSent::Unasked(_));
-                return modem::TransmitResponse { no_route, ..refused(why.to_string()) };
+                return Err(modem::TransmitResponse { no_route, ..refused(why.to_string()) });
             }
         };
-        match self.send_to_each(channel, addresses, frame).await {
-            Ok(()) => accepted(),
-            Err(error) => refused(error),
-        }
+        self.send_to_each(channel, addresses, frame, deadline).await.map_err(refused)
     }
 }
 
@@ -671,7 +758,7 @@ fn heard_at_a_shared_address(peers: &[(&Channel, usize)], from: SocketAddr, fram
 async fn stream(
     mut connecting: Connecting,
     framing: Framing,
-    current: watch::Sender<mpsc::Sender<Vec<u8>>>,
+    current: watch::Sender<mpsc::Sender<Outgoing>>,
     reception: Arc<Reception>,
     peer: usize,
 ) {
@@ -715,7 +802,7 @@ async fn stream(
 async fn serve(
     stream: TcpStream,
     framing: Framing,
-    mut pending: mpsc::Receiver<Vec<u8>>,
+    mut pending: mpsc::Receiver<Outgoing>,
     reception: &Reception,
     peer: usize,
 ) {
@@ -732,8 +819,8 @@ async fn serve(
                 }
                 None => return,
             },
-            Some(bytes) = pending.recv() => {
-                if let Err(e) = writer.write_all(&bytes).await {
+            Some(outgoing) = pending.recv() => {
+                if let Err(e) = outgoing.write_to(&mut writer).await {
                     tracing::info!(channel = %name, error = %e, "cannot write to the stream");
                     return;
                 }
@@ -767,10 +854,14 @@ impl Modem for Service {
         request: Request<Streaming<modem::TransmitRequest>>,
     ) -> Result<Response<Self::TransmitStream>, Status> {
         let ipmodemd = Arc::clone(&self.0);
-        let results = request.into_inner().then(move |request| {
-            let ipmodemd = Arc::clone(&ipmodemd);
-            async move { Ok(ipmodemd.transmit_frame(request?).await) }
-        });
+        let results = request
+            .into_inner()
+            .then(move |request| {
+                let ipmodemd = Arc::clone(&ipmodemd);
+                async move { Ok(ipmodemd.transmit_frame(request?).await) }
+            })
+            .map_ok(|taken| async { Ok(answer(taken).await) })
+            .try_buffered(CHANNEL_DEPTH);
         Ok(Response::new(Box::pin(results)))
     }
 

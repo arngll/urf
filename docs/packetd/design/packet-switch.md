@@ -593,10 +593,25 @@ is gone.
 
 How long a frame is held.  The third term of the wait is a promise the
 switch has to keep: it drops, and counts, a frame that has waited for a
-channel longer than that many hello times.  packetd keeps it for as long
-as the frame is its own to hold, which is until it gives the frame to
-the port's modem.  The modem then waits for a clear channel without a
-limit, and packetd cannot take the frame back (open point 4).
+channel longer than that many hello times.  The frame waits in two
+places, first in packetd and then in the port's modem, and one limit
+covers both.  packetd drops a frame whose time has passed before the
+modem has it.  When packetd gives the frame to the modem, it says how much
+of the time is left (`longest_wait_ns` in `TransmitRequest`), and the modem
+drops the frame if it has not begun to send it by then.  What is handed
+over is a length of time and not a time of day, because the two are
+separate processes and neither can read the other's clock.  A hello is
+held to its own limit, the moment the next one is due, in the same way.
+Every other frame is handed over without a limit.
+
+The modem counts from when it takes the request, so the time that the
+request spends between the two processes is not counted.  A frame whose
+transmission has begun is sent to its end.
+
+The modem answers that it dropped a frame for this reason (`too_late` in
+`TransmitResponse`), and packetd counts the frame for `modem_too_late`,
+beside `switched_too_late` and `hello_too_late`, its reasons for the frames
+that it dropped itself.
 
 The numbers.  The rules above leave four numbers to choose.  They are
 fixed in the code and are not keys.  Two hellos in a row may be lost,
@@ -629,15 +644,15 @@ one more wait at the latest, and a station that sends anything is found
 at once.
 
 A hello that does not go out.  A port's hello may not go out: the modem
-refuses it, or the channel is busy until the next hello is due, and the
-old one is then dropped.  To the other switches that is a hello lost.  A
-port that has not said its hello for three hello times in a row, which
-is as many as make the others forget it, starts its wait over as a port
-that has just come up does, and goes on starting over for as long as its
-hellos do not go out.  So a port that cannot say hellos never sends
-frames on, and a switch that hears the others and is not heard does not
-close a loop.  The model has every running switch say every hello; this
-rule holds the code to that.
+refuses it, or the channel is busy until the next hello is due, and
+packetd or the modem then drops the old one.  To the other switches that
+is a hello lost.  A port that has not said its hello for three hello
+times in a row, which is as many as make the others forget it, starts
+its wait over as a port that has just come up does, and goes on starting
+over for as long as its hellos do not go out.  So a port that cannot say
+hellos never sends frames on, and a switch that hears the others and is
+not heard does not close a loop.  The model has every running switch say
+every hello; this rule holds the code to that.
 
 A hello has gone out when the port's modem answers that it sent it, and
 one that is answered after the next is due counts as not said.  When a
@@ -848,6 +863,3 @@ fourth station comes back the same way.
 3. The model counts the hellos that may be lost in all, where the rules
    speak of hellos lost in a row, and its runs use a silence of two
    hello times where the code uses three.
-4. The modem interface has no limit on how long the modem may hold a
-   frame while it waits for a clear channel, so a frame can go out later
-   than the wait allows for.
