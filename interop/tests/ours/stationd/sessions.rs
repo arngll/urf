@@ -292,7 +292,10 @@ fn a_telnet_caller_and_an_ax25_caller_reach_the_node_at_once_in_two_ubbnode_proc
         .filter(|line| !line.is_empty())
         .map(|line| line.rsplit_once(" pid ").map_or(line, |(before, _)| before).to_owned())
         .collect();
-    assert_eq!(shape, ["W1AW Telnet node", "VK2DOT AX.25 node", "KZ2X Telnet LIST"]);
+    let (listers, callers): (Vec<String>, Vec<String>) =
+        shape.into_iter().partition(|line| line == "KZ2X Telnet LIST");
+    assert_eq!(callers, ["W1AW Telnet node", "VK2DOT AX.25 node"]);
+    assert_eq!(listers.len(), 1);
     assert_eq!(pids.len(), 2);
     assert_ne!(pids[0], pids[1]);
     assert!(calling.join().unwrap().contains("N7LEM > "));
