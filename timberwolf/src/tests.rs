@@ -104,6 +104,51 @@ fn psk_on_a_carrier_opens_a_mono_output_and_input() {
     assert_eq!(opened, both_opened_as(Channels::Mono));
 }
 
+struct MutedCard;
+
+impl AudioBackend for MutedCard {
+    fn check_recording(&self) -> Result<(), BackendError> {
+        Err(BackendError::RecordingMuted)
+    }
+
+    fn open_input(&self, _: &str, _: &StreamConfig) -> Result<Box<dyn AudioInput>, BackendError> {
+        panic!("a muted card was opened for recording");
+    }
+
+    fn open_output(&self, _: &str, _: &StreamConfig) -> Result<Box<dyn AudioOutput>, BackendError> {
+        panic!("a card whose recording is muted was opened for playing");
+    }
+
+    fn list_devices(&self) -> Vec<DeviceInfo> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn a_channel_opens_no_card_while_recording_is_muted_and_says_which_setting_to_change() {
+    let config = DaemonConfig::parse(
+        r#"
+        server {
+            listen {
+                unix "/run/timberwolf/modem.sock"
+            }
+        }
+        channel "2m" {
+            device "default"
+            sample_rate 48000
+            modulation { afsk1200 }
+            framing "hdlc"
+        }
+        "#,
+    )
+    .unwrap();
+    assert_eq!(
+        open_audio(&MutedCard, &config.channels[0]).err().unwrap().to_string(),
+        "channel '2m': recording is muted on this system, so the channel would always seem \
+         clear; set kern.audio.record=1 in /etc/sysctl.conf"
+    );
+}
+
 fn server_with_missing_certificates(client_ca: Option<&str>) -> config::ServerConfig {
     config::ServerConfig {
         listen: vec![tcp(), unix()],
