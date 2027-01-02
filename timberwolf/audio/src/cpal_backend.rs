@@ -23,18 +23,23 @@ use crate::backend::{
     AudioBackend, AudioInput, AudioOutput, BackendError, DeviceInfo, StreamConfig,
 };
 
+#[cfg(target_os = "openbsd")]
+use crate::sndio as system;
+#[cfg(not(target_os = "openbsd"))]
+use cpal as system;
+
 const PERIODS_PER_RING: u64 = 4;
 const SHORTEST_RING: Duration = Duration::from_millis(100);
 const LONGEST_RING: Duration = Duration::from_millis(800);
 
 /// Real hardware audio backend via cpal.
 pub struct CpalBackend {
-    host: cpal::Host,
+    host: system::Host,
 }
 
 impl CpalBackend {
     pub fn new() -> Self {
-        Self { host: cpal::default_host() }
+        Self { host: system::default_host() }
     }
 }
 

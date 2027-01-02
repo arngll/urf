@@ -7787,6 +7787,7 @@ version = "0.1.0"
 dependencies = [
  "alsa",
  "cpal",
+ "libc",
  "loom",
  "ringbuf",
  "thiserror 2.0.21",
