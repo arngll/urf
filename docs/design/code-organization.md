@@ -559,7 +559,7 @@ Lines are of Rust under `src/`, tests included, with the lines under
 | `urf-protocol` | `urf/protocol` | 560 | AX.25 and NET/ROM frame terms with no codec |
 | `packet-api`, `station-api`, `modem-api`, `aprs-api`, `weather-api` | `api/*` | 44 + 613 | The generated gRPC interfaces |
 | `packetd` | `packetd` | 58,300 + 9,500 | The packet daemon, and the programs `ipmodemd`, `ether` and `packetctl` |
-| `urf-call` | `call` | 3,900 | The terminal program that places a call for a person |
+| `urf-call` | `call` | 4,000 | The terminal program that places a call for a person |
 | `protocol` | `packetd/protocol` | 40,200 | The state machines, NET/ROM routing, and the ARNGLL link codec |
 | `stationd` | `stationd` | 37,800 + 3,300 | The station daemon |
 | `ubbnode` | `ubbnode` | 17,300 + 300 | The per-session program |

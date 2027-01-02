@@ -2655,7 +2655,9 @@ ports `ax25_config_load_ports` loads from an `axports` the test writes.
 those whose interface lsockemud serves and whose port the live packetd
 has.  `call` connects through lsockemud and packetd to another station,
 over AX.25, NET/ROM and ROSE, and exchanges text with it, and `listen`
-shows the frames of that exchange.  A program of ours that listens
+shows the frames of that exchange.  `call` also sends and receives a file
+with YAPP, with our own `call` at the far end (call.md, "Files with
+YAPP").  A program of ours that listens
 answers a call placed by the other station through its own packetd, and
 prints the caller's address that `accept` gave it.
 

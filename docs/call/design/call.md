@@ -81,9 +81,9 @@ program stays so that the conversation can be read and the station called again.
 `call` does not emulate a terminal.  Packet stations send lines of text, and
 what arrives may have been written by anyone.  Control characters other than the
 ends of lines and tabs are therefore not passed to the operator's terminal, where
-they could move the cursor or change its settings.  Text that is valid UTF-8 is
-shown as such, and any other octet is shown as its character in code page 437,
-which older stations use for line drawing and accented letters.
+they could move the cursor or change its settings.  A line that is valid UTF-8 is
+shown as such.  Any other line is shown in code page 437, which older stations
+use for line drawing and accented letters.
 
 ## Commands
 
@@ -140,17 +140,18 @@ transfer ended.  Every other line typed meanwhile is kept and sent when the
 transfer is over.  If nothing arrives for three minutes where the protocol
 expects an answer, `call` cancels in the same way.
 
-A file that is received is written in the directory `call` was started in,
-under the name in the header, or under NAME if `~yd` gave one.  The header's
-name comes from the far station, so only its last component is used, and a
-name that is empty or that begins with a dot is refused.  `call` does not
-write over a file that exists and does not add to one: it answers that it is
-not ready, and says why in the conversation, so that the operator can give
-another name.  YAPP can resume a file that was partly received, but nothing in
-the protocol says that the far station's file is still the one the first part
-came from, so `call` does not ask for that.  When it is the one sending, and
-the far station asks to resume, `call` does as asked, since the far station
-then has the risk and not the operator.
+A file that is received is written in the directory `call` was started in, under
+the name in the header, or under NAME if `~yd` gave one.  If the far station
+sends several files in one transfer, NAME is that of the first.  The header's
+name comes from the far station, so only its last component is used, and a name
+that is empty or that begins with a dot is refused.  `call` does not write over
+a file that exists and does not add to one: it answers that it is not ready, and
+says why in the conversation, so that the operator can give another name.  YAPP
+can resume a file that was partly received, but nothing in the protocol says
+that the far station's file is still the one the first part came from, so `call`
+does not ask for that.  When it is the one sending, and the far station asks to
+resume, `call` does as asked, since the far station then has the risk and not
+the operator.
 
 When the header carries a date, the sender knows the extensions, and `call`
 answers that it wants the checksum.  A block whose checksum is wrong cancels
@@ -213,4 +214,5 @@ The tests of `urf::yapp` are the state tables of the description as worked
 examples, with the octets written out, and a property that every packet
 survives being written and read.  A test in `interop` moves a file each way
 between our `call` and the `call` of ax25-apps, which runs there over
-lsockemud.
+lsockemud.  Neither program answers a call, so both call a listener of the
+test's, which passes on to each what the other sends.

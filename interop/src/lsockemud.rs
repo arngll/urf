@@ -842,7 +842,7 @@ pub async fn converse_over_rose(
     talk(call_program(), near, &["-r", "-S", "rose", called, address], echoed).await
 }
 
-fn call_program() -> Command {
+pub fn call_program() -> Command {
     let mut call = Command::new(ax25_apps().join("bin/call"));
     call.envs(preload_variable());
     call
@@ -900,6 +900,26 @@ impl Listener<Ax25> {
         let bind = Bind { name: name(callsign), backlog: None, answer_time: None };
         let endpoint = client.bind::<Ax25>(bind).await.unwrap();
         Self { _client: client, endpoint }
+    }
+
+    pub async fn join_two_callers(mut self) {
+        let mut first = self.answered().await;
+        let mut second = self.answered().await;
+        let (to_first, to_second) = (first.writer(), second.writer());
+        loop {
+            let (received, other) = tokio::select! {
+                received = first.recv() => (received, &to_second),
+                received = second.recv() => (received, &to_first),
+            };
+            match received {
+                Received::Packet(data) => other.send(data).await.unwrap(),
+                Received::Closed(_) => return,
+                Received::Under(_)
+                | Received::Reset(_)
+                | Received::Lost(_)
+                | Received::Dropped(_) => {}
+            }
+        }
     }
 }
 

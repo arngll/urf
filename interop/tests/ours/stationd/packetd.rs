@@ -2,14 +2,17 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use interop::screen::Screen;
 use interop::stationd as support;
 
 use testkit::ipmodemd;
 use testkit::packetd::{Address, Bins, Ether, Inp3, Netrom, Packetd, Station};
 use testkit::{ChildGuard, Telnet, free_ports, socket_at, write_file};
 use urf::ax25;
+use urf::circuit::Size;
 use urf::packet::calls::Ax25;
 use urf::packet::wire::Settings;
 use urf::packet::{Circuit, Handle, Received};
@@ -267,6 +270,71 @@ fn a_call_through_a_live_packetd_reaches_the_node_prompt() {
         Duration::from_secs(30),
     );
     assert!(stdout.contains("Unknown command"), "the node did not refuse BOGUSCMD: {stdout:?}");
+}
+
+fn node_that_answers() -> Stations {
+    let stations = pair(Bins::from_env(), |s| s, |s| s);
+    let from_vk2dot = ["--from", "VK2DOT", "--server", &stations.client_socket(1), "--idle", "3"];
+    let args = [&from_vk2dot[..], &["vhf", "N7LEM"]].concat();
+    stations.call_until(&args, &["BYE"], "N7LEM > ", "over AX.25", Duration::from_secs(30));
+    stations
+}
+
+#[test]
+fn call_shows_the_node_on_a_split_screen_in_a_terminal() {
+    let stations = node_that_answers();
+    let mut call = tokio::process::Command::new(stations.bin.call());
+    call.args(["--from", "VK2DOT", "--server", &stations.client_socket(1), "vhf", "N7LEM"]);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let mut screen = Screen::of(call, Size { columns: 76, rows: 12 });
+        screen.shows_at(2, " N7LEM >").await;
+        screen.types("BOGUSCMD\r").await;
+        screen.shows_at(5, " N7LEM >").await;
+        screen.types("BYE\r").await;
+        let rows = screen.shows_at(9, " *** ~r calls again, and ~. leaves.").await;
+        assert_eq!(
+            rows[..10],
+            [
+                " *** Calling N7LEM on port vhf.",
+                " *** Connected to N7LEM on vhf over AX.25.",
+                " N7LEM >",
+                " > BOGUSCMD",
+                " *** Unknown command: BOGUSCMD",
+                " N7LEM >",
+                " > BYE",
+                " 73 de N7LEM",
+                " *** The call ended: disconnected.",
+                " *** ~r calls again, and ~. leaves.",
+            ]
+        );
+        screen.shows("─ N7LEM on vhf ─ call ended ─").await;
+        screen.types("~.\r").await;
+        assert_eq!(screen.ends().await.code(), Some(0));
+    });
+}
+
+#[test]
+fn call_sends_the_lines_of_a_pipe_to_the_node_and_writes_out_what_it_answers() {
+    let stations = node_that_answers();
+    let mut call = Command::new(stations.bin.call())
+        .args(["--from", "VK2DOT", "--server", &stations.client_socket(1), "vhf", "N7LEM"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    call.stdin.take().unwrap().write_all(b"BOGUSCMD\nBYE\n").unwrap();
+    let output = call.wait_with_output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "N7LEM > *** Unknown command: BOGUSCMD\rN7LEM > 73 de N7LEM\r"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "connected to N7LEM on vhf over AX.25\n\nthe call ended: disconnected\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
 }
 
 async fn hears_until(circuit: &mut Circuit<Ax25>, end: &str) -> Result<String, String> {

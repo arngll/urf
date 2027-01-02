@@ -15,6 +15,7 @@ rand.workspace = true
 rax25-testkit = { path = "../librax25/testkit" }
 rax25-wire = { path = "../librax25/wire" }
 rustix = { workspace = true, features = ["process"] }
+stationd-session.workspace = true
 testkit.workspace = true
 tokio.workspace = true
 urf = { workspace = true, features = ["test-util"] }
@@ -39,7 +40,6 @@ russh-sftp.workspace = true
 rustix = { workspace = true, features = ["event", "net"] }
 rustls-pki-types.workspace = true
 sha2-11.workspace = true
-stationd-session.workspace = true
 tempfile.workspace = true
 testkit-cargo.workspace = true
 tokio-tungstenite = "0.30"
