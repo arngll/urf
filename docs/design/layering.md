@@ -72,6 +72,7 @@ From the bottom:
    | `urf::circuit` | A circuit as a program holds it (the in-memory pair, `Sender`, `Reader`), what it delivers (`Received`, `Close`), and what joins one to a connection (`relay`, `Queued`) |
    | `urf::monitor` | The monitored frame, and showing and keeping monitored frames |
    | `urf::kdl`, `urf::dial`, `urf::listen`, `urf::retry`, `urf::telemetry`, `urf::shutdown`, `urf::kiss`, `urf::silence`, `urf::hangup`, `urf::tcp` | KDL helpers, gRPC channels and listeners, retrying, tracing setup, signal handling, KISS framing, the limit on how long a peer may send nothing, noticing that the peer of a socket has hung up, and the limits after which TCP ends a connection whose peer is gone or does not read |
+   | `urf::yapp` | YAPP, by which a file passes between two stations over a call that is already up, without I/O: its packets, and the steps of the station that sends and of the one that receives |
    | `urf::calls` | The calls a service's client makes, each with a time limit |
    | `urf::session`, `urf::packetd` | Routing a circuit to a session, and the station's attachment to packetd |
    | `urf::stationd`, `urf::service` | The client of the station socket, by which a program that stationd started asks where a service is, with the clients of stationd's heard list and of its statistics; and what every service that stationd runs does the same way |
@@ -249,11 +250,11 @@ group of declarations.  From the bottom:
    types, each in the module of its subject, with each protocol's codec.
 2. `codec`, `dial`, `handover`, `hangup`, `kdl`, `kiss`, `listen`,
    `packet`, `port_file`, `retry`, `shutdown`, `silence`, `sync`, `tcp`,
-   `telemetry`, `transport`: what the codecs share, the plumbing, KISS
-   framing, the limit on a peer's silence, the limits on a TCP
+   `telemetry`, `transport`, `yapp`: what the codecs share, the plumbing,
+   KISS framing, the limit on a peer's silence, the limits on a TCP
    connection, noticing that the peer of a socket has hung up, passing a
    connection to another program as a descriptor, the session
-   interface's terms and the packet.v1 client.  Within the level,
+   interface's terms, the packet.v1 client and the YAPP file transfer.  Within the level,
    `kdl` reads a `dial::Address` and a `listen::Listen`, and `packet`
    places a call to a `transport::Endpoint`.
 3. `calls`: the calls a service's client makes, each with a time

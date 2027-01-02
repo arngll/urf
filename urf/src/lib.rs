@@ -74,6 +74,8 @@ pub mod tcp;
 pub mod telemetry;
 #[cfg(feature = "packet-api")]
 pub mod transport;
+#[cfg(feature = "full")]
+pub mod yapp;
 
 #[cfg(feature = "full")]
 pub mod calls;

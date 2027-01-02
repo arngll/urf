@@ -1567,5 +1567,21 @@
   },
   "store/src/actor.rs::DbActor": {
     "not_a_codec": "read and write run a query on the database; they parse nothing"
+  },
+  "urf/src/yapp/packet.rs::Block": {
+    "covered_by": "urf/src/yapp/packet.rs::Packet"
+  },
+  "urf/src/yapp/packet.rs::Header": {
+    "covered_by": "urf/src/yapp/packet.rs::Packet"
+  },
+  "urf/src/yapp/packet.rs::Modified": {
+    "covered_by": "urf/src/yapp/packet.rs::Packet"
+  },
+  "urf/src/yapp/packet.rs::Packet": {
+    "round_trip": "urf yapp::packet::tests::properties::a_packet_reads_back_and_leaves_what_follows_it",
+    "never_panics": "urf yapp::packet::tests::properties::any_octets_are_a_packet_or_unreadable_or_too_few"
+  },
+  "urf/src/yapp/packet.rs::Resume": {
+    "covered_by": "urf/src/yapp/packet.rs::Packet"
   }
 }
