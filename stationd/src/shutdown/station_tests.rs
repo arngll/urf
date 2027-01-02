@@ -352,13 +352,12 @@ async fn a_messagesd_that_is_not_running_is_passed_over_at_once() {
     let (log, _dir) = running.shut_down(std::future::pending()).await;
     let [callers, _, packetd, _, stopped @ ..] = STOPPED;
     assert_eq!(log, [&[callers, packetd][..], &stopped].concat());
+    let refused = std::io::Error::from_raw_os_error(rustix::io::Errno::CONNREFUSED.raw_os_error());
     assert_eq!(
         warnings_about("messagesd: Connection refused"),
         [
-            "messagesd may still call partners: \
-             messagesd: Connection refused (os error 111)",
-            "messagesd is stopped without being quiesced: \
-             messagesd: Connection refused (os error 111)",
+            format!("messagesd may still call partners: messagesd: {refused}"),
+            format!("messagesd is stopped without being quiesced: messagesd: {refused}"),
         ]
     );
 }

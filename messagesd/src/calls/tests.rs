@@ -121,7 +121,7 @@ async fn text_of(path: &Path) -> String {
 async fn a_call_starts_the_program_with_the_partner_the_station_socket_and_its_stanza() {
     let dir = tempfile::tempdir().unwrap();
     let body = format!(
-        "cd {}\n{{ echo \"$@\"; [ -S /dev/fd/3 ] && echo station\n\
+        "cd {}\n{{ echo \"$@\"; (: >&3) 2>/dev/null && echo station\n\
          env | grep '^URF_' | LC_ALL=C sort; }} > part\nmv part given",
         dir.path().display()
     );

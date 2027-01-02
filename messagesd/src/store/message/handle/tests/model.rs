@@ -301,7 +301,7 @@ struct Subject {
 
 impl Subject {
     fn open() -> Self {
-        let dir = crate::store::tmpfs_dir();
+        let dir = crate::store::model_dir();
         let path = dir.path().join("messages.db");
         let store = Handle::open(&path, &urf::station::testing::id("N7LEM")).unwrap();
         Self { _dir: dir, path, store }

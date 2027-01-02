@@ -279,7 +279,7 @@ async fn a_program_is_given_its_arguments_and_no_input_and_no_socket() {
     let args = ["--check", "/etc/urf/ipmodemd.kdl", "two words"];
     let body = format!(
         "printf '%s\\n' \"$@\" > given\ncat >> given\n\
-         for n in 3 4 5; do [ -S /dev/fd/$n ] && echo socket $n >> given; done\n\
+         for n in 3 4 5; do (: >&$n) 2>/dev/null && echo descriptor $n >> given; done\n\
          echo end >> given\n{UNTIL_KILLED}"
     );
     let supervisor = started(vec![operated(dir.path(), "ipmodemd", &args, &body)]);
@@ -293,7 +293,7 @@ async fn a_client_of_packetd_with_a_stanza_is_given_it_and_the_station_socket_an
     let dir = tempfile::tempdir().unwrap();
     let body = format!(
         "cat > given\n\
-         for n in 3 4 5; do [ -S /dev/fd/$n ] && echo socket $n >> given; done\n\
+         for n in 3 4 5; do (: >&$n) 2>/dev/null && echo descriptor $n >> given; done\n\
          echo end >> given\n{UNTIL_KILLED}"
     );
     let path = executable(dir.path(), "lsockemud", &body);
@@ -302,7 +302,7 @@ async fn a_client_of_packetd_with_a_stanza_is_given_it_and_the_station_socket_an
     let mut supervisor = Supervisor::default();
     supervisor.start_when(async {}, vec![services.client("lsockemud", path, stanza)]);
     let given = holds(dir.path().join("given"), |text| text.ends_with("end\n")).await;
-    assert_eq!(given, "lsockemud {\n    user 1000 KZ2X\n}\nsocket 3\nend\n");
+    assert_eq!(given, "lsockemud {\n    user 1000 KZ2X\n}\ndescriptor 3\nend\n");
     let made = std::fs::read_dir(dir.path().join("sockets")).unwrap();
     let made: Vec<_> = made.map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(made, ["stationd.lock"]);
@@ -442,7 +442,9 @@ fn connection() -> OwnedFd {
 async fn only_a_service_that_takes_descriptors_is_started_with_a_socket_for_them() {
     let dir = tempfile::tempdir().unwrap();
     let body = |service| {
-        format!("[ -S /dev/fd/5 ] && echo yes > {service} || echo no > {service}\n{UNTIL_KILLED}")
+        format!(
+            "(: >&5) 2>/dev/null && echo yes > {service} || echo no > {service}\n{UNTIL_KILLED}"
+        )
     };
     let userd = script(dir.path(), Service::Userd, &body(Service::Userd));
     let chatd = script(dir.path(), Service::Chatd, &body(Service::Chatd));

@@ -457,7 +457,7 @@ async fn a_connection_starts_the_program_with_the_connection_and_what_is_known_o
     let dir = tempfile::tempdir().unwrap();
     let program = script(
         dir.path(),
-        "read -r line\necho \"heard $line\"\n[ -S /dev/fd/3 ] && echo station\n\
+        "read -r line\necho \"heard $line\"\n(: >&3) 2>/dev/null && echo station\n\
          env | grep '^URF_' | LC_ALL=C sort",
     );
     let (handlers, at) = handling(program).await;

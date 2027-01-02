@@ -173,7 +173,7 @@ fn a_program_that_writes_more_than_a_packet_has_it_cut_by_packetd_and_not_by_ter
 
 #[test]
 fn an_interrupt_from_the_caller_stops_a_program_unless_its_terminal_makes_no_signals() {
-    let script = "printf ready; read line; printf '%s' \"$line\" | od -An -tx1";
+    let script = "printf ready; read line; printf '%s' \"$line\" | od -An -tx1 | tr -d ' '";
     let term = Term::running(TERMINAL, script);
     term.sends(b"ready");
     term.hears(b"\x03");
@@ -184,14 +184,14 @@ fn an_interrupt_from_the_caller_stops_a_program_unless_its_terminal_makes_no_sig
     let term = Term::running(&["pty", "--no-signals"], script);
     term.sends(b"ready");
     term.hears(b"\x03\r");
-    term.sends(b"ready 03\r\n");
+    term.sends(b"ready03\r\n");
     term.succeeds();
 }
 
 #[test]
 fn a_program_has_its_callers_environment_and_the_station_socket_and_is_told_of_the_far_end() {
     let script = "echo \"${URF_TERMINAL-unset} ${URF_HANDED-unset} $URF_REMOTE_USER\"
-        test -S /dev/fd/3 && echo station";
+        (: >&3) 2>/dev/null && echo station";
     let term = Term::running(TERMINAL, script);
     term.sends(b"input=line echo=far unset W1AW-5\r\nstation\r\n");
     term.succeeds();

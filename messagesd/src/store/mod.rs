@@ -33,12 +33,14 @@ impl Stores {
     }
 }
 
-#[cfg(test)]
-const TMPFS: &str = "/dev/shm";
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn model_dir() -> tempfile::TempDir {
+    tempfile::tempdir_in("/dev/shm").unwrap()
+}
 
-#[cfg(test)]
-pub(crate) fn tmpfs_dir() -> tempfile::TempDir {
-    tempfile::tempdir_in(TMPFS).unwrap()
+#[cfg(all(test, not(target_os = "linux")))]
+pub(crate) fn model_dir() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
 }
 
 #[cfg(test)]
@@ -69,10 +71,11 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_model_keeps_its_databases_on_tmpfs() {
         const TMPFS_MAGIC: u32 = 0x0102_1994;
-        let dir = tmpfs_dir();
+        let dir = model_dir();
         let on = rustix::fs::statfs(dir.path()).unwrap();
         assert_eq!(u32::try_from(on.f_type).unwrap(), TMPFS_MAGIC);
     }
