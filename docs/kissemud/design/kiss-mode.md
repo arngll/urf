@@ -1,7 +1,8 @@
 # A KISS mode for kissemud
 
-**Status: a proposal.  Nothing here is built, and nothing is built until
-the owner approves it.**  Issue urf-knn.68.697.
+**Status: approved by the owner on 2 January 2027, to be built as
+written with the choices it proposes.  Not built yet.**  Issue
+urf-knn.68.697.
 
 ## The problem
 

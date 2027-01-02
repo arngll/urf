@@ -1,8 +1,9 @@
 # A DAMA master
 
-This is a proposal.  The owner asked for it on 2 January 2027, and nothing
-in it is built.  It is written to be edited: the last section lists the
-choices that it makes and that could be made otherwise.
+The owner asked for this design on 2 January 2027 and approved it the same
+day, to be built as written with the choices it makes.  Nothing in it is
+built yet.  The last section lists those choices, which could be made
+otherwise later.
 
 packetd can be a DAMA slave, a station that transmits only when a master
 polls it ([dama.md](dama.md)).  This document proposes the other role: a

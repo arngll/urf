@@ -1,8 +1,8 @@
 # A map client for aprsd
 
-**Status: a proposal.  Nothing here is built, and nothing is built until
-the owner approves it and `clients.md`, which it depends on.**  Issue
-urf-knn.68.698.
+**Status: approved by the owner on 2 January 2027, to be built as
+written with the choices it proposes, after `clients.md`, which it
+depends on.  Not built yet.**  Issue urf-knn.68.698.
 
 ## What it is
 
