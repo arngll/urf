@@ -65,7 +65,7 @@ use crate::port;
 use crate::served::{self, LARGEST_PACKET, Picked, Piece, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
 use crate::splice::Answer;
-use crate::switch::{self, FromLink, LinkKey, Owner, Tapped};
+use crate::switch::{self, FromLink, LinkKey, Owner, StartedOver, Tapped};
 use crate::timers::Timers;
 
 mod splice;
@@ -760,6 +760,9 @@ impl served::Thread for Rose {
         match picked {
             Picked::Tap(FromLink::Frame(tapped)) => self.on_tapped(tapped),
             Picked::Tap(FromLink::Up(key, _)) => self.neighbor_reached(key.far_end()),
+            Picked::Tap(FromLink::StartedOver(started_over)) => {
+                self.link_started_over(started_over);
+            }
             Picked::TapGone => {
                 info!("the switch is gone; rose stopping");
                 return false;
@@ -880,6 +883,24 @@ impl Rose {
         self.poll_links();
         self.out_of_order.remove(&via);
         debug!(neighbor = %via.id, port = %via.port, "ROSE: a link to the neighbor is up");
+    }
+
+    fn link_started_over(&mut self, started_over: StartedOver) {
+        let StartedOver { key, ended, session } = started_over;
+        let via = key.far_end();
+        if key.local != self.node {
+            debug!(neighbor = %via.id, port = %via.port, local = %key.local,
+                "a link that is not at the node's address started over; given up");
+            return;
+        }
+        info!(neighbor = %via.id, port = %via.port, "ROSE: link to neighbor started over");
+        self.links.leave(via);
+        drop(ended);
+        self.links.adopt(key, session);
+        self.out_of_order.remove(&via);
+        self.timers.cancel(Timer::T0(via));
+        self.calls_lost(via);
+        self.restart(via);
     }
 
     /// A ROSE packet off a link: for channel zero, for a call, or for
@@ -2381,16 +2402,6 @@ impl Linked<Neighbor> for Rose {
         self.out_of_order.remove(&via);
         self.restart(via);
         self.flush(via);
-    }
-
-    fn link_reset(&mut self, via: Via<port::Num>) {
-        info!(neighbor = %via.id, port = %via.port, "ROSE: link to neighbor started over");
-        if let Some(neighbor) = self.links.own_mut(via) {
-            neighbor.link_lost();
-        }
-        self.timers.cancel(Timer::T0(via));
-        self.calls_lost(via);
-        self.link_up(via);
     }
 
     fn link_lost(&mut self, via: Via<port::Num>) {

@@ -675,6 +675,11 @@ impl Mac {
         neighbors.at(neighbor).is_some_and(|known| known.options.dce_when_restarts_cross)
     }
 
+    pub(crate) fn calls_survive_link_reset(&self, neighbor: station::Id) -> bool {
+        let neighbors = self.neighbors.read();
+        neighbors.at(neighbor).is_some_and(|known| known.options.calls_survive_link_reset)
+    }
+
     pub(crate) fn max_calls(&self, neighbor: station::Id) -> Option<MaxCalls> {
         let neighbors = self.neighbors.read();
         neighbors.at(neighbor)?.max_calls

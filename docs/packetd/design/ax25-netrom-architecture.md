@@ -1559,8 +1559,9 @@ A session asks with `Request::Reset` (`LinkThread::reset_asked_by`).  What it
 wrote before the request and the peer has not acknowledged is dropped,
 waiting or sent, and so is a unit the peer had sent only part of.  What
 it writes after the request goes on the new link.  It is not told that
-the link started over, since it asked.  The router's, ROSE's and the
-other circuits' writes on the link go again as after any other reset.
+the link started over, since it asked.  What becomes of the writes of
+the router, ROSE and the other circuits is the same as after any other
+reset.
 
 The request is answered as soon as the link takes it, and not when the
 peer has confirmed the new link.  A request that finds the link already
@@ -1590,8 +1591,10 @@ what the old link gave it has no room to be told, so the Reset
 waits (`pending_reset`), delivered after that data and before the
 new link's, rather than being dropped.
 
-The sessions of the router, ROSE and FlexNet are not told, and nothing that they
-wrote is lost.  The link thread keeps each write until the peer has
+The sessions of the router and FlexNet are not told, and nothing that they
+wrote is lost.  The same holds for ROSE on a link to a neighbor with the
+`calls_survive_link_reset` option, and on any other link ROSE begins again
+([rose-x25-interfaces.md](rose-x25-interfaces.md), "Restarts").  The link thread keeps each write until the peer has
 acknowledged all of it (`Sent`), and one that was not acknowledged when the link
 started over goes again on the new link, whole, ahead of what was
 waiting.  NET/ROM would send a lost frame again from its transport
@@ -1608,8 +1611,8 @@ link the peer was
 asked to let go (DISC) before it is asked for again is a new link to
 both ends, and nothing goes again on it.  Whoever is on the link stays on
 it, and is told of a reset, as the text session is, because what the peer
-had not acknowledged is lost (urf-knn.68.431).  ROSE then restarts its
-interface.
+had not acknowledged is lost (urf-knn.68.431).  ROSE is given a new end
+instead, and restarts its interface.
 
 Every transition that consumes a link that is up hands out what its
 receive window held before the indication that ends or resets it:
@@ -3683,14 +3686,16 @@ DCE.  A RESTART REQUEST with a cause other than DTE originated makes this
 node the DTE and counts as the answer to ours, so a confirmation after it
 changes no role.
 
-When the link starts over and loses what was on the air, the restart
-packets may be among what was lost, and the calls may have lost data.
-`Links::poll` reports such a link apart from those that came up, and
-`Rose::link_reset` forgets the restart (`Neighbor::link_lost`), clears the
-calls on the neighbor, and asks for a restart as for a link that has just
-come up.  X.25 requires the same of a link that recovers from a possible
-loss of data (4.6.1 to 4.6.5).  A call that was not yet accepted goes to
-its next alternative.
+When the link starts over, nothing that ROSE wrote before goes on it, so
+the restart packets may be among what was lost, and the calls may have
+lost data.  ROSE is given a new end of the link, and
+`Rose::link_started_over` takes it in place of the old one with a new
+`Neighbor`, clears the calls on the neighbor, and asks for a restart.
+X.25 requires the same of a link that recovers from a possible loss of
+data (4.6.1 to 4.6.5).  A call that was not yet accepted goes to its next
+alternative.  For a neighbor with the `calls_survive_link_reset` option
+this happens only when the link was let go with DISC and asked for again
+([rose-x25-interfaces.md](rose-x25-interfaces.md), "Restarts").
 
 The range of channels belongs to the link with one neighbor, since a
 channel number identifies a call on one link only (section 6.1 of the
@@ -8877,7 +8882,14 @@ in one function for all of them:
   are lost when the link was let go with DISC and asked for again.  One
   function decides this for the queue and for what the user is told, so the
   two cannot disagree.  A circuit that asked for the reset has it counted
-  but not told.
+  but not told.  ROSE is not told of a reset, because it does not stay a
+  user through one: what it wrote is lost, also what was still waiting, and
+  it is given a new end, as a new user of the link
+  (`LinkThread::give_rose_a_new_end`).  If it had asked to leave it is
+  given none, and is closed, since nothing of its is left to send.  The
+  neighbor's `calls_survive_link_reset` option has ROSE treated as the other
+  network layers are, except after DISC (rose-x25-interfaces.md,
+  "Restarts").
 - **It loses what the peer sent.**  Segments, or a compressed batch, that do
   not make a whole are lost to the user that would have read the whole, the
   one that takes the PID they were under, and nobody else is told
@@ -8925,10 +8937,9 @@ first did.
 
 The end of a network layer that finished is `Closed`, as it is for any
 user, and `neighbor::Links` takes it for a link that it let go and not for
-one that failed.  A restart that lost what a network layer had on the air
-reaches it as a reset, and `Links::poll` says which links were reset: its
-tap has the restart in its place among the frames, and at the reset ROSE
-clears the calls on the neighbor and restarts its interface to it, and
+one that failed.  A restart that lost what NET/ROM or FlexNet had on the
+air reaches it as a reset, and `Links::poll` says which links were reset:
+its tap has the restart in its place among the frames, and at the reset
 NET/ROM measures the interlink again.
 
 Four things differ by kind, and each is decided from the user's place in
@@ -8937,7 +8948,7 @@ one function:
 | | Text | Under a PID | Network layer |
 |---|---|---|---|
 | What the peer sent and the user has no room for | stays in the receive window, and the peer hears RNR | is dropped, and the user is told how much | stays in the window until the layer's tap has room |
-| What it had on the air when the link starts over | is lost | goes again | goes again |
+| What it had on the air when the link starts over | is lost | goes again | goes again, but ROSE's is lost unless its calls survive a reset |
 | Idle for the kill time | is ended | is ended | keeps the link up |
 | An abort | ends the circuit | ends the circuit | gives up the link |
 
@@ -8947,7 +8958,8 @@ in the order in which those things happened, and closing the user gives it
 the rest.  While something waits there the link looks again every 20 ms for
 room, so a user that starts to read is told without waiting for the peer to
 send more.  The network layers read their frames from their taps, and hear
-of every restart there as well (`FromLink::Up`), because the restart has to
+of every restart there as well (`FromLink::Up`, and for ROSE
+`FromLink::StartedOver`, which brings its new end), because the restart has to
 stand between the frames before it and the frames after it, and the order
 of a tap and a session is not known.
 

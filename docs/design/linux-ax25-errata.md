@@ -117,6 +117,14 @@ handling of a packet that belongs to no call, and
 `dce_when_restarts_cross`, which is about the two ends of the neighbor's
 link.  These two can be set only on a neighbor.
 
+`calls_survive_link_reset` is set on a neighbor in the same way, but is
+for no erratum.  When the AX.25 link to a ROSE neighbor starts over,
+packetd clears the calls through that neighbor and restarts the link, as
+X.25 4.6 has it.  The option is for an operator who would rather keep
+the calls, at the price of a neighbor that may be given a packet twice
+([rose-x25-interfaces.md](/docs/packetd/design/rose-x25-interfaces.md),
+"Restarts").
+
 A neighbor's options go in an `options` block under the neighbor's line,
 inside the block for its port in the identity file.  That file is read
 by `packetctl`, the command that controls packetd, and by stationd.
@@ -135,6 +143,7 @@ port "vhf" {
             confirms_collisions
             nodiagnostics
             dce_when_restarts_cross
+            calls_survive_link_reset
         }
     }
 }
@@ -160,8 +169,9 @@ port "vhf" {
 Options for a range of ROSE addresses go in a `prefix` block inside the
 `rose` block.  They apply to every call whose far end has an address
 that begins with the digits of the prefix.  The `options` block has the
-same form as a neighbor's, but the two AX.25 options, `nodiagnostics`
-and `dce_when_restarts_cross` are refused in it.
+same form as a neighbor's, but the two AX.25 options, `nodiagnostics`,
+`dce_when_restarts_cross` and `calls_survive_link_reset` are refused in
+it.
 The prefix is 1 to 10 digits, and `mask=`, as on a route, limits the
 comparison to that many leading digits:
 
@@ -187,6 +197,7 @@ rose {
 | `confirms_collisions` | neighbor or prefix | R15, R16 | packetd discards one CLEAR CONFIRMATION after a clear collision, and one RESET CONFIRMATION after a reset collision if it is the next packet to arrive |
 | `nodiagnostics` | neighbor | R11 | packetd sends the neighbor no DIAGNOSTIC packet, and drops the packets it would answer with one |
 | `dce_when_restarts_cross` | neighbor | R18 | after its RESTART REQUEST and the neighbor's cross, packetd is the DTE on the link whatever the two addresses: it numbers its channels from the top, and its call stands in a call collision |
+| `calls_survive_link_reset` | neighbor | none | when the AX.25 link to the neighbor starts over, packetd sends again the ROSE packets that were unacknowledged and keeps the calls, and does not restart the link, unless the link had to be disconnected first |
 
 If the neighbor is itself a Linux node, the operator sets the ROSE
 options on the neighbor, and they apply to every call that goes through

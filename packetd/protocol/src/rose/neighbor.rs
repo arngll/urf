@@ -78,13 +78,6 @@ impl Neighbor {
         out
     }
 
-    /// The link went down: nothing goes until it is restarted again.
-    pub fn link_lost(&mut self) {
-        self.restarted = false;
-        self.asked = false;
-        self.waiting.clear();
-    }
-
     /// A packet for a call: sent when the link is restarted, else kept
     /// and a restart asked for.
     pub fn send(&mut self, packet: Bytes) -> Effects {

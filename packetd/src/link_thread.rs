@@ -2272,6 +2272,11 @@ impl LinkThread {
     fn link_came_up(&mut self, why: session::Reset) {
         let let_go = std::mem::take(&mut self.let_go);
         self.cut_short();
+        let mut started_over = if let_go || !self.rose_calls_survive_resets() {
+            self.give_rose_a_new_end()
+        } else {
+            None
+        };
         let mut sent_again_for = Vec::new();
         for (by, user) in &mut self.users {
             if by.loses_what_is_on_the_air(let_go) {
@@ -2286,11 +2291,33 @@ impl LinkThread {
         let how = std::mem::replace(&mut self.coming_up, CameUp::Called);
         let via = self.key.far_end();
         for &owner in Owner::VARIANTS {
-            if self.switch.is_neighbor_of(owner, &via) {
+            if let Some(started_over) = started_over.take_if(|_| owner == Owner::Rose) {
+                self.offer_tap(owner, switch::FromLink::StartedOver(started_over));
+            } else if self.switch.is_neighbor_of(owner, &via) {
                 let how = self.came_up_for(owner, how);
                 self.offer_tap(owner, switch::FromLink::Up(self.key, how));
             }
         }
+    }
+
+    fn rose_calls_survive_resets(&self) -> bool {
+        let mac = self.switch.mac(self.key.port);
+        mac.is_some_and(|mac| mac.calls_survive_link_reset(self.key.remote))
+    }
+
+    fn give_rose_a_new_end(&mut self) -> Option<switch::StartedOver> {
+        let user = self.users.get_mut(&Writer::Layer3(Owner::Rose))?;
+        self.queued.drop_from(user.number);
+        self.joined += 1;
+        user.number = Number(self.joined);
+        user.leaving = user.asked_to_leave();
+        if !user.told_up || user.leaving {
+            return None;
+        }
+        let (attachment, session) = session::attach();
+        let again = User::new(user.number, attachment, None);
+        let User { end: ended, .. } = std::mem::replace(user, again);
+        Some(switch::StartedOver { key: self.key, ended, session })
     }
 
     fn came_up_for(&self, owner: Owner, how: CameUp) -> CameUp {

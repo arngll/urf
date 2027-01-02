@@ -1889,12 +1889,15 @@ limit applies only to later calls.  It may also set two options for
 errata in the neighbor's own X.25 packet layer.  With `no_diagnostics` the
 provider sends that neighbor no DIAGNOSTIC packet.  With
 `dce_when_restarts_cross` the provider takes the part of the DTE when its
-RESTART REQUEST and the neighbor's cross, whatever the two addresses.
+RESTART REQUEST and the neighbor's cross, whatever the two addresses.  A
+third, `calls_survive_link_reset`, is for no erratum.  With it the ROSE
+calls through the neighbor stay up when the AX.25 link to it starts over,
+and the packets that the neighbor had not acknowledged are sent again.
 
 A neighbor may also carry options, each of which is a departure from a
 standard that errata in another implementation make necessary.  A
 neighbor carries no option that the station has not named.  Besides the
-two just described there are two kinds, and a neighbor carries a set of
+three just described there are two kinds, and a neighbor carries a set of
 each.  Its link options, the AX.25 `Workaround` values,
 describe the neighbor's own AX.25, and the provider applies them only to
 its links with that neighbor.  A change to them takes effect at once, on
@@ -1929,7 +1932,9 @@ to every neighbor added with NET/ROM settings, because the neighbor may
 keep up its end and would call again each time the link ended.  It
 brings the link up without waiting for a call, never ends it for being
 quiet, and brings it up again after it is lost.  Under ROSE it also
-restarts the link each time it comes up.  Once no route names the
+restarts the link each time it comes up or starts over, and the calls
+through the neighbor end when the link starts over, unless
+`calls_survive_link_reset` keeps them.  Once no route names the
 neighbor and it has no NET/ROM settings, the link is ended when nothing
 uses it, like any other.  FlexNet's neighbors come from the identity, and
 the provider places the links to them again in the same way, except to a

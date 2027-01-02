@@ -325,6 +325,7 @@ message Neighbor {
   optional uint32 max_calls = 8;
   bool no_diagnostics = 9;
   bool dce_when_restarts_cross = 10;
+  bool calls_survive_link_reset = 11;
 }
 
 message NeighborAddRequest { Neighbor neighbor = 1; }

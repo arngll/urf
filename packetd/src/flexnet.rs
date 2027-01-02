@@ -419,7 +419,7 @@ impl Flexnet {
             FromLink::Call(call) => self.on_call(*call),
             FromLink::Ui(ui) => self.on_ui(*ui),
             FromLink::Broadcast { via, .. } => self.on_announcement(via),
-            FromLink::ChannelClear(_) | FromLink::User(_) => {}
+            FromLink::StartedOver(_) | FromLink::ChannelClear(_) | FromLink::User(_) => {}
         }
     }
 

@@ -159,10 +159,23 @@ impl std::fmt::Debug for Tapped {
     }
 }
 
+pub(crate) struct StartedOver {
+    pub(crate) key: LinkKey,
+    pub(crate) ended: session::Attachment,
+    pub(crate) session: session::Session,
+}
+
+impl std::fmt::Debug for StartedOver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StartedOver").field("key", &self.key).finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum FromLink {
     Frame(Tapped),
     Up(LinkKey, CameUp),
+    StartedOver(StartedOver),
     Broadcast { via: Via<port::Num>, info: Bytes },
     Call(Box<Calling>),
     Ui(Box<PassingUi>),

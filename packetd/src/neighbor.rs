@@ -143,10 +143,6 @@ pub(crate) trait Linked<T: Default> {
 
     fn link_up(&mut self, via: Via<port::Num>);
 
-    fn link_reset(&mut self, via: Via<port::Num>) {
-        self.link_up(via);
-    }
-
     /// The link to a neighbor is gone, and with it every call on it.
     fn link_lost(&mut self, via: Via<port::Num>);
 
@@ -229,11 +225,8 @@ pub(crate) trait Linked<T: Default> {
     /// What the neighbor links have said: up, started over, or gone.
     fn poll_links(&mut self) {
         let polled = self.links().poll();
-        for via in polled.up {
+        for via in polled.up.into_iter().chain(polled.reset) {
             self.link_up(via);
-        }
-        for via in polled.reset {
-            self.link_reset(via);
         }
         for via in polled.lost {
             self.link_lost(via);
