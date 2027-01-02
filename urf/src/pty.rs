@@ -33,7 +33,7 @@ pub fn open() -> io::Result<Pty> {
 fn make_terminal(slave: &OwnedFd) -> io::Result<()> {
     use std::os::fd::AsRawFd;
 
-    for module in [c"ptem", c"ldterm"] {
+    for module in [c"ptem", c"ldterm", c"ttcompat"] {
         // SAFETY: `I_PUSH` takes the null-terminated name of a module, and
         // `module` is a `CStr`. The system only reads it.
         if unsafe { libc::ioctl(slave.as_raw_fd(), libc::I_PUSH, module.as_ptr()) } < 0 {
