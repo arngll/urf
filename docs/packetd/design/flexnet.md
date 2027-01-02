@@ -1232,11 +1232,14 @@ the joining of two links, and the finding of neighbors, which
 only while the far link is up, a DM only when the far side ended the call,
 and nothing after silence; that a link is disconnected only when everything
 said on the other has gone into it, the line that names a failed link
-included; and that when one link has ended the other does too.  It has a
-configuration for each of five faults that these have to find.  The choice
-of the way onward and the rewriting of the path are under no model and have
-worked examples and a property test.  Which DMs the node sends on is under
-no model either, and has worked examples in
+included; and that when one link has ended the other does too.  Each
+station in it may also poll the other with a UI frame, and a station whose
+link has ended may send a DM at any time after.  The model checks that such
+a DM reaches only a station that polled, and that one poll lets one DM
+through.  It has a configuration for each of seven faults that these have to
+find.  The choice of the way onward and the rewriting of the path are under
+no model and have worked examples and a property test.  Which DMs the node
+sends on also has worked examples in
 `packetd/src/flexnet/tests/passing.rs`.
 
 Which frames the node takes is in the switch's model of a heard frame,
