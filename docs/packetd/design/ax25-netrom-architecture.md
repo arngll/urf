@@ -7675,8 +7675,8 @@ a task that sleeps and not a thread that looks at its timers.
 
 An Ack is sent by the station that the frame is for, in its own name
 (`arngll::relay::acknowledger`), and the reply to the client says whether the
-frame was acknowledged and how many tries it took, which is what `call --msg`
-reports.  The switch acknowledges only what was sent to one of the port's
+frame was acknowledged and how many tries it took, which is what `packetctl
+send` reports.  The switch acknowledges only what was sent to one of the port's
 addresses, and not a frame for another station, nor its own echo off the
 ether.  A data frame to all stations is heard like one for us, and is sent
 once and acknowledged by nobody.  A client may say whether an acknowledgment
@@ -7807,8 +7807,8 @@ that has acknowledged such a frame acknowledges it again and does not deliver
 it.  ARNGLL is a datagram service, and as with IP it is left to the protocol
 above, or to the client, to expect a packet that comes twice or not at all.
 
-`call --msg` sends one datagram, over AX.25 or ARNGLL (`--relay`,
-`--no-ack`), and `call --recv` prints those the node hears.
+`packetctl send` sends one datagram, over AX.25 or ARNGLL (`--relay`,
+`--no-ack`), and `packetctl recv` prints those that arrive.
 
 **Security** (`security`).  A port whose `arngll` block holds a `security`
 block seals every ARNGLL frame it sends and hears only what opens: the keys are

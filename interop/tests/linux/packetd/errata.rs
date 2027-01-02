@@ -556,17 +556,8 @@ fn r7_siocrsgfacilities_fails_on_a_rose_socket() {
 }
 
 fn ui_to(linux: &GuestAndPacketd, call: &str) {
-    let (sent, _, said) = bins().place_call(&[
-        call,
-        "--from",
-        CALL,
-        "--port",
-        PORT,
-        "--msg",
-        "HELLO",
-        "--client",
-        &linux.client_socket,
-    ]);
+    let (sent, _, said) =
+        bins().send_datagram(&linux.client_socket, &[call, PORT, "HELLO", "--from", CALL]);
     assert!(sent, "{said}");
 }
 

@@ -34,19 +34,10 @@ fn a_digipeater_that_is_only_packetd_and_packetctl_repeats_for_its_alias() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&observer.client.url()));
 
-    let (ok, stdout, stderr) = bins.place_call(&[
-        "CQ",
-        "--from",
-        "VK2DOT",
-        "--port",
-        "2m",
-        "--via",
-        "RELAY",
-        "--msg",
-        "hello all",
-        "--client",
+    let (ok, stdout, stderr) = bins.send_datagram(
         &sender.client.url(),
-    ]);
+        &["CQ", "2m", "hello all", "--from", "VK2DOT", "--via", "RELAY"],
+    );
     assert!(ok, "the UI frame was not sent:\nstdout: {stdout}\nstderr: {stderr}");
 
     let heard = runtime.block_on(async {

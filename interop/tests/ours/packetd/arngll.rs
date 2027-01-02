@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! ARNGLL between packetd over the ether: a datagram sent by `call
-//! --msg` from B reaches `call --recv` on A with the exact text, and
+//! ARNGLL between packetd over the ether: a datagram sent by `packetctl
+//! send` from B reaches `packetctl recv` on A with the exact text, and
 //! B's node is acknowledged by A's at the MAC on the first try;
 //! sent through C as relay, it reaches A sent on by C, and is
 //! acknowledged on the first try.
@@ -43,44 +43,23 @@ fn an_arngll_message_from_one_packetd_reaches_the_other_directly_and_through_a_r
     // A listens for ARNGLL datagrams, and says so before B sends.
     let recv_log = dir.join("a-recv.log");
     let _recv = spawn(
-        &bins.call(),
-        &[
-            "--recv",
-            "--protocol",
-            "arngll",
-            "--from",
-            "N7LEM",
-            "--port",
-            "vhf",
-            "--seconds",
-            "20",
-            "--client",
-            &a_client_socket,
-        ],
+        &bins.packetctl(),
+        &["--server", &a_client_socket, "recv", "vhf", "--from", "N7LEM", "--arngll"],
         &recv_log,
     );
     assert!(
-        log_says(&recv_log, "listening for", Duration::from_secs(5)),
+        log_says(&recv_log, "listening on port vhf", Duration::from_secs(5)),
         "A's receiver never started: {}",
         tail(&recv_log)
     );
 
     // B sends one message to A.
-    let (ok, _, stderr) = bins.place_call(&[
-        "N7LEM",
-        "--from",
-        "VK2DOT",
-        "--protocol",
-        "arngll",
-        "--port",
-        "vhf",
-        "--msg",
-        "hello from B",
-        "--client",
+    let (ok, stdout, stderr) = bins.send_datagram(
         &b_client_socket,
-    ]);
+        &["N7LEM", "vhf", "hello from B", "--from", "VK2DOT", "--arngll"],
+    );
     assert!(
-        ok && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
+        ok && stdout.contains("acknowledged by N7LEM on port vhf, try 1"),
         "B's message was not acknowledged:\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -107,23 +86,12 @@ fn an_arngll_message_from_one_packetd_reaches_the_other_directly_and_through_a_r
 
     // B sends another through C as relay: C sends it on, so A
     // hears it sent on by C and acknowledges it on the first try.
-    let (ok, _, stderr) = bins.place_call(&[
-        "N7LEM",
-        "--from",
-        "VK2DOT",
-        "--protocol",
-        "arngll",
-        "--port",
-        "vhf",
-        "--relay",
-        "VK3XX",
-        "--msg",
-        "hello via C",
-        "--client",
+    let (ok, stdout, stderr) = bins.send_datagram(
         &b_client_socket,
-    ]);
+        &["N7LEM", "vhf", "hello via C", "--from", "VK2DOT", "--arngll", "--relay", "VK3XX"],
+    );
     assert!(
-        ok && stderr.contains("acknowledged by N7LEM on port vhf, try 1"),
+        ok && stdout.contains("acknowledged by N7LEM on port vhf, try 1"),
         "B's message through C was not acknowledged:\nstderr: {stderr}\nB:\n{}\nC:\n{}",
         tail(&dir.join("b.log")),
         tail(&dir.join("c.log"))
@@ -185,49 +153,26 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
 
     let recv_log = dir.join("a-recv.log");
     let _recv = spawn(
-        &bins.call(),
-        &[
-            "--recv",
-            "--protocol",
-            "arngll",
-            "--from",
-            "N7LEM",
-            "--port",
-            "vhf",
-            "--seconds",
-            "20",
-            "--client",
-            &a_client_socket,
-        ],
+        &bins.packetctl(),
+        &["--server", &a_client_socket, "recv", "vhf", "--from", "N7LEM", "--arngll"],
         &recv_log,
     );
     assert!(
-        log_says(&recv_log, "listening for", Duration::from_secs(5)),
+        log_says(&recv_log, "listening on port vhf", Duration::from_secs(5)),
         "A's receiver never started: {}",
         tail(&recv_log)
     );
 
     let send = |from: &str, client_socket: &str, text: &str| {
-        bins.place_call(&[
-            "N7LEM",
-            "--from",
-            from,
-            "--protocol",
-            "arngll",
-            "--port",
-            "vhf",
-            "--msg",
-            text,
-            "--client",
-            client_socket,
-        ])
+        let words = ["N7LEM", "vhf", text, "--from", from, "--arngll"];
+        bins.send_datagram(client_socket, &words)
     };
 
     // B shares a key with A, which asks it for a beacon first: its message
     // is heard and acknowledged on the second try.
-    let (ok, _, stderr) = send("VK2DOT", &b.client.url(), "sealed by B");
+    let (ok, stdout, stderr) = send("VK2DOT", &b.client.url(), "sealed by B");
     assert!(
-        ok && stderr.contains("acknowledged by N7LEM on port vhf, try 2"),
+        ok && stdout.contains("acknowledged by N7LEM on port vhf, try 2"),
         "B's message was not acknowledged:\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -244,9 +189,9 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
     );
 
     // D sends unsecured: A neither hears nor acknowledges it.
-    let (_, _, stderr) = send("W1AW", &d.client.url(), "plain from D");
+    let (ok, _, stderr) = send("W1AW", &d.client.url(), "plain from D");
     assert!(
-        stderr.contains("no acknowledgment from N7LEM after 3 tries"),
+        !ok && stderr.contains("no acknowledgment from N7LEM after 3 tries"),
         "D's message was acknowledged:\nstderr: {stderr}\nA:\n{}",
         tail(&dir.join("a.log"))
     );

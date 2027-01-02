@@ -5,8 +5,9 @@ named ROSE nodes, and tells packetd to serve its clients and start its
 ports.  It also shows what packetd measures on each port ("The ports",
 below) and the frames that packetd sends and receives ("Watching the
 frames", below), it tests whether a station answers ("Testing a
-station", below), and it asks a station what it can do ("Asking a
-station what it can do", below).
+station", below), it asks a station what it can do ("Asking a station
+what it can do", below), and it sends and prints datagrams ("Sending and
+receiving datagrams", below).
 It configures packetd over `packet.v1.Control` (packet-api.md, "The
 Station"), which packetd serves on its control socket.  packetd's own
 configuration holds no callsign, alias, address, neighbor or route, so
@@ -54,6 +55,9 @@ packetd restarts.
 | `packetctl monitor [PORT]... [--capture FILE]` | Prints each frame that packetd sends or receives on the ports named, or on every port if none is named, until it is interrupted ("Watching the frames", below).  With `--capture` it also saves each frame in a new pcapng file ("Saving the frames", below). |
 | `packetctl test STATION PORT --from ADDRESS [--via DIGIPEATER]... [--count N] [--size OCTETS] [--timeout TIME]` | Sends the station AX.25 TEST commands from the address, and prints a line for each with what came back and how long it took ("Testing a station", below). |
 | `packetctl query STATION PORT --from ADDRESS [--via DIGIPEATER]... [--timeout TIME]` | Asks the station with an AX.25 XID command which functions and sizes it supports, and prints what it names ("Asking a station what it can do", below). |
+| `packetctl send STATION PORT TEXT --from ADDRESS [--via DIGIPEATER]... [--pid PID]` | Sends the text to the station as one AX.25 UI frame ("Sending and receiving datagrams", below).  `--pid` is the PID of the frame, in decimal, and is 240 (0xF0, no layer 3) if not given. |
+| `packetctl send STATION PORT TEXT --from ADDRESS --arngll [--relay ADDRESS] [--no-ack]` | Sends the text as one ARNGLL message, through a relay if one is named, and says whether the station acknowledged it. |
+| `packetctl recv PORT --from ADDRESS [--arngll] [--timeout TIME]` | Prints each AX.25 UI frame, or with `--arngll` each ARNGLL message, that arrives on the port for the address, until it is interrupted or the time is over. |
 
 A ROSE route in the file does not need a separate statement for its
 neighbor.  `apply` configures the station that the route goes through as
@@ -63,8 +67,8 @@ packetd has two sockets, and packetctl takes an option for each before
 the command: `packetctl --control PATH routes`, `packetctl --server
 ADDRESS monitor`.
 
-Every command but `monitor`, `test` and `query` connects to packetd's
-control socket, the one that `control` names in packetd's own
+Every command but `monitor`, `test`, `query`, `send` and `recv` connects
+to packetd's control socket, the one that `control` names in packetd's own
 configuration.  `--control` gives its path.  Without that option
 packetctl uses the `control` line of the file's `packetd` block, which
 is written `control unix "PATH"`.  There is no default, and if neither
@@ -269,6 +273,39 @@ a refusal is an answer.  packetd refuses the query while it has a link
 with the station from the same address, or a call between them is being
 made.
 
+## Sending and receiving datagrams
+
+`packetctl send` sends one datagram, without a call.  It is an AX.25 UI
+frame, or with `--arngll` an ARNGLL message:
+
+```
+$ packetctl send CQ vhf0 "hello all" --from KZ2X-9 --via RELAY
+sent to CQ on port vhf0
+$ packetctl send N7LEM vhf0 "hello" --from KZ2X --arngll
+acknowledged by N7LEM on port vhf0, try 1
+```
+
+Nothing acknowledges a UI frame, so `send` says only that packetd took it.
+packetd sends an ARNGLL message again until the station acknowledges it or
+the tries of the port are used up.  If no acknowledgment came, packetctl
+says so and exits with a failure status.  With `--no-ack` the message
+asks for none and goes once.
+
+`packetctl recv` prints the datagrams that arrive on a port, one to a
+line:
+
+```
+$ packetctl recv vhf0 --from KZ2X --arngll
+listening on port vhf0
+ARNGLL N7LEM > KZ2X via VK2DOT, from relay on port vhf0: hello
+```
+
+It binds the address that `--from` gives for as long as it runs, as `test`
+does, and says on standard error when it has.  A control character in a
+datagram is printed as a dot, because the text comes from the air and could
+otherwise change the settings of the terminal.  `recv` runs until it is
+interrupted, or for the time that `--timeout` gives.
+
 ## The file
 
 ```kdl
@@ -322,7 +359,7 @@ port "vhf1" {
 | Statement | Means |
 |---|---|
 | `packetd { control unix ... }` | packetd's control socket, the one that `control` names in packetd's own configuration. |
-| `packetd { server unix\|url ... }` | packetd's client socket, the one that `clients` names in packetd's own configuration.  Only `monitor`, `test` and `query` use it, and the line may be left out. |
+| `packetd { server unix\|url ... }` | packetd's client socket, the one that `clients` names in packetd's own configuration.  Only `monitor`, `test`, `query`, `send` and `recv` use it, and the line may be left out. |
 | `netrom { id; alias }` | The NET/ROM node.  `id` is the address that its links, circuits and NODES broadcasts come from, and `alias` is the alias that NODES gives it; without `alias` it has none.  Without this block packetd runs no NET/ROM. |
 | `netrom { route NEIGHBOR port= quality= inp3= negative_limit= }` | A static NET/ROM route.  The neighbor is locked on the port at the quality given, 1 to 255, and packetd brings up the link to it and keeps it up.  With `inp3=#true`, packetd also measures the link with INP3.  `negative_limit="30s"`, which only a neighbor with `inp3=#true` can have, is how long the link may take to accept word that a node is lost or further away.  When it takes longer, packetd drops the link and makes it again, as INP3 asks.  The limit is a time more than zero, with its unit, and is 10 s if not given; a slow link with a large window may need more.  `negative_limit="none"` leaves a slow link up (interop-gaps.md, "INP3 without a limit for negative news"). |
 | `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links, and every X.121 address it answers for, with one `address` for each.  Without this block packetd runs no ROSE. |

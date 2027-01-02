@@ -4,7 +4,9 @@ mod capture;
 mod monitor;
 mod plan;
 mod query;
+mod recv;
 mod remote;
+mod send;
 mod test;
 
 use anyhow::Context;
@@ -30,7 +32,7 @@ use plan::Clients;
 #[derive(Parser)]
 #[command(
     name = "packetctl",
-    about = "Set packetd's station identity, neighbors and routes, bring it up, show its ports, watch its frames, test whether a station answers, and ask what it can do"
+    about = "Set packetd's station identity, neighbors and routes, bring it up, show its ports, watch its frames, send and receive datagrams, test whether a station answers, and ask what it can do"
 )]
 struct Args {
     #[arg(long, default_value = "/etc/urf/packetctl.kdl")]
@@ -54,6 +56,8 @@ enum Command {
     Monitor(monitor::Command),
     Test(test::Command),
     Query(query::Command),
+    Send(send::Command),
+    Recv(recv::Command),
     #[command(flatten)]
     Control(ControlCommand),
 }
@@ -360,6 +364,12 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
         }
         Some(Command::Query(query)) => {
             return query.run(&server_socket(&args)?, &mut std::io::stdout()).await;
+        }
+        Some(Command::Send(send)) => {
+            return send.run(&server_socket(&args)?, &mut std::io::stdout()).await;
+        }
+        Some(Command::Recv(recv)) => {
+            return recv.run(&server_socket(&args)?, &mut std::io::stdout()).await;
         }
         Some(Command::Control(command)) => command,
         None => ControlCommand::Apply,

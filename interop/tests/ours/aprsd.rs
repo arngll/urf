@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use std::path::Path;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use aprs_api::aprs_client::AprsClient;
@@ -59,27 +58,9 @@ aprs {{
 }
 
 fn send_position(bins: &Bins, client_socket: &str) {
-    let sent = Command::new(bins.call())
-        .args([
-            "APRS",
-            "--from",
-            "W1AW",
-            "--protocol",
-            "ax25",
-            "--port",
-            "vhf",
-            "--client",
-            client_socket,
-            "--msg",
-            "!4200.00N/07200.00W#",
-        ])
-        .output()
-        .expect("run call");
-    assert!(
-        sent.status.success(),
-        "the datagram went out: {}",
-        String::from_utf8_lossy(&sent.stderr)
-    );
+    let words = ["APRS", "vhf", "!4200.00N/07200.00W#", "--from", "W1AW"];
+    let (ok, _, stderr) = bins.send_datagram(client_socket, &words);
+    assert!(ok, "the datagram went out: {stderr}");
 }
 
 fn record(serve: &Path, id: &str) -> Option<aprs_api::StationRecord> {

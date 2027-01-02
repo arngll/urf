@@ -30,14 +30,14 @@ Binaries:
 
 * `packetd <config.kdl>`: the node.
 * `packetctl`: gives a running packetd its identity, neighbors and
-  routes, and tells it to serve its clients and start its ports.
+  routes, tells it to serve its clients and start its ports, watches its
+  frames, and sends and prints datagrams.
 * `ether`: a modem with no radio in it, for tests.  Its channels lose
   and delay frames as decided by a seed.
 * `ipmodemd <ipmodemd.kdl>`: an IP modem, which carries frames over UDP
   or TCP, for reaching other stations on the Internet or other software
   on a network.
-* `call`: places a call, sends a datagram or prints what the node
-  hears, through a node's session interface.
+* `call`: places a call through a node's session interface.
 
 ## Building and testing
 

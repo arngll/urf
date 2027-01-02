@@ -70,13 +70,22 @@ impl Bins {
     /// Run `call` with these arguments, and return whether it succeeded,
     /// its stdout and its stderr.
     pub fn place_call(&self, args: &[&str]) -> (bool, String, String) {
-        let output = Command::new(self.call()).args(args).output().expect("run call");
-        (
-            output.status.success(),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        )
+        said(Command::new(self.call()).args(args))
     }
+
+    pub fn send_datagram(&self, client_socket: &str, args: &[&str]) -> (bool, String, String) {
+        let to_packetd = ["--server", client_socket, "send"];
+        said(Command::new(self.packetctl()).args(to_packetd).args(args))
+    }
+}
+
+fn said(command: &mut Command) -> (bool, String, String) {
+    let output = command.output().expect("run the program");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
 }
 
 /// The address of a gRPC service: a packetd's session interface, or the

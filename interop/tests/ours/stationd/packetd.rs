@@ -759,21 +759,12 @@ fn a_rose_call_to_a_services_station_id_reaches_the_service() {
 fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_packetd() {
     let bin = Bins::from_env();
     let stations = pair(bin, |s| s, |s| s);
-    let (ok, stdout, stderr) = stations.call(&[
-        "N7LEM",
-        "--from",
-        "VK2DOT",
-        "--protocol",
-        "arngll",
-        "--port",
-        "vhf",
-        "--msg",
-        "hello from VK2DOT",
-        "--client",
+    let (ok, stdout, stderr) = stations.bin.send_datagram(
         &stations.client_socket(1),
-    ]);
+        &["N7LEM", "vhf", "hello from VK2DOT", "--from", "VK2DOT", "--arngll"],
+    );
     assert!(
-        ok && stderr.contains("acknowledged by N7LEM on port vhf"),
+        ok && stdout.contains("acknowledged by N7LEM on port vhf"),
         "the datagram was not acknowledged:\nstdout: {stdout}\nstderr: {stderr}\n{}",
         stations.packetd_logs()
     );

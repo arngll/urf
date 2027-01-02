@@ -21,7 +21,7 @@ pub(crate) struct Remote {
     pub(crate) timeout: Duration,
 }
 
-fn time(text: &str) -> Result<Duration, String> {
+pub(crate) fn time(text: &str) -> Result<Duration, String> {
     urf::kdl::duration_text(text).ok_or_else(|| "not a time such as \"10s\"".to_owned())
 }
 

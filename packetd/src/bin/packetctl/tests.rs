@@ -10,7 +10,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use urf::dial::SocketPath;
 use urf::packet::Control;
 use urf::packet::calls::{Ax25, Bind};
-use urf::packet::double::{Double, serve_at, serve_control};
+use urf::packet::double::{Double, Recorder, serve_at, serve_control};
 use urf::packet::identity::File;
 
 use clap::Parser;
@@ -32,12 +32,13 @@ use urf::station::wire::{
     PortIdentity, RouteAdd, RouteRemove, Routes, Step,
 };
 use urf::station::{Ssid, SsidRange};
-use urf::{ax25, flexnet, netrom, port, rose};
+use urf::{arngll, ax25, flexnet, netrom, port, rose};
 use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
 
 use super::plan::Clients;
 use super::{
-    Args, Asked, Change, Command, control_socket, monitor, plan, query, server_socket, test, up,
+    Args, Asked, Change, Command, control_socket, monitor, plan, query, recv, send, server_socket,
+    test, up,
 };
 
 fn check(text: &str) -> String {
@@ -1173,4 +1174,285 @@ async fn ports_asks_the_control_socket_and_prints_a_line_for_each_port() {
          channel busy 12%\n\
          inet: paclen 256, streams cut at 256\n"
     );
+}
+
+fn sending(words: &[&str]) -> send::Command {
+    let Some(Command::Send(command)) = args(words).command else {
+        panic!("the send command");
+    };
+    command
+}
+
+fn receiving(words: &[&str]) -> recv::Command {
+    let Some(Command::Recv(command)) = args(words).command else {
+        panic!("the recv command");
+    };
+    command
+}
+
+fn ham(text: &str) -> arngll::Address {
+    arngll::Address::parse(text).unwrap()
+}
+
+fn hi_by_ax25() -> ax25::wire::Send {
+    ax25::wire::Send {
+        port: vhf(),
+        source: id("KZ2X"),
+        destination: id("N7LEM"),
+        via: Path::DIRECT,
+        pid: ax25::wire::ClientPid::try_from(0xF0).unwrap(),
+        info: Bytes::from_static(b"hi all"),
+        mode: None,
+    }
+}
+
+fn hi_by_arngll() -> arngll::wire::Send {
+    arngll::wire::Send {
+        port: vhf(),
+        source: ham("KZ2X"),
+        destination: arngll::wire::Destination::Station(ham("N7LEM/1")),
+        relay: None,
+        acknowledge: Some(true),
+        payload: Bytes::from_static(b"hi all"),
+        mode: None,
+        protocol: None,
+    }
+}
+
+#[test]
+fn send_makes_a_ui_frame_with_the_path_and_the_pid_given() {
+    let plain = sending(&["send", "N7LEM", "vhf", "hi all", "--from", "KZ2X"]);
+    assert_eq!(plain.datagram().unwrap(), send::Datagram::Ui(hi_by_ax25()));
+
+    let words = ["--from", "KZ2X", "--via", "RELAY", "--via", "WIDE1-1", "--pid", "204"];
+    let routed = sending(&[&["send", "N7LEM", "vhf", "hi all"], &words[..]].concat());
+    let expected = ax25::wire::Send {
+        via: Path::new(vec![id("RELAY"), id("WIDE1-1")]).unwrap(),
+        pid: ax25::wire::ClientPid::try_from(0xCC).unwrap(),
+        ..hi_by_ax25()
+    };
+    assert_eq!(routed.datagram().unwrap(), send::Datagram::Ui(expected));
+}
+
+#[test]
+fn send_makes_an_arngll_message_that_may_go_through_a_relay_and_need_no_answer() {
+    let words = ["send", "N7LEM/1", "vhf", "hi all", "--from", "KZ2X", "--arngll"];
+    let plain = sending(&words).datagram().unwrap();
+    assert_eq!(plain, send::Datagram::Arngll(hi_by_arngll()));
+
+    let relayed = sending(&[&words[..], &["--relay", "VK2DOT", "--no-ack"]].concat());
+    let expected = arngll::wire::Send {
+        relay: Some(ham("VK2DOT")),
+        acknowledge: Some(false),
+        ..hi_by_arngll()
+    };
+    assert_eq!(relayed.datagram().unwrap(), send::Datagram::Arngll(expected));
+}
+
+#[test]
+fn send_refuses_an_option_of_the_other_protocol_and_too_many_digipeaters() {
+    let kind = |words: &str| {
+        let words = ["packetctl", "send", "N7LEM", "vhf", "hi", "--from", "KZ2X"]
+            .into_iter()
+            .chain(words.split(' '));
+        Args::try_parse_from(words).map(|_| ()).unwrap_err().kind()
+    };
+    assert_eq!(kind("--relay VK2DOT"), clap::error::ErrorKind::MissingRequiredArgument);
+    assert_eq!(kind("--no-ack"), clap::error::ErrorKind::MissingRequiredArgument);
+    assert_eq!(kind("--arngll --via RELAY"), clap::error::ErrorKind::ArgumentConflict);
+    assert_eq!(kind("--arngll --pid 204"), clap::error::ErrorKind::ArgumentConflict);
+
+    let hops = ["--via", "RELAY"].repeat(9);
+    let words = [&["send", "N7LEM", "vhf", "hi", "--from", "KZ2X"], &hops[..]].concat();
+    let refused = sending(&words).datagram().unwrap_err();
+    assert_eq!(refused.to_string(), "9 digipeaters: 8 is the most");
+}
+
+#[test]
+fn what_came_of_an_arngll_message_is_said() {
+    let words = ["send", "N7LEM", "vhf", "hi", "--from", "KZ2X", "--arngll"];
+    let outcome = |command: send::Command, acknowledged, tries| {
+        let sent = arngll::wire::Sent { acknowledged, tries };
+        command.outcome(sent).map_err(|failed| failed.to_string())
+    };
+    let said = |text: &str| Ok(text.to_owned());
+    let failed = |text: &str| Err(text.to_owned());
+    assert_eq!(outcome(sending(&words), true, 2), said("acknowledged by N7LEM on port vhf, try 2"));
+    assert_eq!(
+        outcome(sending(&words), false, 3),
+        failed("no acknowledgment from N7LEM after 3 tries")
+    );
+    assert_eq!(
+        outcome(sending(&words), false, 1),
+        failed("no acknowledgment from N7LEM after 1 try")
+    );
+    let unasked = sending(&[&words[..], &["--no-ack"]].concat());
+    assert_eq!(outcome(unasked, false, 1), said("sent to N7LEM on port vhf"));
+}
+
+async fn send_against(double: Double, words: &[&str]) -> (anyhow::Result<()>, String) {
+    let server = serve_at(double).await;
+    let mut out = Vec::new();
+    let ended = sending(words).run(&server, &mut out).await;
+    (ended, String::from_utf8(out).unwrap())
+}
+
+#[tokio::test]
+async fn send_hands_packetd_the_ui_frame_and_says_it_was_sent() {
+    let (double, recorder) = Double::recording();
+    let words = ["send", "N7LEM", "vhf", "hi all", "--from", "KZ2X"];
+    let (ended, printed) = send_against(double, &words).await;
+    ended.unwrap();
+    assert_eq!(printed, "sent to N7LEM on port vhf\n");
+    let packet = v1::send_pkt_request::Packet::Ax25(hi_by_ax25().into());
+    assert_eq!(recorder.sent(), vec![v1::SendPktRequest { packet: Some(packet) }]);
+}
+
+#[tokio::test]
+async fn send_fails_when_an_arngll_message_is_not_acknowledged() {
+    let (double, recorder) = Double::recording();
+    recorder.acknowledges(false);
+    let words = ["send", "N7LEM/1", "vhf", "hi all", "--from", "KZ2X", "--arngll"];
+    let (ended, printed) = send_against(double, &words).await;
+    assert_eq!(printed, "");
+    let failed = ended.unwrap_err().to_string();
+    assert_eq!(failed, "no acknowledgment from N7LEM/1 after 3 tries");
+    let packet = v1::send_pkt_request::Packet::Arngll(hi_by_arngll().into());
+    assert_eq!(recorder.sent(), vec![v1::SendPktRequest { packet: Some(packet) }]);
+}
+
+fn noon() -> jiff::Timestamp {
+    "2026-12-16T12:00:00Z".parse().unwrap()
+}
+
+fn ui_heard(via: &[&str], info: &'static [u8]) -> ax25::wire::Received {
+    ax25::wire::Received {
+        port: vhf(),
+        at: noon(),
+        source: id("KZ2X"),
+        destination: id("W1AW-5"),
+        via: via.iter().map(|call| Hop { id: id(call), repeated: true }).collect(),
+        pid: 0xF0,
+        command: true,
+        poll: false,
+        info: Bytes::from_static(info),
+        reception: None,
+    }
+}
+
+fn arngll_heard(relayed: Option<arngll::wire::Relayed>) -> arngll::wire::Received {
+    arngll::wire::Received {
+        port: vhf(),
+        at: noon(),
+        source: ham("W1AW"),
+        destination: arngll::wire::Destination::Station(ham("N7LEM/1")),
+        relayed,
+        payload: Bytes::from_static(b"73"),
+        reception: None,
+        protocol: None,
+    }
+}
+
+#[test]
+fn a_ui_frame_is_shown_with_its_path_its_pid_and_its_text() {
+    assert_eq!(
+        recv::ui_shown(&ui_heard(&["N7LEM", "RELAY"], b"73")),
+        "AX.25 KZ2X > W1AW-5 via N7LEM,RELAY pid 0xf0 on port vhf: 73"
+    );
+    assert_eq!(
+        recv::ui_shown(&ui_heard(&[], b"73")),
+        "AX.25 KZ2X > W1AW-5 pid 0xf0 on port vhf: 73"
+    );
+}
+
+#[test]
+fn a_control_character_in_a_datagram_does_not_reach_the_terminal() {
+    assert_eq!(
+        recv::ui_shown(&ui_heard(&[], b"\x1b[2Jgr\xc3\xbc\xc3\x9fe\r")),
+        "AX.25 KZ2X > W1AW-5 pid 0xf0 on port vhf: .[2Jgr\u{fc}\u{df}e."
+    );
+}
+
+#[test]
+fn an_arngll_message_names_its_relay_and_which_way_it_was_going() {
+    let through = |direction| {
+        let relayed = arngll::wire::Relayed { relay: ham("VK2DOT"), direction };
+        recv::arngll_shown(&arngll_heard(Some(relayed)))
+    };
+    assert_eq!(recv::arngll_shown(&arngll_heard(None)), "ARNGLL W1AW > N7LEM/1 on port vhf: 73");
+    assert_eq!(
+        through(Some(arngll::wire::Direction::TowardRelay)),
+        "ARNGLL W1AW > N7LEM/1 via VK2DOT, toward relay on port vhf: 73"
+    );
+    assert_eq!(
+        through(Some(arngll::wire::Direction::FromRelay)),
+        "ARNGLL W1AW > N7LEM/1 via VK2DOT, from relay on port vhf: 73"
+    );
+    assert_eq!(through(None), "ARNGLL W1AW > N7LEM/1 via VK2DOT on port vhf: 73");
+}
+
+#[test]
+fn an_arngll_message_for_everyone_or_for_a_group_says_so() {
+    let to = |destination| {
+        recv::arngll_shown(&arngll::wire::Received { destination, ..arngll_heard(None) })
+    };
+    assert_eq!(
+        to(arngll::wire::Destination::AllStations),
+        "ARNGLL W1AW > all stations on port vhf: 73"
+    );
+    let group = arngll::Group::Ipv6([0, 0, 0, 0, 0, 0, 1]);
+    assert_eq!(
+        to(arngll::wire::Destination::Group(group)),
+        "ARNGLL W1AW > group FA01 on port vhf: 73"
+    );
+}
+
+async fn recv_prints(hears: impl FnOnce(&Recorder), words: &[&str], expected: &str) {
+    let (double, recorder) = Double::recording();
+    let server = serve_at(double).await;
+    let command = receiving(words);
+    let (mut out, printed) = std::os::unix::net::UnixStream::pair().unwrap();
+    printed.set_nonblocking(true).unwrap();
+    let mut printed = BufReader::new(tokio::net::UnixStream::from_std(printed).unwrap()).lines();
+    let running = tokio::spawn(async move { command.run(&server, &mut out).await });
+    let followed = async {
+        while recorder.binds().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        hears(&recorder);
+        let line = printed.next_line().await.unwrap().unwrap();
+        recorder.end_registration();
+        (line, running.await.unwrap().unwrap_err().to_string())
+    };
+    let (line, ended) = tokio::time::timeout(Duration::from_secs(10), followed).await.unwrap();
+    assert_eq!(line, expected);
+    assert_eq!(ended, "packetd ended the endpoint");
+}
+
+#[tokio::test]
+async fn recv_prints_each_ui_frame_until_packetd_ends_the_endpoint() {
+    let hears = |recorder: &Recorder| recorder.hears(0, ui_heard(&[], b"73"));
+    let expected = "AX.25 KZ2X > W1AW-5 pid 0xf0 on port vhf: 73";
+    recv_prints(hears, &["recv", "vhf", "--from", "W1AW-5"], expected).await;
+}
+
+#[tokio::test]
+async fn recv_prints_each_arngll_message_until_packetd_ends_the_endpoint() {
+    let hears = |recorder: &Recorder| recorder.arngll_hears(0, arngll_heard(None));
+    let expected = "ARNGLL W1AW > N7LEM/1 on port vhf: 73";
+    recv_prints(hears, &["recv", "vhf", "--from", "N7LEM/1", "--arngll"], expected).await;
+}
+
+#[tokio::test]
+async fn recv_stops_without_an_error_after_the_time_given() {
+    let (double, recorder) = Double::recording();
+    let server = serve_at(double).await;
+    let words = ["recv", "vhf", "--from", "W1AW-5", "--timeout", "10ms"];
+    let mut out = Vec::new();
+    receiving(&words).run(&server, &mut out).await.unwrap();
+    assert_eq!(out, b"");
+    let name = ax25::wire::Name::new(id("W1AW-5").into(), vec![vhf()]);
+    let bind = Bind::<Ax25> { name, backlog: None, answer_time: None };
+    let bind = v1::bind_request::Protocol::Ax25(bind.into());
+    assert_eq!(recorder.binds(), vec![v1::BindRequest { protocol: Some(bind) }]);
 }
