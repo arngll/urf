@@ -43,7 +43,8 @@ configurable "monitor" facility.
 
 We provide a node/BBS/chat application, World Wide CONVERS,
 mail/message forwarding, a TTY Link operator port, and an APRS
-daemon.  An adapter for KISS TNC emulation is also provided.
+daemon.  An emulator of a TNC2 and of a TNC in WA8DED host mode is also
+provided.
 
 ## Status
 
@@ -426,7 +427,7 @@ The workspace's crates, from the bottom:
   connection.
 * `ubbnode`: the node, BBS, chat and CONVERS program, which stationd runs
   once per session.
-* `aprsd`, `kissemud`: the APRS daemon and the KISS TNC emulator.
+* `aprsd`, `kissemud`: the APRS daemon and the TNC emulator.
   `aprsd/client` is the library by which the other programs ask aprsd.
 * `ipgated`: IP over AX.25, NET/ROM, ROSE and ARNGLL on a TUN or TAP
   device.
