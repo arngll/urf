@@ -168,11 +168,12 @@ burst starts to sound up to two periods after the radio is keyed, because
 the callback may have just run and cpal keeps two periods in the device,
 and 400 ms is within the half second that a burst leaves for this
 (`LATENCY_ALLOWANCE`, see "LimitReached" in
-[channel-access](channel-access.md)).  A card with a longer period is
-refused when it is opened, with an error that names the card, its period
-and the longest period that would do, and at start-up timberwolf exits
-with that error.  Each time a card is opened, the period and the size of
-the ring buffer are logged for each direction.
+[channel-access](channel-access.md)).  On OpenBSD the delay is that of
+sndio's buffer, which [openbsd-sound](openbsd-sound.md) gives.  A card with
+a longer period is refused when it is opened, with an error that names the
+card, its period and the longest period that would do, and at start-up
+timberwolf exits with that error.  Each time a card is opened, the period
+and the size of the ring buffer are logged for each direction.
 
 ### When the sound card stops
 
@@ -180,7 +181,8 @@ A sound card can stop while timberwolf runs, for instance because it was
 unplugged or its driver stopped.  cpal has a thread for each of the
 card's two streams, and either stream can stop while the other goes on.
 cpal's ALSA thread then either ends after reporting one error or waits for
-the card without a limit.  If it was the input's thread,
+the card without a limit, and the thread of a stream on OpenBSD does the
+same (see [openbsd-sound](openbsd-sound.md)).  If it was the input's thread,
 `AudioInput::read` returns nothing from then on, and if it was the
 output's, nothing takes the audio that is written to the output.
 

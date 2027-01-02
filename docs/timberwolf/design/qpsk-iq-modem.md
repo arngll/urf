@@ -1522,7 +1522,8 @@ by its id, as here, or by its number, as in `hw:1,0`.  The kernel
 numbers the cards in the order it finds them, so the number of a USB
 card can change from one boot to the next, and the id is the better name
 for a configuration file.  `timberwolf --list-devices` prints the names
-to use.
+to use.  On OpenBSD `device` is a descriptor of sndio instead, such as
+`snd/0` (see [openbsd-sound](openbsd-sound.md)).
 
 A block with no `baseband` node uses the direct path.  `"carrier"` has
 no default frequency, and the configuration is rejected if it does not

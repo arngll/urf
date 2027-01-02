@@ -106,9 +106,11 @@ tried with a radio or a real sound card on any.
   ports or packages.  On FreeBSD two stations exchanged frames over a
   virtual cable whose buffer was 10 ms long, and none got through with a
   buffer of 20 or 40 ms.  The cause is not known.
-* On OpenBSD and illumos the audio library that it uses cannot reach a
-  sound card.  [OpenBSD sound](docs/timberwolf/design/openbsd-sound.md)
-  proposes a way for OpenBSD.
+* On OpenBSD it plays and records through `sndiod`, and does not start
+  unless `kern.audio.record` is 1.
+  [Sound on OpenBSD](docs/timberwolf/design/openbsd-sound.md) says how
+  to name a sound card there.
+* On illumos the audio library that it uses cannot reach a sound card.
 
 A station on any of these systems has its modem on another machine, or
 reaches others over the Internet through `ipmodemd`.

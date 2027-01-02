@@ -1,13 +1,9 @@
 # Sound on OpenBSD
 
-The owner approved this on 2 January 2027: the first of the options below,
-with timberwolf refusing to start while recording is muted.  None of it is
-built yet.
-
-timberwolf builds on OpenBSD 8.0 and its tests pass, but it cannot open a
-sound card there.  It reaches sound cards through the library cpal, which has
-no support for OpenBSD's audio system, sndio.  A station on OpenBSD has to have
-its modem on another machine until that changes.
+timberwolf reaches a sound card on OpenBSD through sndio, which is OpenBSD's
+audio system.  On the other systems it uses the library cpal, which has no
+support for sndio.  The module `timberwolf/audio/src/sndio.rs` implements cpal's
+traits over sndio, and the rest of timberwolf is the same on every system.
 
 ## How sndio works
 
@@ -59,6 +55,9 @@ channel '2m': recording is muted on this system, so the channel would always
 seem clear; set kern.audio.record=1 in /etc/sysctl.conf
 ```
 
+It asks again each time it reopens a card that has stopped, so a card is not
+taken back into use if recording has been muted since the start.
+
 It reads `kern.audio.record` with `sysctl`.  It does not read the card's own
 `record.enable`, which needs access to the audio control device that a program
 using `sndiod` does not have.  An operator who has muted recording in general
@@ -72,8 +71,8 @@ noticed.
    system by the traits `HostTrait`, `DeviceTrait` and `StreamTrait`, and the
    code in `cpal_backend.rs` that opens streams, sizes the ring buffers and
    keeps track of what has been played is written against those traits.  Its
-   tests already use an implementation of their own.  A module for OpenBSD
-   would implement them, and the rest would not change.
+   tests use an implementation of their own.  A module for OpenBSD implements
+   them, and the rest does not change.
 
 2. **Write a second `AudioBackend`.**  It would read and write sndio's buffers
    without cpal's types.  sndio has no callbacks, so at first sight this needs
@@ -85,28 +84,41 @@ noticed.
 3. **Add sndio to cpal itself.**  Every program that uses cpal would gain by it.
    It depends on cpal's maintainers and their releases.
 
-4. **Leave it.**  A station on OpenBSD runs its modem on another machine.
+4. **Have no sound on OpenBSD.**  A station on OpenBSD would run its modem on
+   another machine.
 
-## Recommendation
+## Decision
 
 Option 1.  It adds only what differs, and the code that decides when the radio
-may unkey stays the same on every system.  The module could be offered to cpal
-later, since it implements cpal's own traits.
+may unkey is the same on every system.  The module implements cpal's own traits,
+so it could be offered to cpal later.
 
-## How it would work
+## How it works
 
-`timberwolf/audio/src/sndio.rs` is compiled on OpenBSD only.  Each stream has a
+`timberwolf/audio/src/sndio.rs` is compiled on OpenBSD only, and
+`cpal_backend.rs` uses it there in place of cpal's own host.  Each stream has a
 thread.  The thread of an output calls the output's callback for a block of 480
 frames, writes the block to sndio, and waits until sndio takes more.  The
-callback fills a block with silence when there is nothing to send, as it does
-now, so the count of played frames never stops.  The thread of an input waits
-for a block and gives it to the input's callback.
+callback fills a block with silence when there is nothing to send, so the count
+of played frames never stops.  The thread of an input waits for a block and gives
+it to the input's callback.
+
+Neither thread waits for sndio longer than 100 ms at a time, and between waits it
+looks whether the stream has been closed.  Closing a stream therefore ends its
+thread even if the card no longer takes or delivers anything.  What an output has
+not yet played is then discarded.
 
 cpal tells an output's callback when the block it fills will be heard, and
 timberwolf computes from that how long the card still has to play.  The thread
 has the two numbers this needs: the frames it has written and the frames that
 sndio says have been played.  The difference between them, at the sample rate, is
 the delay.
+
+With the buffer measured above, a burst begins to sound up to 270 ms after the
+radio is keyed: the 260 ms of silence in sndio's buffer and a block that the
+thread holds are played first.  The half second that a burst leaves for this (see
+"The period of the sound card" in [dcd-streaming](dcd-streaming.md)) covers it.
+An operator who gives `sndiod` a longer buffer with `-b` lengthens the delay.
 
 The samples are 16-bit integers, which every card has, and the thread converts
 them to and from the floating-point samples that timberwolf uses.  The stream
@@ -118,15 +130,24 @@ ends.  The reader then finds that no samples arrive and opens the card again,
 as [dcd-streaming](dcd-streaming.md) describes under "When the sound card
 stops".
 
-sndio cannot list devices.  `--list-devices` would show `default` and those of
+## Naming a device
+
+sndio cannot list devices.  `--list-devices` shows `default` and those of
 `snd/0` to `snd/7` that can be opened.  The `device` of a channel takes any
 descriptor that sndio takes.
 
-An operator who wants no other program to play sound over the radio names the
-card as `rsnd/0`, which goes past the server.
+A channel opens its device once for playing and once for recording.  According to
+`audio(4)`, only one open at a time is possible on a raw device such as
+`rsnd/0`, so a channel needs `sndiod`.  An operator who wants no other program to
+play sound over the radio gives the radio's card a name of its own in `sndiod`,
+for instance with `-f rsnd/0 -s default -f rsnd/1 -s radio`, and sets the
+channel's `device` to `snd/radio`.  Other programs use `snd/default` unless they
+are told otherwise.
 
 ## Testing
 
 The conversion of samples, the delay and the message about muted recording are
 tested without a card.  A test that is run on OpenBSD plays a frame into a
-monitor device and decodes it, which covers sending and receiving together.
+monitor device and decodes it, which covers sending and receiving together.  It
+is ignored unless it is asked for, because it needs a `sndiod` that was started
+with `-s default -m play,mon -s mon`.
