@@ -123,17 +123,24 @@ mod tests {
         assert_eq!(unknown, Vec::<String>::new());
     }
 
+    fn design_documents() -> Vec<std::path::PathBuf> {
+        let docs = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs");
+        let mut found = Vec::new();
+        for project in std::fs::read_dir(docs).expect("docs") {
+            let design = project.expect("a project's documents").path().join("design");
+            let Ok(documents) = std::fs::read_dir(design) else {
+                continue;
+            };
+            let paths = documents.map(|document| document.expect("a design document").path());
+            found.extend(paths.filter(|path| path.extension().is_some_and(|e| e == "md")));
+        }
+        found
+    }
+
     #[test]
     fn every_whole_config_in_a_design_document_is_accepted() {
         let mut checked = 0;
-        for entry in
-            std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/stationd/design"))
-                .expect("docs/stationd/design")
-        {
-            let path = entry.expect("a design document").path();
-            if path.extension().is_none_or(|e| e != "md") {
-                continue;
-            }
+        for path in design_documents() {
             let text = std::fs::read_to_string(&path).expect("read");
             for example in fenced(&text, "") {
                 if !example.lines().any(|l| l.starts_with("station {")) {
