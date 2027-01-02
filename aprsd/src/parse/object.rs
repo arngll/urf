@@ -17,7 +17,7 @@ use urf::geo::Position;
 const SHORTEST_ITEM_NAME: usize = 3;
 
 fn named(field: &[u8]) -> Result<ObjectName, Error> {
-    ObjectName::parse(String::from_utf8_lossy(field).trim())
+    ObjectName::parse(String::from_utf8_lossy(field).trim_end_matches(' '))
         .map_err(|_| Error::InvalidObject("name"))
 }
 
