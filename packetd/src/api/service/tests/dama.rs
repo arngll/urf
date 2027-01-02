@@ -71,6 +71,7 @@ impl Station {
         self.hears_raw(&master_sabm(master));
         let ring: Ring<Ax25> = rung(events).await;
         connected(self.answer_ax25(client, &ring.ringing).await.unwrap());
+        self.hears_raw(&master_sabm(master));
         let ua = ControlField::U {
             kind: UnnumberedKind::Ua,
             poll_final: PollFinal::Final(Final::Final),

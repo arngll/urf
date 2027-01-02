@@ -5,6 +5,7 @@ use std::time::Duration;
 use super::*;
 use crate::tests::fixtures::{local, mod8, remote, remote_to_local};
 use proptest::prelude::*;
+use urf::ax25::codec::Unnumbered;
 use urf_protocol::ax25::ControlField;
 
 const LIFETIME: Duration = Duration::from_secs(30);
@@ -266,6 +267,20 @@ fn rnr_not_suppressed() {
     tw.push(remote_to_local::s_response(SupervisoryKind::Rnr, 2, Final::NotFinal));
     tw.push(remote_to_local::s_response(SupervisoryKind::Rr, 3, Final::NotFinal));
     assert_eq!(tw.outbox_len(), 2);
+}
+
+#[test]
+fn a_ua_takes_the_place_of_one_still_waiting_to_go() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    let ua = |f| remote_to_local::u_response(Unnumbered::Ua, f);
+    let rnr = remote_to_local::s_response(SupervisoryKind::Rnr, 0, Final::NotFinal);
+    tw.push(ua(Final::NotFinal));
+    tw.push(rnr.clone());
+    tw.push(ua(Final::Final));
+    assert_eq!(tw.take_frames(), [ua(Final::Final), rnr]);
+
+    tw.push(ua(Final::Final));
+    assert_eq!(tw.take_frames(), [ua(Final::Final)]);
 }
 
 #[test]

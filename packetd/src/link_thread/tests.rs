@@ -964,6 +964,24 @@ fn a_dama_poll_of_another_link_wakes_this_one_to_send_the_disc_it_holds() {
 }
 
 #[test]
+fn a_masters_call_given_to_a_link_once_it_has_been_accepted_is_answered_at_the_next_poll() {
+    let params = LinkParams { dama_slave: Some(SLAVE), ..test_link_params() };
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+    let from_master = from_master(&lt);
+    let (attachment, _session) = session::attach();
+    let sabm = sabm_frame().as_dama_master();
+    let call = Addressed::parse(&sabm.encode()).unwrap();
+    lt.serve(switch::Served::Called(attachment, Box::new(call), Default::default()));
+    assert!(matches!(from_master.try_recv(), Ok(dama::Report::MasterSpeaks)));
+    assert!(from_master.is_empty() && port_rx.is_empty(), "the UA waits for a poll");
+
+    deliver(&mut lt, &frame_tx, &sabm);
+    let ua = Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Ua, Final::Final);
+    assert_eq!(turn(&from_master), (vec![ua], vec![]));
+    assert!(from_master.is_empty() && port_rx.is_empty());
+}
+
+#[test]
 fn a_link_that_answers_a_masters_disc_does_so_in_the_turn_and_is_then_under_no_master() {
     let params = LinkParams { dama_slave: Some(SLAVE), ..test_link_params() };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);

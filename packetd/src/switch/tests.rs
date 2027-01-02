@@ -1503,7 +1503,7 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
         Command::NewLink(Born { key, served, .. }) => {
             assert_eq!(key, LinkKey::between(VHF, "N7LEM", "RELAY"));
             assert!(
-                matches!(*served, Served::Session(..)),
+                matches!(*served, Served::Called(..)),
                 "the call is the session that accepted it"
             );
         }
@@ -4115,6 +4115,86 @@ fn a_masters_call_that_rang_before_it_was_refused_is_answered_outside_its_turn()
     assert!(handle.mac(VHF).unwrap().dama_reports().is_empty());
 }
 
+fn masters_call_accepted_after_it_rang(
+    handle: &Handle,
+    mgmt_rx: &crossbeam_channel::Receiver<Command>,
+) -> (crate::link_thread::LinkThread, crate::session::Session) {
+    let calls = listening_at(handle, "NJ7P");
+    handle.route_frame(VHF, &masters_sabm());
+    let session = answered(ringing(&calls));
+    let now = Instant::now();
+    let mut link = crate::link_thread::LinkThread::build(born(mgmt_rx), handle.clone(), now);
+    run_until_idle(&mut link, now);
+    (link, session)
+}
+
+fn masters_sabm() -> Bytes {
+    let poll = urf_protocol::ax25::Poll::Poll;
+    let sabm = Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabm, poll);
+    sabm.as_dama_master().encode()
+}
+
+fn turn_taken(
+    reports: &crossbeam_channel::Receiver<crate::dama::Report>,
+) -> (Vec<Frame>, Vec<Frame>) {
+    let Ok(crate::dama::Report::Turn(turn)) = reports.try_recv() else {
+        panic!("no turn");
+    };
+    let read = |frames: Vec<crate::port::Leaving>| {
+        frames.iter().map(|leaving| Frame::parse(leaving).unwrap()).collect()
+    };
+    (read(turn.answer), read(turn.data))
+}
+
+#[test]
+fn a_masters_call_that_rang_before_it_was_accepted_is_answered_first_when_the_master_calls_again() {
+    let (handle, mgmt_rx, port_rx) = dama_slave_handle();
+    let reports = handle.mac(VHF).unwrap().dama_reports();
+    let (mut link, session) = masters_call_accepted_after_it_rang(&handle, &mgmt_rx);
+    assert!(matches!(reports.try_recv(), Ok(crate::dama::Report::MasterSpeaks)));
+    let text = urf_protocol::ax25::Pid::NoLayer3;
+    session.send(text, Bytes::from_static(b"hello")).unwrap();
+    run_until_idle(&mut link, Instant::now());
+    assert!(reports.is_empty() && port_rx.is_empty(), "the UA waits for a poll");
+
+    handle.route_frame(VHF, &masters_sabm());
+    run_until_idle(&mut link, Instant::now());
+    let zero = urf_protocol::ax25::Seq::zero(Modulus::Mod8);
+    let no_poll = urf_protocol::ax25::Poll::NoPoll;
+    let hello = Bytes::from_static(b"hello");
+    let hello = Frame::command_i(id("N7LEM"), id("NJ7P"), zero, zero, no_poll, text, hello);
+    assert_eq!(turn_taken(&reports), (vec![nj7p_to_n7lem(Unnumbered::Ua)], vec![hello]));
+    assert!(reports.is_empty() && port_rx.is_empty());
+}
+
+#[test]
+fn a_masters_call_that_rang_before_it_was_accepted_is_answered_when_another_link_is_polled() {
+    let (handle, mgmt_rx, port_rx) = dama_slave_handle();
+    let reports = handle.mac(VHF).unwrap().dama_reports();
+    let (mut link, _session) = masters_call_accepted_after_it_rang(&handle, &mgmt_rx);
+    assert!(matches!(reports.try_recv(), Ok(crate::dama::Report::MasterSpeaks)));
+    assert!(reports.is_empty() && port_rx.is_empty(), "the UA waits for a poll");
+
+    handle.polled(&LinkKey::between(VHF, "N7LEM", "NJ7P-7"));
+    run_until_idle(&mut link, Instant::now());
+    assert_eq!(turn_taken(&reports), (vec![nj7p_to_n7lem(Unnumbered::Ua)], vec![]));
+    assert!(reports.is_empty() && port_rx.is_empty());
+}
+
+#[test]
+fn an_accepted_call_whose_link_no_thread_can_run_is_answered_with_a_dm() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening_at(&handle, "NJ7P");
+    handle.route_frame(VHF, &n7lem_to_nj7p(Unnumbered::Sabm));
+    let mut session = answered(ringing(&calls));
+
+    let no_thread = std::io::Error::from(std::io::ErrorKind::WouldBlock);
+    born(&mgmt_rx).not_started(&no_thread, &handle);
+    assert_eq!(sent_to_the_port(&port_rx), [nj7p_to_n7lem(Unnumbered::Dm)]);
+    assert_eq!(session.read_now(), Some(session::Received::Closed(session::Closed::NoRoom)));
+    assert_eq!(handle.link_count(), 0);
+}
+
 #[test]
 fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way() {
     use urf::monitor::wire::Frame as Seen;
@@ -4226,7 +4306,8 @@ fn the_same_two_stations_on_two_ports_have_a_link_on_each() {
 
     handle.route_frame(VHF, &sabm);
     assert!(dialed.inbox.frames.try_recv().is_ok());
-    assert_eq!(heard.inbox.frames.try_iter().count(), 1, "only the call that made it");
+    assert_eq!(call_of(*heard.served), sabm);
+    assert_eq!(heard.inbox.frames.try_iter().count(), 0, "only the call that made it");
     let _again = handle
         .dial(on(UHF), Route::through(vec![]), None, &[], IfLinked::Ride)
         .expect("handed to the link on uhf");
@@ -4514,7 +4595,7 @@ fn a_call_through_a_listening_digipeater_rings_it_with_the_path_on_either_side()
     assert_eq!(born.key, LinkKey::between(VHF, "W1AW", "VE7APU"));
     let route = Route::along(test_ids(&["175520", "2080", "NJ7P"]), vec![]);
     assert_eq!(born.origin, Origin { route, opened: Opened::Access });
-    assert_eq!(born.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(sabm.encode()));
+    assert_eq!(call_of(*born.served), sabm.encode());
 
     let disc = command_along(Unnumbered::Disc, "W1AW", "VE7APU", USER_TO_NJ7P);
     handle.route_frame(VHF, &disc.encode());
@@ -4555,7 +4636,9 @@ fn a_call_through_our_own_hops_before_a_digipeater_endpoint_goes_back_with_them_
     let born = born(&mgmt_rx);
     let route = Route::along(test_ids(&["2080", "NJ7P", "RELAY"]), test_ids(&["W1XX"]));
     assert_eq!(born.origin, Origin { route, opened: Opened::Access });
-    assert!(born.inbox.frames.try_recv().is_ok(), "the SABM is the link's");
+    let marked = [("W1XX", true), ("RELAY", true), ("NJ7P", false), ("2080", false)];
+    let marked = command_along(Unnumbered::Sabm, "W1AW", "VE7APU", &marked);
+    assert_eq!(call_of(*born.served), marked.encode());
 
     let disc = command_along(Unnumbered::Disc, "W1AW", "VE7APU", THROUGH_RELAY_TO_NJ7P);
     handle.route_frame(VHF, &disc.encode());
@@ -5061,6 +5144,13 @@ fn answered(held: crate::served::Held<Setting>) -> crate::session::Session {
     held.answer().try_recv().ok().flatten().expect("the call is answered")
 }
 
+fn call_of(served: Served) -> Bytes {
+    let Served::Called(_, call, _) = served else {
+        panic!("a link for the call");
+    };
+    call.encode()
+}
+
 fn by_the_router(end: crate::session::Attachment) -> Served {
     Served::Layer3(Owner::Netrom, end)
 }
@@ -5239,8 +5329,8 @@ fn a_call_whose_link_ends_while_it_rings_is_given_a_new_link_when_accepted() {
     let _session = answered(held);
     let called = born(&mgmt_rx);
     assert_eq!(called.key, key);
-    assert!(matches!(*called.served, Served::Session(..)));
-    assert_eq!(called.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(sabm));
+    assert_eq!(call_of(*called.served), sabm);
+    assert!(called.inbox.frames.try_recv().is_err(), "and nothing else");
 }
 
 const TO_NJ7P_AND_THROUGH_IT: [(&str, &[(&str, bool)]); 2] =
@@ -5422,8 +5512,10 @@ fn a_call_answered_with_a_paclen_brings_it_to_the_link_made_for_the_call() {
     let options = Settings::new(vec![Setting::Paclen(bounded(64))]).unwrap();
     let accepted = futures_util::FutureExt::now_or_never(ringing(&calls).accept(options));
     let _session = accepted.expect("answered at once").expect("accepted");
-    let Served::Session(_, paclen) = *born(&mgmt_rx).served else { panic!("a link for the call") };
-    assert_eq!(paclen, NonZeroU16::new(64));
+    let Served::Called(_, _, settings) = *born(&mgmt_rx).served else {
+        panic!("a link for the call");
+    };
+    assert_eq!(*settings, [Setting::Paclen(bounded(64))]);
 }
 
 #[test]
