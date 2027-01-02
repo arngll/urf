@@ -119,9 +119,19 @@ after the link went down answers the poll itself, in the same way.
 
 The switch also answers a marked DISC, a marked TEST, and a marked SABM
 that it refuses as it hears it, and each of these answers is a turn's if
-the command has P set.  A call that was offered to a program and is
-refused later is different.  The master may be polling another station by
-then, so that DM goes as any other frame of the port does.
+the command has P set.
+
+A call that rings is different.  The program that it was offered to may
+take seconds to answer, and the master may be polling another station by
+then.  The answer to such a call is therefore never part of the turn that
+its SABM gave, however quickly the program answers.  The DM that refuses
+it goes as any other frame of the port does.  When the program accepts
+it, the link comes up under the master and holds its UA, as it holds
+anything else it has to send, until the master next polls this station.
+The master's repeated SABM is such a poll, and so is a poll of another
+link of the port.  The UA goes first in that turn, and what the program
+has written in the meantime goes after it.  A repeated SABM does not add
+a second UA to one that is waiting.
 
 A call to the master goes by carrier sense, since no poll can come before
 the link exists, and XNet's connect slot is there for it.  If another link

@@ -106,6 +106,10 @@ that is leaving a link others still use.
    there is time for one to be queued.  An RR command with P set, which
    is our own enquiry, is not suppressed either: without it the link
    would wait another T1 in recovery and use up one of its N2 tries.
+7. A UA takes the place of one that is still queued, so a SABM that the
+   peer repeats before the link has had a turn is answered once.  The UA
+   has the F bit of the later SABM and keeps its place ahead of whatever
+   was queued after it.
 
 These rules apply when a frame is pushed.  The link also withdraws a
 queued REJ or SREJ when it answers a poll with a frame that makes the

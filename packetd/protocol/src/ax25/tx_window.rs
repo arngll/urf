@@ -333,6 +333,12 @@ impl TransmitWindow {
             | ControlField::S { kind: SupervisoryKind::Rr | SupervisoryKind::Rej, .. } => {
                 self.outbox.retain(|f| !is_plain_rr(f));
             }
+            ControlField::U { kind: UnnumberedKind::Ua, .. } => {
+                if let Some(waiting) = self.outbox.iter_mut().find(|f| is_ua(f)) {
+                    *waiting = frame;
+                    return;
+                }
+            }
             ControlField::S { kind: SupervisoryKind::Rnr | SupervisoryKind::Srej, .. }
             | ControlField::U { .. } => {}
         }
@@ -438,6 +444,11 @@ fn is_plain_rr(frame: &Frame) -> bool {
             ..
         }
     )
+}
+
+fn is_ua(frame: &Frame) -> bool {
+    use urf_protocol::ax25::ControlField;
+    matches!(frame.control(), ControlField::U { kind: UnnumberedKind::Ua, .. })
 }
 
 fn nr_of(asked: SupervisoryKind, frame: &Frame) -> Option<Seq> {

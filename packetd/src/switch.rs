@@ -685,7 +685,6 @@ impl Held {
         };
         let Unplaced { entry, inbox, params } =
             self.switch.unplaced(&self.key, &origin.route, heard.mode);
-        let frames = entry.tx.clone();
         let Some(outcome) = self.switch.place_answered(self.key, self.serial, entry) else {
             return false;
         };
@@ -694,14 +693,13 @@ impl Held {
                 negotiated.attach(Served::Called(attachment, Box::new(heard.frame), settings));
             }
             InsertOutcome::Inserted(registered) => {
-                let _ = frames.try_send(heard.frame);
                 self.switch.request_new_link(Born {
                     registered: Box::new(registered),
                     key: self.key,
                     inbox: Box::new(inbox),
                     link_params: Box::new(params.answering(&settings)),
                     origin,
-                    served: Box::new(Served::Session(attachment, paclen(&settings))),
+                    served: Box::new(Served::Called(attachment, Box::new(heard.frame), settings)),
                 });
             }
             refused @ (InsertOutcome::Held
@@ -823,13 +821,13 @@ pub(crate) enum Served {
 }
 
 impl Served {
-    fn attachment(self) -> Option<session::Attachment> {
+    fn into_parts(self) -> (Option<session::Attachment>, Option<urf::ax25::codec::Addressed>) {
         match self {
-            Self::Nobody => None,
+            Self::Nobody => (None, None),
             Self::Session(attachment, _)
             | Self::Layer3(_, attachment)
-            | Self::Circuit(_, attachment, _)
-            | Self::Called(attachment, ..) => Some(attachment),
+            | Self::Circuit(_, attachment, _) => (Some(attachment), None),
+            Self::Called(attachment, call, _) => (Some(attachment), Some(*call)),
         }
     }
 }
@@ -3056,14 +3054,18 @@ impl Born {
         tracing::error!(
             remote = %key.remote, local = %key.local, %why, "cannot start a thread for a link"
         );
-        for frame in inbox.frames.try_iter() {
+        let refuse = |frame| {
             switch.refuse_later(Heard { key, mode: link_params.mode, frame }, &origin.route);
-        }
+        };
+        inbox.frames.try_iter().for_each(refuse);
         drop(registered);
-        std::iter::once(*served)
-            .chain(inbox.attach.try_iter())
-            .filter_map(Served::attachment)
-            .for_each(|attachment| attachment.send_closed(session::Closed::NoRoom));
+        for served in std::iter::once(*served).chain(inbox.attach.try_iter()) {
+            let (attachment, call) = served.into_parts();
+            call.into_iter().for_each(refuse);
+            if let Some(attachment) = attachment {
+                attachment.send_closed(session::Closed::NoRoom);
+            }
+        }
     }
 }
 

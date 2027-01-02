@@ -568,6 +568,7 @@ impl LinkThread {
         if lt.placed_by_us() {
             lt.call();
         }
+        lt.report_figures();
         lt
     }
 
@@ -708,7 +709,9 @@ impl LinkThread {
         self.timing.kill_timeout = switch::idle_for(self.timing.kill_timeout, settings);
         self.hold_at_most(switch::window(settings));
         self.attach(session, switch::paclen(settings));
-        self.handle_frame(frame);
+        if let Some(frame) = self.read(frame) {
+            self.hear(frame, When::AsItComes);
+        }
     }
 
     /// A call placed on a link settling after one it gave up: asked
@@ -744,7 +747,7 @@ impl LinkThread {
     /// Call the station at the far end.
     ///
     /// Only for a link we are placing: an inbound link answers the
-    /// SABM already waiting in its frame queue.
+    /// SABM it is given.
     pub(crate) fn call(&mut self) {
         debug!(
             port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
@@ -1107,32 +1110,43 @@ impl LinkThread {
             self.repeated(&frame);
             return;
         }
-        self.figures.frames.hear(self.timing.now);
-        match frame.into_frame(self.ctx.modulus()) {
-            Ok(frame) => {
-                trace!(
-                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                    control = ?frame.control(), "frame in"
-                );
-                // A DAMA master polls the station, not the link: every
-                // link on the port has its turn.
-                let polled = frame.is_dama_poll();
-                if asks_for_a_link(frame.control()) {
-                    self.coming_up = CameUp::Answered;
-                }
-                let when = if polled { When::InTurn } else { When::AsItComes };
-                self.dispatch(Event::FrameReceived(frame), when);
-                if polled {
-                    self.offer_held(When::InTurn);
-                    self.take_turn();
-                    self.switch.polled(&self.key);
-                }
-            }
-            Err(e) => debug!(
-                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                error = %e, "frame this link cannot read"
-            ),
+        let Some(frame) = self.read(frame) else {
+            return;
+        };
+        // A DAMA master polls the station, not the link: every
+        // link on the port has its turn.
+        if frame.is_dama_poll() {
+            self.hear(frame, When::InTurn);
+            self.offer_held(When::InTurn);
+            self.take_turn();
+            self.switch.polled(&self.key);
+        } else {
+            self.hear(frame, When::AsItComes);
         }
+    }
+
+    fn read(&mut self, frame: Addressed) -> Option<urf::ax25::codec::Frame> {
+        self.figures.frames.hear(self.timing.now);
+        frame
+            .into_frame(self.ctx.modulus())
+            .inspect_err(|e| {
+                debug!(
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+                    error = %e, "frame this link cannot read"
+                );
+            })
+            .ok()
+    }
+
+    fn hear(&mut self, frame: urf::ax25::codec::Frame, when: When) {
+        trace!(
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+            control = ?frame.control(), "frame in"
+        );
+        if asks_for_a_link(frame.control()) {
+            self.coming_up = CameUp::Answered;
+        }
+        self.dispatch(Event::FrameReceived(frame), when);
     }
 
     fn handle_event(&mut self, event: Event) {
