@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use bstr::BString;
 use urf::station;
 use urf_mail::abtp::Key;
 use userd_client::srp::{ClientSession, Proved};
@@ -18,8 +19,8 @@ pub(crate) const REFUSAL: u8 = 0x05;
 pub enum Error {
     #[error("malformed handshake frame: {0}")]
     Malformed(String),
-    #[error("refused: {0}")]
-    Refused(String),
+    #[error("refused: {0:?}")]
+    Refused(BString),
     #[error("the caller's proof is wrong")]
     BadProof,
     #[error("the answerer's proof is wrong")]
@@ -88,9 +89,7 @@ impl Proving {
 fn expect(frame: &[u8], kind: u8) -> Result<&[u8], Error> {
     match frame.split_first() {
         None => Err(Error::Malformed("an empty frame".into())),
-        Some((&REFUSAL, reason)) => {
-            Err(Error::Refused(String::from_utf8_lossy(reason).into_owned()))
-        }
+        Some((&REFUSAL, reason)) => Err(Error::Refused(reason.into())),
         Some((&got, rest)) if got == kind => Ok(rest),
         Some((&got, _)) => Err(Error::Malformed(format!("expected {kind:#04x}, got {got:#04x}"))),
     }

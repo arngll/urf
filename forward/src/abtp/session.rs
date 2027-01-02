@@ -14,6 +14,8 @@
 //! must execute (send bytes, write to disk, etc.).
 
 use std::collections::{BTreeMap, VecDeque};
+
+use bstr::BString;
 use winnow::binary::{le_u16, le_u32, le_u64, length_take};
 use winnow::error::ContextError;
 use winnow::prelude::*;
@@ -40,7 +42,7 @@ pub enum State {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Transfer {
     /// Filename.
-    pub filename: String,
+    pub filename: BString,
     /// Total size in bytes (0 if unknown / streaming).
     pub total_size: u64,
     /// CRC-32 of the complete transfer data (for integrity verification).
@@ -53,16 +55,15 @@ impl Transfer {
     /// Binary format:
     /// ```text
     /// [4B crc32 LE][8B total_size LE]
-    /// [2B filename_len LE][N filename UTF-8]
+    /// [2B filename_len LE][N filename]
     /// ```
     pub(crate) fn encode(&self) -> Vec<u8> {
-        let name_bytes = self.filename.as_bytes();
-        let name_len = name_bytes.len().min(u16::MAX as usize);
+        let name_len = self.filename.len().min(u16::MAX as usize);
         let mut buf = Vec::with_capacity(14 + name_len);
         buf.extend_from_slice(&self.crc32.to_le_bytes());
         buf.extend_from_slice(&self.total_size.to_le_bytes());
         buf.extend_from_slice(&u16::try_from(name_len).unwrap_or(u16::MAX).to_le_bytes());
-        buf.extend_from_slice(&name_bytes[..name_len]);
+        buf.extend_from_slice(&self.filename[..name_len]);
         buf
     }
 
@@ -73,8 +74,7 @@ impl Transfer {
         let mut input = data;
         let (crc32, total_size, name) =
             (le_u32::<_, ContextError>, le_u64, length_take(le_u16)).parse_next(&mut input).ok()?;
-        let filename = String::from_utf8_lossy(name).into_owned();
-        Some(Self { filename, total_size, crc32 })
+        Some(Self { filename: name.into(), total_size, crc32 })
     }
 }
 
@@ -144,7 +144,7 @@ pub enum Action {
     Acknowledged {
         crc32: u32,
     },
-    Refused(String),
+    Refused(BString),
 }
 
 pub fn frames(actions: Vec<Action>) -> Vec<Vec<u8>> {
@@ -365,8 +365,7 @@ impl AbtpSession {
 
     fn on_nak(&mut self, seq: u16, payload: &[u8]) {
         if self.answers(seq) {
-            let reason = String::from_utf8_lossy(payload).into_owned();
-            self.actions.push(Action::Refused(reason));
+            self.actions.push(Action::Refused(payload.into()));
         }
     }
 

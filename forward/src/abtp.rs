@@ -42,9 +42,10 @@ use crate::abtp::session::Action;
 use crate::abtp::session::Transfer;
 use crate::envelope;
 use crate::session::TxEntry;
+use bstr::BString;
 use urf_mail::Delivery;
 use urf_mail::abtp::Key;
-use urf_mail::{message, octets};
+use urf_mail::message;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -65,7 +66,7 @@ pub mod outbound {
     pub enum Step {
         Send(Vec<u8>),
         MarkForwarded(message::Id),
-        Refused { msg_id: message::Id, reason: String },
+        Refused { msg_id: message::Id, reason: BString },
         Done,
     }
 
@@ -117,7 +118,7 @@ pub mod outbound {
             let payload = envelope::encode(&entry);
             let crc32 = crc32fast::hash(&payload);
             let transfer = Transfer {
-                filename: octets::lossy(&entry.proposal.header.bid),
+                filename: entry.proposal.header.bid.as_bstr().into(),
                 total_size: payload.len() as u64,
                 crc32,
             };

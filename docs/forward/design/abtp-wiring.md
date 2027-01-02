@@ -102,9 +102,9 @@ an envelope and give its octets to an `AbtpSession`, and read the
 envelope from the octets that a session delivers.
 
 Each mail message is one ABTP transfer, in which every frame's type byte
-is 3, for mail.  The transfer's INIT gives the BID as the filename and
-the CRC-32 of the whole payload.  The payload is the envelope, with the
-metadata first, then the message, then its files:
+is 3, for mail.  The transfer's INIT gives the octets of the BID as the
+filename, and the CRC-32 of the whole payload.  The payload is the
+envelope, with the metadata first, then the message, then its files:
 
 ```text
 [envelope header: JSON metadata]
@@ -148,8 +148,8 @@ refused it.  `Handle::store` decides which of these applies, as it does
 for the FBB answerer.  When the receiver cannot keep the message,
 because the CRC is not the one announced, the payload is not an
 envelope, or the store failed, it sends a `NAK` with the reason.  The
-sender marks a message forwarded only on an `ACK` naming the CRC it
-sent, and a refused message stays queued.
+sender logs the octets of the reason.  It marks a message forwarded only
+on an `ACK` naming the CRC it sent, and a refused message stays queued.
 
 The sender numbers its transfers from 0 in a session.  The INIT carries
 the number in its sequence field, and the receiver's `ACK` or `NAK`
