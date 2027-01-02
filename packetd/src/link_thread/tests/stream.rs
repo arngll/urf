@@ -92,15 +92,20 @@ impl StreamLink {
     fn joined_by(&mut self, end: session::Attachment) {
         self.lt.serve(switch::Served::Circuit(ip(), end, None));
     }
+
+    fn hangs_up_and_is_followed(&mut self, carries: Carries, ms: u64) {
+        self.stream.disconnect().unwrap();
+        self.steps(ms);
+        let (attachment, follower) = session::attach();
+        self.lt.attach(attachment.carrying(carries), None);
+        self.stream = follower;
+        self.wakes(Woke::Timeout, ms);
+    }
 }
 
 fn ranged(floor: u16, ceiling: u16) -> LinkParams {
     let [floor, ceiling] = [floor, ceiling].map(|size| NonZeroU16::new(size).unwrap());
     LinkParams { paclen: Range::new(floor, ceiling).unwrap(), ..test_link_params() }
-}
-
-fn text(pieces: &[&'static str]) -> Vec<(Pid, Bytes)> {
-    pieces.iter().map(|piece| (Pid::NoLayer3, Bytes::from_static(piece.as_bytes()))).collect()
 }
 
 fn under_ip(piece: &'static str) -> (Pid, Bytes) {
@@ -475,6 +480,81 @@ fn a_stream_that_disconnects_sends_its_remainder_at_once_and_then_the_link_goes(
     assert_eq!(controls(&link.port_rx), []);
     link.hears(&peer_says(SupervisoryKind::Rr, 2), 300);
     assert!(matches!(controls(&link.port_rx)[..], [control] if is_disc(&control)));
+}
+
+#[test]
+fn a_session_that_follows_a_stream_still_holding_octets_counts_from_none_and_writes_after_it() {
+    let mut link = StreamLink::up();
+    link.writes("ab", 0);
+    link.hears(&peer_says(SupervisoryKind::Rnr, 1), 10);
+    link.writes("cdefghijkl", 20);
+    assert_eq!(link.sent(), text(&["ab"]));
+    assert_eq!(counts(&link.stream), (2, 1, 0));
+
+    link.hangs_up_and_is_followed(Carries::default(), 30);
+    assert_eq!(counts(&link.stream), (0, 0, 0));
+    link.writes("new", 40);
+    assert_eq!(link.sent(), []);
+    link.hears(&peer_says(SupervisoryKind::Rr, 1), 50);
+    assert_eq!(link.sent(), text(&["cdefghij", "kl", "new"]));
+    link.hears(&peer_says(SupervisoryKind::Rr, 3), 60);
+    assert_eq!(counts(&link.stream), (1, 0, 0));
+    link.hears(&peer_says(SupervisoryKind::Rr, 4), 70);
+    assert_eq!(counts(&link.stream), (1, 1, 0));
+}
+
+#[test]
+fn a_stream_that_follows_a_stream_still_holding_octets_is_cut_apart_from_it_and_after_it() {
+    let mut link = StreamLink::up();
+    link.hears(&peer_says(SupervisoryKind::Rnr, 0), 0);
+    link.writes("abcdefghij", 10);
+    link.hangs_up_and_is_followed(Carries::Stream, 20);
+    link.writes("klmnopqrst", 30);
+    link.hears(&peer_says(SupervisoryKind::Rr, 0), 1000);
+    assert_eq!(link.sent(), text(&["abcdefgh", "ij", "klmnopqr", "st"]));
+}
+
+#[test]
+fn a_session_of_packets_that_follows_a_stream_has_each_write_go_in_a_frame_of_its_own() {
+    let mut link = StreamLink::up();
+    link.hears(&peer_says(SupervisoryKind::Rnr, 0), 0);
+    link.writes("ab", 10);
+    link.hangs_up_and_is_followed(Carries::default(), 20);
+    link.writes("cd", 30);
+    link.writes("ef", 40);
+    link.hears(&peer_says(SupervisoryKind::Rr, 0), 1000);
+    link.steps(1000);
+    assert_eq!(link.sent(), text(&["ab", "cd", "ef"]));
+}
+
+#[test]
+fn a_stream_that_follows_a_session_of_packets_has_its_writes_go_in_one_frame() {
+    let (mut lt, frame_tx, port_rx, packets) = connected_with_session();
+    let now = Instant::now();
+    hear_at(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0), now);
+    packets.send(Pid::NoLayer3, Bytes::from_static(b"packet")).unwrap();
+    packets.disconnect().unwrap();
+    stepped(&mut lt, now);
+
+    let (attachment, stream) = session::attach();
+    lt.attach(attachment.carrying(Carries::Stream), None);
+    stream.send(Pid::NoLayer3, Bytes::from_static(b"ab")).unwrap();
+    stream.send(Pid::NoLayer3, Bytes::from_static(b"cd")).unwrap();
+    stepped(&mut lt, now);
+    hear_at(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 0), now);
+    assert_eq!(i_frames_of(&port_rx), text(&["packet", "abcd"]));
+}
+
+#[test]
+fn what_a_stream_left_waiting_stays_apart_from_the_next_stream_when_the_link_starts_over() {
+    let mut link = StreamLink::up();
+    link.hears(&peer_says(SupervisoryKind::Rnr, 0), 0);
+    link.writes("ab", 10);
+    link.hangs_up_and_is_followed(Carries::Stream, 20);
+    link.writes("cd", 30);
+    link.hears(&sabm_frame(), 1000);
+    assert_eq!(link.sent(), text(&["ab", "cd"]));
+    assert_eq!(counts(&link.stream), (1, 0, 1));
 }
 
 #[test]

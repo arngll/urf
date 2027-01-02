@@ -7911,6 +7911,180 @@ fn what_an_aborted_circuit_wrote_does_not_go_again_for_the_one_that_follows_it()
     assert_eq!(rest(&mut follower), vec![]);
 }
 
+fn attached(lt: &mut LinkThread, paclen: Option<NonZeroU16>) -> session::Session {
+    let (attachment, session) = session::attach();
+    lt.attach(attachment, paclen);
+    session
+}
+
+fn counts(session: &session::Session) -> (u64, u64, u64) {
+    let figures = session.figures();
+    (figures.taken, figures.acknowledged, figures.resets)
+}
+
+fn text(pieces: &[&'static str]) -> Vec<(Pid, Bytes)> {
+    pieces.iter().map(|piece| (Pid::NoLayer3, Bytes::from_static(piece.as_bytes()))).collect()
+}
+
+#[test]
+fn a_text_circuit_that_follows_one_the_peer_still_owes_an_acknowledgment_counts_from_none() {
+    let (mut lt, frame_tx, port_rx, earlier) = connected_with_session();
+    let now = Instant::now();
+    earlier.send(Pid::NoLayer3, Bytes::from_static(b"taken")).unwrap();
+    stepped(&mut lt, now);
+    for frame in [peer_says(SupervisoryKind::Rr, 1), sabm_frame()] {
+        frame_tx.send(&frame).unwrap();
+        stepped(&mut lt, now);
+    }
+    while port_rx.try_recv().is_ok() {}
+    earlier.send(Pid::NoLayer3, Bytes::from_static(b"old")).unwrap();
+    stepped(&mut lt, now);
+    assert_eq!(counts(&earlier), (2, 1, 1));
+    earlier.disconnect().unwrap();
+    stepped(&mut lt, now);
+
+    let later = attached(&mut lt, None);
+    step_now(&mut lt);
+    assert_eq!(counts(&later), (0, 0, 0));
+    later.send(Pid::NoLayer3, Bytes::from_static(b"new")).unwrap();
+    stepped(&mut lt, now);
+    assert_eq!(i_frames_of(&port_rx), text(&["old", "new"]));
+    for (nr, counted) in [(1, (1, 0, 0)), (2, (1, 1, 0))] {
+        frame_tx.send(&peer_says(SupervisoryKind::Rr, nr)).unwrap();
+        stepped(&mut lt, now);
+        assert_eq!(counts(&later), counted);
+    }
+}
+
+#[test]
+fn a_text_circuit_that_follows_one_still_owed_data_is_cut_at_the_paclen_it_asked_for() {
+    let (mut lt, _frame_tx, port_rx, earlier) = connected_with_session();
+    earlier.send(Pid::NoLayer3, Bytes::from_static(b"old")).unwrap();
+    earlier.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+
+    let later = attached(&mut lt, NonZeroU16::new(3));
+    later.send(Pid::NoLayer3, Bytes::from_static(b"abcdefgh")).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(later.figures().paclen, Bounded::new(3));
+    assert_eq!(i_frames_of(&port_rx), text(&["old", "abc", "def", "gh"]));
+}
+
+#[test]
+fn what_a_text_circuit_wrote_and_the_link_had_not_read_goes_before_what_the_next_one_writes() {
+    let (mut lt, frame_tx, port_rx, earlier) = connected_with_session();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    earlier.send(Pid::NoLayer3, Bytes::from_static(b"one")).unwrap();
+    earlier.send(Pid::NoLayer3, Bytes::from_static(b"two")).unwrap();
+    drop(earlier);
+    stepped(&mut lt, Instant::now());
+
+    let later = attached(&mut lt, None);
+    later.send(Pid::NoLayer3, Bytes::from_static(b"new")).unwrap();
+    stepped(&mut lt, Instant::now());
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 0));
+    assert_eq!(i_frames_of(&port_rx), text(&["one", "two", "new"]));
+}
+
+#[test]
+fn text_that_waited_in_the_window_is_read_by_the_circuit_that_was_there_and_not_by_the_next() {
+    let (mut lt, frame_tx, _port_rx, mut earlier) = connected_with_session();
+    assert_eq!(rest(&mut earlier), [up()]);
+    earlier.send(Pid::NoLayer3, Bytes::from_static(b"old")).unwrap();
+    earlier.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    for (ns, digit) in [0, 1, 2, 3, 4, 5, 6, 7, 0].into_iter().zip(b'0'..) {
+        deliver(&mut lt, &frame_tx, &i_frame(ns, &[digit]));
+    }
+
+    let mut later = attached(&mut lt, None);
+    let data = |digit: &'static str| Received::Data {
+        pid: Pid::NoLayer3,
+        data: Bytes::from_static(digit.as_bytes()),
+    };
+    let mut read: Vec<_> = ["0", "1", "2", "3", "4", "5", "6", "7", "8"].map(data).into();
+    read.push(Received::Closed(Closed::Local));
+    assert_eq!(rest(&mut earlier), read);
+    assert_eq!(rest(&mut later), [up()]);
+}
+
+#[test]
+fn what_a_text_circuit_left_queued_is_given_up_after_n2_polls_of_a_busy_peer_and_the_next_stays() {
+    let (mut lt, frame_tx, port_rx, earlier) = connected_with_session();
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
+    earlier.send(Pid::NoLayer3, Bytes::from_static(b"old")).unwrap();
+    earlier.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+
+    let mut later = attached(&mut lt, None);
+    later.send(Pid::NoLayer3, Bytes::from_static(b"new")).unwrap();
+    stepped(&mut lt, Instant::now());
+    stays_busy_for(&mut lt, &frame_tx, 10);
+    let now = t1_runs_out(&mut lt);
+    assert_not_released(&lt, &port_rx);
+
+    let seq = Seq::zero(Modulus::Mod8);
+    let ready = Frame::response_s(id("NJ7P"), id("N7LEM"), SupervisoryKind::Rr, seq, Final::Final);
+    frame_tx.send(&ready).unwrap();
+    stepped(&mut lt, now);
+    assert_eq!(i_frames_of(&port_rx), text(&["new"]));
+    assert_eq!(rest(&mut later), [up()]);
+}
+
+#[test]
+fn an_abort_of_a_text_circuit_waits_for_what_the_one_before_it_had_sent() {
+    let (mut lt, frame_tx, port_rx, earlier) = connected_with_session();
+    earlier.send(Pid::NoLayer3, Bytes::from_static(b"old")).unwrap();
+    earlier.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(i_frames_of(&port_rx), text(&["old"]));
+
+    let later = attached(&mut lt, None);
+    let (mut reader, writer) = later.split();
+    assert_eq!(reader.try_recv(), Ok(Some(up())));
+    writer.abort(None);
+    step_now(&mut lt);
+    assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(Closed::Local))));
+    assert_eq!(controls(&port_rx), []);
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 1)).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), [disc()]);
+}
+
+#[test]
+fn what_netrom_left_on_the_air_goes_again_and_is_not_counted_for_its_next_end() {
+    let (mut lt, frame_tx, port_rx, _text, router) = shared_link();
+    router.send(Pid::NetRom, Bytes::from_static(b"old")).unwrap();
+    router.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+
+    let (attachment, later) = session::attach();
+    lt.serve(switch::Served::Layer3(Owner::Netrom, attachment));
+    step_now(&mut lt);
+    assert_eq!(counts(&later), (0, 0, 0));
+    while port_rx.try_recv().is_ok() {}
+    peer_starts_the_link_over(&mut lt, &frame_tx);
+    assert_eq!(i_frames_of(&port_rx), [(Pid::NetRom, Bytes::from_static(b"old"))]);
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 1)).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(counts(&later), (0, 0, 0));
+}
+
+#[test]
+fn what_rose_wrote_by_its_last_end_does_not_go_again_on_a_link_that_has_started_over() {
+    let mut link = Layer3::beside_text();
+    link.writes(Owner::Rose, &Bytes::from_static(b"old"));
+    link.rose.disconnect().unwrap();
+    stepped(&mut link.lt, Instant::now());
+    let (attachment, _later) = session::attach();
+    link.lt.serve(switch::Served::Layer3(Owner::Rose, attachment));
+    assert_eq!(link.sent(), [(Pid::X25Plp, Bytes::from_static(b"old"))]);
+
+    peer_starts_the_link_over(&mut link.lt, &link.frame_tx);
+    assert_eq!(link.sent(), []);
+    let _started_over = rose_begins_again(&link.rose_rx);
+}
+
 fn asked_by(lt: &mut LinkThread, by: Writer, ask: Ask<Setting>) -> Option<Setting> {
     let (tuning, mut replied) = session::Tuning::new(ask);
     lt.handle_request(session::Request::Ax25(tuning), by);
