@@ -156,6 +156,7 @@ fn ptt_for(ch: &config::ChannelConfig) -> Result<Box<dyn ptt::Ptt>> {
 }
 
 fn open_audio(backend: &dyn AudioBackend, ch: &config::ChannelConfig) -> Result<AudioStreams> {
+    backend.check_recording().map_err(|e| anyhow::anyhow!("channel '{}': {}", ch.id, e))?;
     let stream = ch.stream();
     let output = backend
         .open_output(&ch.device, &stream)

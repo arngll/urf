@@ -25,8 +25,18 @@ use crate::backend::{
 
 #[cfg(target_os = "openbsd")]
 use crate::sndio as system;
+
 #[cfg(not(target_os = "openbsd"))]
-use cpal as system;
+mod system {
+    pub(super) use cpal::{Host, default_host};
+
+    use crate::backend::BackendError;
+
+    #[expect(clippy::unnecessary_wraps, reason = "recording can be muted on OpenBSD")]
+    pub(super) fn check_recording() -> Result<(), BackendError> {
+        Ok(())
+    }
+}
 
 const PERIODS_PER_RING: u64 = 4;
 const SHORTEST_RING: Duration = Duration::from_millis(100);
@@ -50,6 +60,10 @@ impl Default for CpalBackend {
 }
 
 impl AudioBackend for CpalBackend {
+    fn check_recording(&self) -> Result<(), BackendError> {
+        system::check_recording()
+    }
+
     fn open_input(
         &self,
         device_id: &str,

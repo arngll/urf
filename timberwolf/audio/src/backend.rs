@@ -76,6 +76,10 @@ pub trait AudioOutput: Send + 'static {
 
 /// Opens audio inputs and outputs, and lists the devices they can use.
 pub trait AudioBackend: Send + Sync + 'static {
+    fn check_recording(&self) -> Result<(), BackendError> {
+        Ok(())
+    }
+
     /// Open an audio input stream.
     fn open_input(
         &self,
@@ -114,6 +118,10 @@ pub enum BackendError {
         "sound card '{card}' has a period of {period} frames, longer than the {longest} frames that timberwolf can buffer for"
     )]
     PeriodTooLong { card: String, period: u32, longest: u64 },
+    #[error(
+        "recording is muted on this system, so the channel would always seem clear; set kern.audio.record=1 in /etc/sysctl.conf"
+    )]
+    RecordingMuted,
     #[error("backend error: {0}")]
     Other(String),
 }

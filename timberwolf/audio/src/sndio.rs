@@ -3,7 +3,7 @@
 use std::ffi::{CString, c_int, c_short, c_uint, c_void};
 use std::io;
 use std::iter;
-use std::ptr::NonNull;
+use std::ptr::{self, NonNull};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -18,11 +18,39 @@ use cpal::{
     SupportedStreamConfig, SupportedStreamConfigRange,
 };
 
+use crate::backend::BackendError;
+
+const KERN_AUDIO_RECORD: c_int = 1;
 const DEFAULT_DEVICE: &str = "default";
 const LISTED_SERVER_DEVICES: u32 = 8;
 const BLOCK_FRAMES: FrameCount = 480;
 const BYTES_PER_SAMPLE: usize = size_of::<i16>();
 const LONGEST_WAIT: Duration = Duration::from_millis(100);
+
+pub(crate) fn check_recording() -> Result<(), BackendError> {
+    let record = kern_audio_record()
+        .map_err(|e| BackendError::Other(format!("reading kern.audio.record: {e}")))?;
+    if record == 0 { Err(BackendError::RecordingMuted) } else { Ok(()) }
+}
+
+fn kern_audio_record() -> io::Result<c_int> {
+    let name = [libc::CTL_KERN, libc::KERN_AUDIO, KERN_AUDIO_RECORD];
+    let mut record: c_int = 0;
+    let mut size = size_of::<c_int>();
+    // SAFETY: the pointers and lengths are those of `name` and `record`, which
+    // live until the call returns, and a null new value leaves the setting alone.
+    let result = unsafe {
+        libc::sysctl(
+            name.as_ptr(),
+            name.len() as c_uint,
+            (&raw mut record).cast(),
+            &raw mut size,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    if result == 0 { Ok(record) } else { Err(io::Error::last_os_error()) }
+}
 
 pub(crate) struct Host;
 
