@@ -61,6 +61,12 @@ client opens it again and is sent the table afresh.
 station in a file of its own, so that they are there after a restart,
 each with its sender, its text, its number and when it came,
 and a client may list them and is sent each new one on its stream.
+A station that also runs a BBS may have them there too: if aprsd's
+configuration has a block that names messagesd, aprsd hands each
+message to messagesd as mail to the operator as well, the way its
+`weather` block names the weather service.  Without the block aprsd
+does not know of messagesd, so a station that runs only APRS needs
+nothing else.
 Sending stays as it is.  The messages of ours that wait are listed one
 by one with their addressee, text, number, tries and state, in place of
 the count alone.
@@ -126,8 +132,11 @@ The owner decided these on 2 January 2027.  The first three went against
 what was proposed, and the text above now says what was decided.
 
 1. **Where received messages are kept.**  In a file of aprsd's own, so
-   they survive a restart.  Proposed was aprsd's memory; the other
-   alternative was handing each to messagesd as mail to the operator.
+   they survive a restart, and also in messagesd as mail to the
+   operator where the configuration names it.  Proposed was aprsd's
+   memory.  The owner did not want a station that runs only APRS to
+   depend on messagesd, which is why the hand-off is a block that may
+   be left out.
 2. **Whether objects made by a client survive a restart.**  No: they
    are kept in memory only.  Proposed was a file beside the list of
    killed objects.
