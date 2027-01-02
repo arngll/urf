@@ -6,6 +6,8 @@ use std::time::Duration;
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 pub mod schema;
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{key} = {value:?}: {reason}")]

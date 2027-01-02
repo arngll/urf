@@ -820,3 +820,6 @@ mod tests {
         assert_eq!(ask("RC 3100617401 KZ2X-1 W1AW").await, said("*** Usage: RC node [station]\n"));
     }
 }
+
+#[cfg(test)]
+mod properties;

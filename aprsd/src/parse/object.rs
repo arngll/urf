@@ -235,3 +235,6 @@ mod tests {
         assert!(parse_item(b"x!y").is_err());
     }
 }
+
+#[cfg(test)]
+mod properties;

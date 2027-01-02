@@ -860,3 +860,6 @@ mod tests {
         assert_eq!(c.dest, "APBPQR");
     }
 }
+
+#[cfg(test)]
+mod properties;

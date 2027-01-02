@@ -470,12 +470,6 @@
   "timberwolf/audio/src/backend.rs::LoopbackOutput": {
     "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
   },
-  "timberwolf/audio/src/cpal_backend.rs::CpalInput": {
-    "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
-  },
-  "timberwolf/audio/src/cpal_backend.rs::CpalOutput": {
-    "not_a_codec": "moves audio samples between a device or buffer and the modem; it reads or writes no bytes"
-  },
   "timberwolf/gpu/src/ldpc.rs::GpuLdpcDecoder": {
     "not_a_codec": "the GPU twin of timberwolf/modem/src/fec/ldpc_bp.rs::BpDecoder: tools/gpu.sh holds its output to the CPU decoder's, whose properties are registered"
   },
@@ -666,9 +660,6 @@
   "chatd/src/convers/protocol.rs::Host": {
     "round_trip": "chatd convers::protocol::tests::properties::host_round_trip",
     "never_panics": "chatd convers::protocol::tests::properties::host_arbitrary_input"
-  },
-  "ubbnode/src/bbs/session.rs::Bbs": {
-    "not_a_codec": "read fetches a message from the store; it parses no bytes"
   },
   "ubbnode/src/definitions/mod.rs::Definitions": {
     "decode_only": "command definitions are written by hand in KDL and nothing writes them",
@@ -1147,10 +1138,6 @@
     "round_trip": "urf packet::wire::tests::properties::ax25_answered::comes_back",
     "never_panics": "urf packet::wire::tests::properties::ax25_answered::altered_parses_or_is_refused"
   },
-  "urf/src/ax25/wire.rs::Functions": {
-    "round_trip": "urf packet::wire::tests::properties::ax25_query_reply::comes_back",
-    "never_panics": "urf packet::wire::tests::properties::ax25_query_reply::altered_parses_or_is_refused"
-  },
   "urf/src/ax25/wire.rs::Hop": {
     "round_trip": "urf packet::wire::tests::properties::ax25_listen_event::comes_back",
     "never_panics": "urf packet::wire::tests::properties::ax25_listen_event::altered_parses_or_is_refused"
@@ -1593,5 +1580,204 @@
   },
   "urf/src/yapp/packet.rs::Resume": {
     "covered_by": "urf/src/yapp/packet.rs::Packet"
+  },
+  "aprsd/src/config.rs::AprsConfig": {
+    "decode_only": "The daemon reads hand-written KDL and has no configuration writer.",
+    "never_panics": "aprsd config::properties::any_text_is_a_configuration_or_is_refused"
+  },
+  "aprsd/src/config.rs::Daemon": {
+    "decode_only": "The daemon reads hand-written KDL and has no configuration writer.",
+    "never_panics": "aprsd config::properties::any_text_is_a_configuration_or_is_refused"
+  },
+  "aprsd/src/parse/message.rs::parse_message": {
+    "round_trip": "aprsd igate::properties::a_queued_message_comes_back",
+    "never_panics": "aprsd parse::message::properties::any_octets_are_a_message_or_are_refused"
+  },
+  "aprsd/src/parse/mice.rs::decode_dest_char": {
+    "decode_only": "The destination alphabet is only read from incoming Mic-E packets.",
+    "never_panics": "aprsd parse::mice::properties::any_destination_octet_is_a_digit_with_flags_or_is_refused"
+  },
+  "aprsd/src/parse/mice.rs::decode_mic_e": {
+    "decode_only": "The station receives Mic-E reports and transmits uncompressed positions.",
+    "never_panics": "aprsd parse::mice::properties::any_mic_e_packet_decodes_or_is_refused"
+  },
+  "aprsd/src/parse/mice.rs::decode_mic_e_full": {
+    "decode_only": "The station receives Mic-E reports and transmits uncompressed positions.",
+    "never_panics": "aprsd parse::mice::properties::any_mic_e_packet_decodes_or_is_refused"
+  },
+  "aprsd/src/parse/mod.rs::parse_aprs_payload": {
+    "decode_only": "The dispatcher reads all APRS payload variants and has no general payload encoder.",
+    "never_panics": "aprsd parse::tests::any_information_field_is_a_payload_or_is_refused"
+  },
+  "aprsd/src/parse/mod.rs::parse_own": {
+    "decode_only": "The inner dispatcher recognizes incoming payload types without a matching general encoder.",
+    "never_panics": "aprsd parse::properties::any_report_is_read_or_refused"
+  },
+  "aprsd/src/parse/mod.rs::parse_position_report": {
+    "round_trip": "aprsd parse::properties::a_position_beacon_keeps_its_location_and_motion",
+    "never_panics": "aprsd parse::properties::any_report_is_read_or_refused"
+  },
+  "aprsd/src/parse/mod.rs::parse_telemetry": {
+    "decode_only": "The station receives telemetry and has no telemetry writer.",
+    "never_panics": "aprsd parse::properties::any_report_is_read_or_refused"
+  },
+  "aprsd/src/parse/mod.rs::parse_third_party": {
+    "decode_only": "The receiver unwraps a TNC2 line and its inner payload without a writer for nested payloads.",
+    "never_panics": "aprsd parse::properties::any_report_is_read_or_refused"
+  },
+  "aprsd/src/parse/object.rs::parse_item": {
+    "decode_only": "The station receives item reports and only originates object reports.",
+    "never_panics": "aprsd parse::object::properties::any_place_object_or_item_is_read_or_refused"
+  },
+  "aprsd/src/parse/object.rs::parse_object": {
+    "round_trip": "aprsd igate::properties::an_object_report_comes_back",
+    "never_panics": "aprsd parse::object::properties::any_place_object_or_item_is_read_or_refused"
+  },
+  "aprsd/src/parse/object.rs::parse_place": {
+    "decode_only": "This reader selects the compressed or uncompressed location inside an incoming object or item.",
+    "never_panics": "aprsd parse::object::properties::any_place_object_or_item_is_read_or_refused"
+  },
+  "aprsd/src/parse/position.rs::encode_uncompressed": {
+    "round_trip": "aprsd parse::position::properties::a_position_is_within_half_a_hundredth_of_a_minute",
+    "never_panics": "aprsd parse::position::properties::any_position_is_read_or_refused"
+  },
+  "aprsd/src/parse/position.rs::parse_uncompressed_position": {
+    "round_trip": "aprsd parse::position::properties::a_position_is_within_half_a_hundredth_of_a_minute",
+    "never_panics": "aprsd parse::position::properties::any_position_is_read_or_refused"
+  },
+  "aprsd/src/parse/position.rs::parse_3digit": {
+    "round_trip": "aprsd parse::position::properties::course_and_speed_come_back",
+    "never_panics": "aprsd parse::position::properties::any_extension_is_read_or_refused"
+  },
+  "aprsd/src/parse/position.rs::parse_course_speed": {
+    "round_trip": "aprsd parse::properties::a_position_beacon_keeps_its_location_and_motion",
+    "never_panics": "aprsd parse::position::properties::any_extension_is_read_or_refused"
+  },
+  "aprsd/src/parse/position.rs::parse_phg": {
+    "round_trip": "aprsd parse::position::properties::phg_digits_give_power_height_gain_and_direction",
+    "never_panics": "aprsd parse::position::properties::any_extension_is_read_or_refused"
+  },
+  "aprsd/src/parse/position.rs::parse_compressed_position": {
+    "decode_only": "Only incoming positions use base 91.",
+    "never_panics": "aprsd parse::position::properties::any_position_is_read_or_refused"
+  },
+  "aprsd/src/parse/position.rs::parse_lat": {
+    "round_trip": "aprsd parse::position::properties::a_position_is_within_half_a_hundredth_of_a_minute",
+    "never_panics": "aprsd parse::position::properties::any_position_is_read_or_refused"
+  },
+  "aprsd/src/parse/position.rs::parse_lon": {
+    "round_trip": "aprsd parse::position::properties::a_position_is_within_half_a_hundredth_of_a_minute",
+    "never_panics": "aprsd parse::position::properties::any_position_is_read_or_refused"
+  },
+  "aprsd/src/parse/position.rs::parse_lat_lon": {
+    "round_trip": "aprsd parse::position::properties::a_position_is_within_half_a_hundredth_of_a_minute",
+    "never_panics": "aprsd parse::position::properties::any_position_is_read_or_refused"
+  },
+  "aprsd/src/parse/position.rs::parse_coordinate": {
+    "round_trip": "aprsd parse::position::properties::a_position_is_within_half_a_hundredth_of_a_minute",
+    "never_panics": "aprsd parse::position::properties::any_position_is_read_or_refused"
+  },
+  "aprsd/src/parse/weather.rs::parse_weather_fields": {
+    "round_trip": "aprsd parse::weather::properties::every_weather_field_comes_back",
+    "never_panics": "aprsd parse::weather::properties::any_weather_report_is_read_or_refused"
+  },
+  "aprsd/src/parse/weather.rs::parse_wind": {
+    "round_trip": "aprsd parse::weather::properties::every_weather_field_comes_back",
+    "never_panics": "aprsd parse::weather::properties::any_weather_report_is_read_or_refused"
+  },
+  "aprsd/src/parse/weather.rs::parse_weather_timestamp": {
+    "decode_only": "The timestamp is skipped and no time value is recovered.",
+    "never_panics": "aprsd parse::weather::properties::any_weather_report_is_read_or_refused"
+  },
+  "aprsd/src/types.rs::ObjectName": {
+    "round_trip": "aprsd types::properties::an_object_name_parses_back",
+    "never_panics": "aprsd types::properties::any_text_is_an_object_name_or_is_refused"
+  },
+  "chatd/client/src/convers.rs::Name": {
+    "round_trip": "chatd-client convers::properties::a_name_keeps_its_octets_on_the_wire",
+    "never_panics": "chatd-client convers::tests::a_name_is_one_word_the_wire_can_hold"
+  },
+  "chatd/src/config.rs::Config": {
+    "decode_only": "The daemon reads hand-written KDL and has no configuration writer.",
+    "never_panics": "chatd config::properties::any_stanza_is_a_configuration_or_is_refused"
+  },
+  "config/src/programs.rs::Helpers": {
+    "round_trip": "urf-config programs::properties::an_absolute_helper_directory_parses_back",
+    "never_panics": "urf-config programs::properties::only_absolute_helper_directories_are_accepted"
+  },
+  "ipgated/src/circuits.rs::Circuits<K>": {
+    "not_a_codec": "read records when a circuit was last active."
+  },
+  "ipgated/src/ip/fragment.rs::cut": {
+    "round_trip": "ipgated::bin/ipgated ip::fragment::properties::fragments_recover_the_payload_up_to_the_ipv4_length_limit",
+    "never_panics": "ipgated::bin/ipgated ip::fragment::properties::any_packet_and_limit_are_cut_or_refused"
+  },
+  "kissemud/src/config.rs::Config": {
+    "decode_only": "The daemon reads hand-written KDL and has no configuration writer.",
+    "never_panics": "kissemud::bin/kissemud config::properties::any_text_is_a_configuration_or_is_refused"
+  },
+  "kissemud/src/config.rs::Port": {
+    "decode_only": "The daemon reads hand-written KDL and has no configuration writer.",
+    "never_panics": "kissemud::bin/kissemud config::properties::any_text_is_a_configuration_or_is_refused"
+  },
+  "packetd/protocol/src/rose/state.rs::Call": {
+    "not_a_codec": "write passes application data to the stream or the call state machine without serializing a ROSE packet."
+  },
+  "packetd/protocol/src/stream.rs::Stream": {
+    "not_a_codec": "write queues application bytes for later transmission without interpreting or framing them."
+  },
+  "packetd/src/bin/ipmodemd.rs::Pieces": {
+    "round_trip": "packetd::bin/ipmodemd properties::frames_up_to_the_body_limit_come_back",
+    "never_panics": "packetd::bin/ipmodemd properties::any_stream_yields_frames_or_stops"
+  },
+  "packetd/src/bin/ipmodemd/config.rs::Config": {
+    "decode_only": "The daemon reads hand-written KDL and has no configuration writer.",
+    "never_panics": "packetd::bin/ipmodemd config::properties::any_text_is_a_configuration_or_is_refused"
+  },
+  "packetd/src/link_thread.rs::LinkThread": {
+    "round_trip": "packetd::bin/packetd link_thread::tests::properties::a_link_reads_the_frame_it_was_sent",
+    "never_panics": "packetd::bin/packetd link_thread::tests::properties::a_link_reads_or_refuses_any_addressed_frame"
+  },
+  "packetd/src/switch.rs::Unlinked": {
+    "decode_only": "The switch selects UI and final DM frames from received AX.25 addresses and has no unlinked frame writer.",
+    "never_panics": "packetd::bin/packetd switch::properties::any_addressed_frame_is_read_or_refused"
+  },
+  "timberwolf/audio/src/cpal_backend.rs::CpalInput<S>": {
+    "not_a_codec": "read transfers samples from the device buffer to the modem."
+  },
+  "timberwolf/audio/src/cpal_backend.rs::CpalOutput<S>": {
+    "not_a_codec": "write transfers modem samples to the device buffer."
+  },
+  "timberwolf/src/card.rs::Card": {
+    "not_a_codec": "read collects floating-point samples from the audio input and tracks its clock."
+  },
+  "timberwolf/src/rx_thread.rs::Chunk": {
+    "not_a_codec": "read copies floating-point samples or substitutes silence when muted."
+  },
+  "ubbnode/src/node/network_commands.rs::CalledNode": {
+    "decode_only": "The RC command reads a typed ROSE address or station identifier and has no command writer.",
+    "never_panics": "ubbnode node::network_commands::properties::any_octets_name_a_node_or_are_refused"
+  },
+  "ubbnode/src/session/mode/gateway.rs::Call": {
+    "not_a_codec": "read requests a line or key from the terminal interface."
+  },
+  "ubbnode/src/session/mode/relay.rs::M": {
+    "not_a_codec": "read requests an already assembled line from the terminal interface."
+  },
+  "urf/src/ax25/codec/xid.rs::Named": {
+    "decode_only": "Named preserves omissions in an incoming XID group while the writer emits resolved XidParams.",
+    "never_panics": "urf ax25::codec::xid::properties::any_group_names_parameters_or_is_refused"
+  },
+  "urf/src/packet/link.rs::Loss": {
+    "round_trip": "urf packet::link::properties::loss_and_occupancy_come_back",
+    "never_panics": "urf packet::link::properties::any_bits_are_a_measurement_or_are_refused"
+  },
+  "urf/src/packet/link.rs::Occupancy": {
+    "round_trip": "urf packet::link::properties::loss_and_occupancy_come_back",
+    "never_panics": "urf packet::link::properties::any_bits_are_a_measurement_or_are_refused"
+  },
+  "urf/src/stationd/station.rs::Stats": {
+    "round_trip": "urf stationd::station::properties::every_station_start_time_comes_back",
+    "never_panics": "urf stationd::station::properties::any_reply_is_a_start_time_or_is_refused"
   }
 }

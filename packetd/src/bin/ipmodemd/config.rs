@@ -546,3 +546,7 @@ fn socket_named(
 #[cfg(test)]
 #[path = "config/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "config/properties.rs"]
+mod properties;

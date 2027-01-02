@@ -227,3 +227,6 @@ mod tests {
         assert!(parse_message(b"short").is_err());
     }
 }
+
+#[cfg(test)]
+mod properties;

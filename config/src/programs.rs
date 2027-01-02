@@ -95,3 +95,6 @@ impl Programs {
         [self.packetd_and_its_modems(), self.clients_of_packetd()].concat()
     }
 }
+
+#[cfg(test)]
+mod properties;

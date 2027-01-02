@@ -51,3 +51,6 @@ impl Station {
         self.service.ask(asked).await?.try_into()
     }
 }
+
+#[cfg(test)]
+mod properties;

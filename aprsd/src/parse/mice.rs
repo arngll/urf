@@ -304,3 +304,6 @@ mod tests {
         assert_eq!(result.altitude, None);
     }
 }
+
+#[cfg(test)]
+mod properties;

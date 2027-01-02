@@ -84,3 +84,6 @@ fn fragment(header: &[u8], flags_and_offset: u16, data: &[u8]) -> Result<Bytes, 
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod properties;

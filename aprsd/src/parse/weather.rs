@@ -244,3 +244,6 @@ mod tests {
         assert_eq!(rest, b"220/004g005");
     }
 }
+
+#[cfg(test)]
+mod properties;

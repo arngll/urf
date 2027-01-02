@@ -1613,3 +1613,6 @@ mod tests {
         assert_eq!(igate.msg_gate_count, 1);
     }
 }
+
+#[cfg(test)]
+mod properties;

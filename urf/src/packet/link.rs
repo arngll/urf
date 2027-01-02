@@ -440,3 +440,6 @@ mod tests {
         assert_eq!(Framing::Ieee802154.longest_frame(), Some(125));
     }
 }
+
+#[cfg(test)]
+mod properties;

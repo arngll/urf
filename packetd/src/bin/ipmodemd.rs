@@ -938,3 +938,7 @@ async fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 #[path = "ipmodemd/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "ipmodemd/properties.rs"]
+mod properties;

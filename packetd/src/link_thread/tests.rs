@@ -8460,3 +8460,6 @@ fn a_link_that_quiesces_does_not_wait_out_the_lifetime_of_a_call_given_up() {
     assert!(!lt.step(Woke::Control(Ok(switch::Control::Quiesce)), Instant::now()));
     assert_eq!(controls(&port_rx), vec![]);
 }
+
+#[cfg(test)]
+mod properties;

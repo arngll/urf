@@ -3222,3 +3222,6 @@ fn received_arngll(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod properties;
