@@ -54,7 +54,13 @@ proptest! {
     #[test]
     fn refusal_round_trip(reason in any::<String>()) {
         let frame = refusal(&reason);
-        prop_assert_eq!(expect(&frame, CHALLENGE), Err(Error::Refused(reason)));
+        prop_assert_eq!(expect(&frame, CHALLENGE), Err(Error::Refused(reason.into())));
+    }
+
+    #[test]
+    fn a_refusal_gives_the_octets_that_were_sent(reason in prop::collection::vec(any::<u8>(), 0..128)) {
+        let frame = [&[REFUSAL], &reason[..]].concat();
+        prop_assert_eq!(expect(&frame, CHALLENGE), Err(Error::Refused(reason.into())));
     }
 
     #[test]

@@ -621,6 +621,21 @@ fn a_refusal_names_its_reason() {
 }
 
 #[test]
+fn a_reason_that_is_not_utf_8_is_the_octets_that_were_sent() {
+    let key = test_key();
+    let mut sender = AbtpSession::new(&key);
+    sender.begin_send().unwrap();
+    sender.send_data(b"mail", true).unwrap();
+    sender.drain_actions();
+    let header = FrameHeader { kind: Kind::Nak, direction: Direction::Pull, seq: 0, retx_index: 0 };
+    let nak = Frame { header, payload: b"refus\xE9".to_vec() }.encode(&key);
+
+    sender.receive_frame(&nak).unwrap();
+
+    assert_eq!(sender.drain_actions(), [Action::Refused(b"refus\xE9".into())]);
+}
+
+#[test]
 fn a_receiver_may_refuse_mid_transfer_and_is_ready_again() {
     let key = test_key();
     let mut receiver = AbtpSession::new(&key);
@@ -669,11 +684,20 @@ fn transfer_round_trip() {
 
 #[test]
 fn transfer_decode_empty_filename() {
-    let transfer = Transfer { filename: String::new(), total_size: 0, crc32: 0 };
+    let transfer = Transfer { filename: BString::default(), total_size: 0, crc32: 0 };
 
     let encoded = transfer.encode();
     let decoded = Transfer::decode_init(&encoded).unwrap();
     assert_eq!(decoded, transfer);
+}
+
+#[test]
+fn a_file_name_that_is_not_utf_8_is_the_octets_that_were_sent() {
+    let payload = b"\xEF\xBE\xAD\xDE\x00\x02\0\0\0\0\0\0\x08\0caf\xE9.txt";
+    let transfer =
+        Transfer { filename: b"caf\xE9.txt".into(), total_size: 512, crc32: 0xDEAD_BEEF };
+    assert_eq!(Transfer::decode_init(payload), Some(transfer.clone()));
+    assert_eq!(transfer.encode(), payload);
 }
 
 #[test]

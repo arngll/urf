@@ -389,6 +389,20 @@ mod tests {
     }
 
     #[test]
+    fn a_transfer_is_named_by_the_octets_of_its_messages_bid() {
+        let mut entry = entry(1, "1_N7LEM", b"Hello");
+        entry.proposal.header.bid = message::Bid::new(b"1_M\xDCLLER").unwrap();
+        let mut outbound = Outbound::new(&key(), vec![entry]);
+
+        let sent = sends(&outbound.start().unwrap());
+
+        let init = Frame::decode(&sent[0], &key()).unwrap();
+        assert_eq!(init.header.kind, FrameKind::Init);
+        let transfer = Transfer::decode_init(&init.payload).unwrap();
+        assert_eq!(transfer.filename, b"1_M\xDCLLER");
+    }
+
+    #[test]
     fn an_empty_queue_is_done_at_once() {
         let mut outbound = Outbound::new(&key(), vec![]);
         assert_eq!(outbound.unanswered(), 0);

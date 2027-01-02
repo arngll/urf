@@ -295,6 +295,14 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_that_is_not_utf_8_is_the_octets_that_were_sent() {
+        let caller = Caller::new(&mut rng(), &n7lem(), "s3cret");
+        let refused = caller.on_challenge(b"\x05ferm\xE9").err().unwrap();
+        assert_eq!(refused, Error::Refused(b"ferm\xE9".into()));
+        assert_eq!(refused.to_string(), r#"refused: "ferm\xe9""#);
+    }
+
+    #[test]
     fn short_frames_are_malformed() {
         let caller = Caller::new(&mut rng(), &n7lem(), "s3cret");
         assert_eq!(

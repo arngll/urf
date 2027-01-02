@@ -354,7 +354,10 @@ mod tests {
         .unwrap_err();
         near.close().await;
 
-        assert_eq!(err.to_string(), "the handshake failed: refused: the caller's proof is wrong");
+        assert_eq!(
+            err.to_string(),
+            "the handshake failed: refused: \"the caller\\'s proof is wrong\""
+        );
         assert_eq!(partner.await.unwrap(), Vec::<Vec<u8>>::new());
         assert_eq!(unconfirmed(&messagesd), [message::Id(1)]);
     }

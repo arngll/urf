@@ -8,9 +8,9 @@ proptest! {
 
     #[test]
     fn transfer_round_trip(
-        filename in any::<String>(), total_size in any::<u64>(), crc32 in any::<u32>(),
+        filename in prop::collection::vec(any::<u8>(), 0..300), total_size in any::<u64>(), crc32 in any::<u32>(),
     ) {
-        let transfer = Transfer { filename, total_size, crc32 };
+        let transfer = Transfer { filename: filename.into(), total_size, crc32 };
         prop_assert_eq!(Transfer::decode_init(&transfer.encode()), Some(transfer));
     }
 
