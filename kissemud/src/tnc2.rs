@@ -743,6 +743,27 @@ mod tests {
     }
 
     #[test]
+    fn a_converse_line_is_sent_as_the_octets_that_were_typed() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\rCONV\r");
+        assert_eq!(
+            s.process_input(b"caf\xE9\r"),
+            [Action::Unproto {
+                src: id("N7LEM"),
+                path: "CQ".parse::<Path>().unwrap(),
+                data: b"caf\xE9\r".to_vec(),
+            }]
+        );
+        s.process_input(b"\x03");
+        connect(&mut s, "VK2DOT");
+        s.process_input(b"CONV\r");
+        assert_eq!(
+            s.process_input(b"caf\xE9\r"),
+            [Action::SendData { stream: 0, data: b"caf\xE9\r".to_vec() }]
+        );
+    }
+
+    #[test]
     fn converse_escape_via_stream_switch() {
         let mut s = make_session();
         s.process_input(b"CONV\r");
