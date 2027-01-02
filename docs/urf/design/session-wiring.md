@@ -501,7 +501,7 @@ This is what urf does with the circuits that packetd gives it.
   here and wherever else one is written as text; it is shown without.
   More than ten are neither, so an address typed with a digit too many
   is reported as such and not read as a port with leading zeros.
-  `Target::parse` (`ubbnode/src/node/connect.rs`) decides this from the
+  `Target::parse` (`urf/src/transport/target.rs`) decides this from the
   digits as they were typed, so the operator does not have to mark an
   address as one.  `RC` takes the same address and station, on a node
   that does ROSE.

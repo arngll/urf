@@ -755,10 +755,6 @@
     "round_trip": "stationd-session ttylink::tests::a_party_comes_back",
     "never_panics": "stationd-session ttylink::tests::any_party_parses_or_is_refused"
   },
-  "ubbnode/src/node/connect.rs::Target": {
-    "decode_only": "parse reads what a user types after CONNECT; nothing writes a target back",
-    "never_panics": "ubbnode node::connect::tests::properties::any_text_is_a_target_or_is_refused"
-  },
   "forward/src/abtp/frame.rs::Frame": {
     "round_trip": "urf-forward abtp::frame::tests::properties::frame_round_trip",
     "never_panics": "urf-forward abtp::frame::tests::properties::frame_arbitrary_input"
@@ -1567,6 +1563,10 @@
   },
   "store/src/actor.rs::DbActor": {
     "not_a_codec": "read and write run a query on the database; they parse nothing"
+  },
+  "urf/src/transport/target.rs::Target": {
+    "decode_only": "parse reads what a user types after CONNECT; nothing writes a target back",
+    "never_panics": "urf transport::target::tests::properties::any_text_is_a_target_or_is_refused"
   },
   "urf/src/yapp/packet.rs::Block": {
     "covered_by": "urf/src/yapp/packet.rs::Packet"

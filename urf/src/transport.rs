@@ -9,6 +9,8 @@
 //! the far side of this interface.  The bytes of each connection flow
 //! through [`crate::circuit::Circuit`].
 
+pub mod target;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::port;

@@ -641,7 +641,7 @@ heard list and when the station started, is on stationd's own socket
 A program run for a user never connects out as the station's callsign.
 
 A session's `CONNECT` names an endpoint in one of the forms that
-`ubbnode/src/node/connect.rs` reads: a NET/ROM callsign, a port and
+`urf::transport::target` reads: a NET/ROM callsign, a port and
 callsign with digipeaters, or a ROSE address.  `AC`, `NC` and `RC` name
 one in the form of one protocol
 ([connect-commands](../../ubbnode/design/connect-commands.md)).  ubbnode

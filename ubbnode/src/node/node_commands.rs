@@ -11,7 +11,7 @@ use crate::definitions::Binding;
 use crate::definitions::parsed_once;
 use std::num::NonZeroU16;
 
-use super::connect::Target;
+use super::connect;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
 use crate::command::eval::Evaluated;
@@ -31,6 +31,7 @@ use async_trait::async_trait;
 use bstr::ByteSlice as _;
 use urf::port;
 use urf::station;
+use urf::transport::target::Target;
 use urf_mail::octets;
 use userd_client::sessions::Sessions;
 
@@ -189,7 +190,7 @@ impl NodeCommands {
             }
             Self::IdleTime { time: Some(time) } => Ok(Evaluated::text(state.apply_idletime(time))),
             Self::Connect(target) => {
-                Ok(target.call("CONNECT", &handles.packet, &handles.config).await)
+                Ok(connect::call(target, "CONNECT", &handles.packet, &handles.config).await)
             }
             Self::Version => Ok(Evaluated::text(commands::cmd_version())),
             Self::Date => {
@@ -255,7 +256,7 @@ impl Bound for NodeCommands {
             "paclen" => Self::Paclen { length: paclen_of(bound)? },
             "idletime" => Self::IdleTime { time: idle_time_of(bound)? },
             "connect" => {
-                Self::Connect(Target::parse(bound.text_opt("target")?.unwrap_or_default())?)
+                Self::Connect(connect::connect(bound.text_opt("target")?.unwrap_or_default())?)
             }
             "version" => Self::Version,
             "date" => Self::Date,
@@ -294,7 +295,6 @@ mod tests {
     use crate::command::definitions_parser::DefinitionsParser;
     use crate::command::stack::CommandStack;
     use crate::definitions::Definitions;
-    use crate::node::connect::Port;
     use crate::node::text_ui::Response;
     use crate::session::Proven;
     use crate::session::mode::Next;
@@ -306,6 +306,7 @@ mod tests {
     use urf::stationd::heard::List;
     use urf::stationd::testing::heard::{entry, list_of};
     use urf::transport::Called;
+    use urf::transport::target::Port;
     use userd_client::auth::{Role, Roles};
     use userd_client::sessions::Lines;
 

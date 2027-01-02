@@ -8,7 +8,7 @@ listings print is in `network_listings.rs`.
 
 The node has one command that places a call, `CONNECT`.  It takes what
 the user typed as one piece of text, and `Target::parse` in
-`ubbnode/src/node/connect.rs` decides from the shape of the text which
+`urf/src/transport/target.rs` decides from the shape of the text which
 protocol is meant.  Ten digits are a ROSE address, with the station to
 call after them when the far node needs one.  A shorter number is a
 port, and so is any other word with an address after it, so what follows
@@ -69,7 +69,7 @@ The owner asked on 30 December 2026 "to be able to use a port **name**
 when issuing an AX25 connect command. E.g., `c vhf0 brock`."  `PORTS`
 lists each port's number and name, and `CONNECT` and `AC` take either.
 
-`Syntax::port` in `connect.rs` reads the port for both commands, from the
+`urf::transport::target` reads the port for both commands, from the
 shape of the text alone.  A first word that is all digits is a port's
 number.  Any other first word is a port's name when a second word follows
 it and that word is not `VIA`.  In `AC f6bvp F6BVP-11` the port is `f6bvp`,
@@ -78,7 +78,7 @@ port.  A word in the port's place that no port could have as its name, such
 as `vhf.1`, is refused with the reason.
 
 The parser does not know which ports there are.  `Target` keeps the number
-or the name as the user typed it, and `Target::call` looks it up among the
+or the name as the user typed it, and `connect::call` looks it up among the
 ports that packetd offers.  Names are compared without regard to ASCII case,
 because users type in either case.  Two ports may have names that differ
 only in case, so a port whose name is exactly what was typed is taken first.
@@ -171,7 +171,7 @@ word `VIA`.  Qualifiers would declare both, but `AC 2 W1AW VIA RELAY` is
 the order people know.  `Target::parse_ax25` reads the text, and reads the
 port and the digipeaters with the code that `Target::parse` uses.
 
-All five commands end in the same operation, `Target::call`, which has a
+All five commands end in the same operation, `connect::call`, which has a
 case for each kind of `Target`.  `CONNECT` chooses the kind by the shape
 of its text, and the other four are told it by their names.
 

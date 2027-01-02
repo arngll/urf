@@ -11,7 +11,7 @@ use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
 use crate::definitions::parsed_once;
-use crate::node::connect::Target;
+use crate::node::connect;
 use crate::node::network_listings;
 use crate::session::State;
 use async_trait::async_trait;
@@ -22,6 +22,7 @@ use urf::packetd::Protocol;
 use urf::packetd::ProtocolError;
 use urf::rose;
 use urf::station;
+use urf::transport::target::Target;
 use urf_mail::octets;
 
 pub(crate) const AX25: &str = include_str!("definitions/ax25.kdl");
@@ -60,9 +61,7 @@ impl Bound for Ax25Commands {
 
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
-            "ac" => {
-                Ok(Self::Call(Target::parse_ax25(bound.text_opt("target")?.unwrap_or_default())?))
-            }
+            "ac" => Ok(Self::Call(connect::ac(bound.text_opt("target")?.unwrap_or_default())?)),
             other => Err(Diagnostic::unknown(other)),
         }
     }
@@ -78,7 +77,9 @@ impl Commands for Ax25Commands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::Call(target) => Ok(target.call("AC", &context.packet, &context.config).await),
+            Self::Call(target) => {
+                Ok(connect::call(target, "AC", &context.packet, &context.config).await)
+            }
         }
     }
 }
@@ -163,7 +164,8 @@ impl Commands for NetromCommands {
     ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::Connect { dst } => {
-                Ok(Target::Netrom { dst }.call("NC", &context.packet, &context.config).await)
+                Ok(connect::call(Target::Netrom { dst }, "NC", &context.packet, &context.config)
+                    .await)
             }
             Self::Nodes { node: None } => {
                 Ok(listed(&context.packet, "nodes", network_listings::netrom_nodes).await)
@@ -270,7 +272,7 @@ impl Commands for RoseCommands {
         match self {
             Self::Call { node, called } => {
                 let target = node.target(called, &context.packet).await?;
-                Ok(target.call("RC", &context.packet, &context.config).await)
+                Ok(connect::call(target, "RC", &context.packet, &context.config).await)
             }
             Self::Routes => {
                 Ok(listed(&context.packet, "routes", network_listings::rose_routes).await)
@@ -329,7 +331,8 @@ impl Commands for FlexnetCommands {
     ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::Connect { dst } => {
-                Ok(Target::Flexnet { dst }.call("FC", &context.packet, &context.config).await)
+                Ok(connect::call(Target::Flexnet { dst }, "FC", &context.packet, &context.config)
+                    .await)
             }
             Self::Nodes { address: None } => {
                 Ok(listed(&context.packet, "nodes", network_listings::flexnet_nodes).await)
