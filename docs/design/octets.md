@@ -209,8 +209,10 @@ stored or forwarded.
 ## What does not change
 
 Callsigns, SSIDs, aliases and ROSE addresses, which fold to uppercase
-ASCII as now.  E-mail addresses.  The configuration.  The emulators (kissemud's TNC2 and host mode
-command lines), which read commands and not text.
+ASCII as now.  E-mail addresses.  The configuration.  The command lines
+of the emulators (kissemud's TNC2 and host mode), which are commands and
+not text.  A line that is typed in the TNC2's converse mode is text, and
+is sent as the octets typed.
 
 ## The order of the work
 

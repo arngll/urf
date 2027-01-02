@@ -394,20 +394,18 @@ impl FrontEnd for Session {
             }
 
             if byte == b'\r' || byte == b'\n' {
-                let line = String::from_utf8_lossy(&self.line_buf).to_string();
-                self.line_buf.clear();
+                let mut line = std::mem::take(&mut self.line_buf);
 
                 if self.mode == Mode::Command {
-                    actions.append(&mut self.process_command(&line));
+                    actions.append(&mut self.process_command(&String::from_utf8_lossy(&line)));
                 } else {
                     // In converse mode a line is sent as data unless it is
                     // empty.  If the first part of the line has already been
                     // sent because it reached PACLEN, the rest is sent even
                     // if it is empty.
                     if !line.is_empty() || self.line_sent {
-                        let mut data = line.into_bytes();
-                        data.push(b'\r');
-                        actions.extend(self.sent(&data));
+                        line.push(b'\r');
+                        actions.extend(self.sent(&line));
                     }
                     self.line_sent = false;
                 }
