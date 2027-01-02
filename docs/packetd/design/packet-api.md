@@ -1811,8 +1811,8 @@ and neither has any effect.
 The ROSE node's far-end options are for a ROSE implementation that is
 several nodes beyond any neighbor.  Each entry of the table is an
 address prefix, the number of its digits that must match, from none to
-all ten, and a set of call options, which are the `Workaround` values of
-`rose.proto` that a neighbor may also carry.  The table gives an address
+all ten, and a set of call options, which are the ROSE `Workaround` values that
+a neighbor may also carry.  The table gives an address
 only the options of the longest prefix that matches it.  An entry of
 which no digit must match gives its options to every address that no
 other entry matches.
@@ -1895,24 +1895,33 @@ A neighbor may also carry options, each of which is a departure from a
 standard that errata in another implementation make necessary.  A
 neighbor carries no option that the station has not named.  Besides the
 two just described there are two kinds, and a neighbor carries a set of
-each.  Its link options, the `Workaround` values of `ax25.proto`,
+each.  Its link options, the AX.25 `Workaround` values,
 describe the neighbor's own AX.25, and the provider applies them only to
 its links with that neighbor.  A change to them takes effect at once, on
-a link that is already up too.  Its call options, the `Workaround`
-values of `rose.proto`, describe the ROSE implementation at the far end
+a link that is already up too.  Its call options, the ROSE `Workaround`
+values, describe the ROSE implementation at the far end
 of a call, and the provider applies them to the calls that go through
 that neighbor.
 
 With the link option `long_info_fields`, the provider accepts I fields
 of up to 260 octets on the neighbor's links, whatever their N1.  A
 provider's own configuration may set this option for a whole port, and it
-then applies to every station there.  The other link option,
-`segment_unnegotiated`, the call options `long_data_packets`,
-`message_per_packet`, `nointerrupts`, `resend_after_reset` and
-`confirms_collisions`, and the ROSE neighbor's `no_diagnostics` and
-`dce_when_restarts_cross` work around errata described in
-[linux-ax25-errata.md](/docs/design/linux-ax25-errata.md), whose
-"Options" section says what each does and which entry it is for.
+then applies to every station there.  With the other link option, `segment_unnegotiated`, the provider segments
+a layer 3 packet that is longer than the link's N1, and reassembles the
+segments it receives, although no XID exchange agreed to either.
+
+There are five call options.  With `long_data_packets` the provider
+accepts a DATA packet of any length, on calls of its own clients and on
+calls it switches.  With `message_per_packet` it sends each message of a
+call as one DATA packet with the M bit clear, if the link carries a
+packet that long.  With `nointerrupts` it originates no INTERRUPT packet
+on a call, and refuses a client's request to send one.  With
+`resend_after_reset` it retransmits, after a call is reset, the DATA
+packets that were unacknowledged, unless the far end reset the call
+because it refused the packet itself.  With `confirms_collisions` it
+discards one CLEAR CONFIRMATION after a clear collision, and one RESET
+CONFIRMATION after a reset collision if that is the next packet to
+arrive.
 
 The provider keeps up the link to every neighbor that a ROSE route
 names, because X.25 expects this of the link under its packet layer, and
