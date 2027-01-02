@@ -231,7 +231,7 @@ impl Handle {
 
     fn carries_arngll(&self, port: port::Num, payload: usize) -> bool {
         self.mac(port)
-            .is_some_and(|mac| carries(mac, payload, mac.link(None).largest_frame as usize))
+            .is_some_and(|mac| carries(mac, payload, mac.largest_arngll_packet().get().into()))
     }
 }
 

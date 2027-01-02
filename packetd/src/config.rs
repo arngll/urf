@@ -29,6 +29,8 @@ use urf::kdl::{
 use urf::packet::link::{Framing, Mode};
 use urf::port;
 
+use crate::modem_adapter::MAX_RAW_FRAME_SIZE;
+
 mod schema;
 mod summary;
 
@@ -237,6 +239,13 @@ impl Medium {
             Self::Wire { rate } => *rate,
         }
     }
+
+    fn longest_arngll_frame(&self) -> usize {
+        match self {
+            Self::Radio(mode) => mode.modulation.longest_hdlc_frame(),
+            Self::Wire { .. } => MAX_RAW_FRAME_SIZE,
+        }
+    }
 }
 
 /// Per-port configuration.
@@ -287,6 +296,7 @@ pub(crate) struct PortArngll {
     pub(crate) netid: protocol::arngll::NetworkId,
     /// How the port's frames are secured, when they are.
     pub(crate) security: Option<ArngllSecurity>,
+    pub(crate) largest_packet: NonZeroU16,
 }
 
 /// How a port's unicast ARNGLL frames await acknowledgment when its
@@ -303,6 +313,7 @@ impl Default for PortArngll {
             network_name: None,
             netid: protocol::arngll::NetworkId::default(),
             security: None,
+            largest_packet: protocol::ax25::state::Configured::default().max_info_len,
         }
     }
 }
@@ -923,6 +934,7 @@ fn parse_port(
             modem: required(kdl_str(children, "modem")?, "modem")?.into(),
             channel: required(kdl_str(children, "channel")?, "channel")?.into(),
             ax25: parse_ax25_params(children, of_node, &medium)?,
+            arngll: parse_port_arngll(children, &medium)?,
             medium,
             switch: kdl_str(children, "switch")?.map(Into::into),
             bound: parse_bind(children)?,
@@ -931,7 +943,6 @@ fn parse_port(
             digipeat_preempt: opt_enum(children, "digipeat_preempt")?,
             netrom: parse_port_netrom(children)?,
             find_flexnet_neighbors: parse_port_flexnet(children)?,
-            arngll: parse_port_arngll(children)?,
             long_info_fields: long_info_fields(node)?,
             name: name.clone(),
         })
@@ -1036,12 +1047,15 @@ fn parse_arngll_keys(
     Ok((pair_keys, index_keys))
 }
 
-fn parse_port_arngll(doc: &kdl::KdlDocument) -> Result<PortArngll, Error> {
+fn parse_port_arngll(doc: &kdl::KdlDocument, medium: &Medium) -> Result<PortArngll, Error> {
+    let mut policy = PortArngll::default();
+    if let Some(most) = nonzero_u16(doc, "max_frame_size")? {
+        policy.largest_packet = most;
+    }
     let Some(node) = kdl_node(doc, "arngll") else {
-        return Ok(PortArngll::default());
+        return Ok(policy);
     };
     let read = || -> Result<PortArngll, Error> {
-        let mut policy = PortArngll::default();
         let Some(children) = node.children() else {
             return Ok(policy);
         };
@@ -1073,6 +1087,16 @@ fn parse_port_arngll(doc: &kdl::KdlDocument) -> Result<PortArngll, Error> {
         if let Some(security) = kdl_node(children, "security") {
             policy.security =
                 Some(parse_arngll_security(security).map_err(|e| e.under("security"))?);
+        }
+        if let Some(size) = nonzero_u16(children, "max_frame_size")? {
+            let mic = policy.security.as_ref().map(|security| security.mic);
+            let header = protocol::arngll::FrameInfo::longest_header(mic);
+            let most = medium.longest_arngll_frame() - header;
+            if usize::from(size.get()) > most {
+                let why = format!("an ARNGLL frame on this port carries at most {most} octets");
+                return Err(invalid("max_frame_size", size, why).into());
+            }
+            policy.largest_packet = size;
         }
         Ok(policy)
     };

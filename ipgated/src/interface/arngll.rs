@@ -190,7 +190,7 @@ impl Family for Ipv6Addr {
     fn carriage(port: &Port, plain: bool) -> Option<(u32, Under)> {
         let protocol = port.arngll_protocol.map(Protocol::get);
         let number = u32::from(protocol == Some(MULTI));
-        let whole = port.largest_frame.saturating_sub(number);
+        let whole = u32::from(port.largest_arngll_packet.get()) - number;
         let fragment = u32::from(port.paclen.get()) - number;
         let lowpan = Under::Lowpan { room: usize::try_from(fragment).unwrap_or(usize::MAX) };
         let under = match (protocol, plain) {

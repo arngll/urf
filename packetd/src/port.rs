@@ -87,6 +87,7 @@ pub(crate) fn loopback() -> urf::packet::link::Port {
         offers: Offers::Wire,
         bit_rate,
         largest_frame,
+        largest_arngll_packet: NonZeroU16::MAX,
         paclen: NonZeroU16::MAX,
         arngll_protocol: None,
         loss: None,
@@ -772,6 +773,11 @@ impl Mac {
         self.most_carried().map_or(ax25, |arngll| ax25.min(arngll)).get().into()
     }
 
+    pub(crate) fn largest_arngll_packet(&self) -> NonZeroU16 {
+        let configured = self.arngll.largest_packet;
+        self.most_carried().map_or(configured, |most| most.min(configured))
+    }
+
     fn offers(&self) -> Offers {
         let default = match self.medium {
             crate::config::Medium::Radio(mode) => mode,
@@ -792,6 +798,7 @@ impl Mac {
             offers: self.offers(),
             bit_rate: self.baud_rate(mode).get(),
             largest_frame: self.largest_frame(mode),
+            largest_arngll_packet: self.largest_arngll_packet(),
             paclen,
             arngll_protocol,
             loss: None,

@@ -6565,6 +6565,7 @@ dependencies = [
  "twl2",
  "twmodem",
  "urf",
+ "urf-protocol",
 ]
 
 [[package]]
@@ -7145,6 +7146,7 @@ dependencies = [
  "strum",
  "thiserror 2.0.21",
  "twl2",
+ "urf-protocol",
 ]
 
 [[package]]

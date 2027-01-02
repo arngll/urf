@@ -4,7 +4,10 @@ use std::num::{NonZeroU16, NonZeroU32};
 
 use packet_api::v1;
 use urf_protocol::ax25::Modulus;
-use urf_protocol::framing::{FX25_SURE_FRAME, IEEE802154_PAYLOAD, IL2P_PAYLOAD, info_in};
+use urf_protocol::framing::{
+    FX25_SURE_FRAME, HDLC_ENCODED, IEEE802154_PAYLOAD, IL2P_PAYLOAD, LONGEST_BURST, frame_in_hdlc,
+    info_in,
+};
 
 use super::wire::{Malformed, known, port_name, wires};
 use crate::arngll::Protocol;
@@ -39,6 +42,17 @@ impl Modulation {
             Self::Qpsk => BAUD_9600,
             Self::Oqpsk => BAUD_9600,
         }
+    }
+
+    pub fn longest_hdlc_frame(self) -> usize {
+        let encoded = match self {
+            Self::Afsk1200 | Self::G3ruh9600 => {
+                let bits = u128::from(self.baud_rate().get()) * LONGEST_BURST.as_millis() / 1000;
+                usize::try_from(bits / 8).map_or(HDLC_ENCODED, |octets| octets.min(HDLC_ENCODED))
+            }
+            Self::Qpsk | Self::Oqpsk => HDLC_ENCODED,
+        };
+        frame_in_hdlc(encoded)
     }
 }
 
@@ -246,6 +260,7 @@ pub struct Port {
     pub offers: Offers,
     pub bit_rate: u32,
     pub largest_frame: u32,
+    pub largest_arngll_packet: NonZeroU16,
     pub paclen: NonZeroU16,
     pub arngll_protocol: Option<Protocol>,
     pub loss: Option<Loss>,
@@ -280,6 +295,10 @@ impl TryFrom<v1::Port> for Port {
             offers,
             bit_rate: port.bit_rate,
             largest_frame: port.largest_frame,
+            largest_arngll_packet: packet_size(
+                "largest_arngll_packet",
+                port.largest_arngll_packet,
+            )?,
             paclen: packet_size("paclen", port.paclen)?,
             arngll_protocol: port
                 .arngll_protocol
@@ -312,6 +331,7 @@ impl From<Port> for v1::Port {
             medium: Some(medium),
             bit_rate: port.bit_rate,
             largest_frame: port.largest_frame,
+            largest_arngll_packet: port.largest_arngll_packet.get().into(),
             paclen: port.paclen.get().into(),
             arngll_protocol: port.arngll_protocol.map(Protocol::get),
             loss: port.loss.map(Loss::per_octet),

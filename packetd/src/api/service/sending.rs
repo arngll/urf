@@ -81,7 +81,7 @@ impl Service {
         let mode = send.mode.map(Mode::from);
         let leaving = self.leaving(("arngll.", &send.port), mode, ("payload", 0))?;
         let payload = framed(send, Protocol::new(leaving.mac.arngll().protocol))?;
-        let largest = leaving.mac.link(mode).largest_frame as usize;
+        let largest = usize::from(leaving.mac.largest_arngll_packet().get());
         let given = send.payload.len();
         let most = largest.saturating_sub(payload.len() - given);
         fits(("arngll.", "payload"), &send.port, most, given)?;

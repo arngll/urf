@@ -30,6 +30,7 @@ use crate::stop::Stop;
 use crate::sync::AtomicBool;
 use crate::tx::{TxRequest, TxResult};
 use twmodem::framing;
+use urf_protocol::framing::LONGEST_BURST;
 
 /// RAII guard that unkeys PTT on drop. Ensures the transmitter is never
 /// left keyed regardless of how the scope exits (return, break, panic).
@@ -151,10 +152,9 @@ pub struct Transmitting {
 
 /// The longest time that PTT stays keyed for one transmission.  This is the
 /// anti-hogging limit, T107, of AX.25 2.2, which does not specify a value.
-pub(crate) const ANTI_HOGGING_LIMIT: Duration = Duration::from_secs(5);
+pub(crate) const ANTI_HOGGING_LIMIT: Duration = LONGEST_BURST.saturating_add(LATENCY_ALLOWANCE);
 
 const LATENCY_ALLOWANCE: Duration = Duration::from_millis(500);
-const LONGEST_BURST: Duration = ANTI_HOGGING_LIMIT.saturating_sub(LATENCY_ALLOWANCE);
 
 const WRITE_AHEAD: Duration = Duration::from_millis(50);
 const BITS_PER_WRITE: usize = 256;

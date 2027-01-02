@@ -558,9 +558,10 @@ The MTU depends on the link layer:
   one octet on a multi-protocol network, where that octet names the
   protocol.
 - For an ARNGLL interface of family `ipv6` it is 1280.  Under protocol 5
-  a packet goes whole, so the port's largest frame has to hold that much,
-  whatever its paclen.  Under protocol 6 it goes in fragments, and these
-  are no longer than the paclen.
+  a packet goes whole, so the port's largest ARNGLL packet has to hold
+  that much, whatever its largest AX.25 frame and its paclen.  Under
+  protocol 6 it goes in fragments, and these are no longer than the
+  paclen.
 
 When packetd reports that the paclen of an AX.25 or ARNGLL port has
 changed, ipgated changes the MTU to match.
@@ -782,15 +783,17 @@ solicitation without the link-layer address that it needs.  The
 solicitations and advertisements that the kernel writes are dropped, and
 counted apart from the packets that fail.
 
-Protocol 5 needs a port whose largest frame holds 1280 octets, or 1281
-on a multi-protocol network, where the protocol octet travels in the
-frame.  The port's paclen does not matter there, because nothing under
-protocol 5 can cut a packet.  Protocol 6 needs a paclen that has room
-for a first fragment with the longest header that compression without
-contexts produces, which is fifty octets, or fifty-one on a
-multi-protocol network.  On a smaller port the interface has no
-carrier.  packetd reports the port's largest frame and its paclen, which
-may change.  If an interface has to send under protocol 5 and the port
+Protocol 5 needs a port whose largest ARNGLL packet holds 1280 octets,
+or 1281 on a multi-protocol network, where the protocol octet travels in
+the frame.  For a port of packetd, `max_frame_size` in the port's
+`arngll` block sets that, whatever framing the port uses for AX.25.  The
+port's paclen does not matter there, because nothing under protocol 5
+can cut a packet.  Protocol 6 needs a paclen that has room for a first
+fragment with the longest header that compression without contexts
+produces, which is fifty octets, or fifty-one on a multi-protocol
+network.  On a smaller port the interface has no carrier.  packetd
+reports the port's largest ARNGLL packet and its paclen, which may
+change.  If an interface has to send under protocol 5 and the port
 becomes too small, then for as long as it stays too small the interface
 is treated as if the network did not carry its protocol.
 

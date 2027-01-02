@@ -9,6 +9,7 @@ license.workspace = true
 twaudio = { path = "audio" }
 twmodem = { path = "modem" }
 twl2 = { path = "l2" }
+urf-protocol.workspace = true
 modem-api.workspace = true
 
 linux-embedded-hal = { version = "0.5", default-features = false, features = ["gpio_cdev"] }

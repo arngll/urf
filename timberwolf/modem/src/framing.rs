@@ -5,6 +5,7 @@ use twl2::hdlc_encode::{hdlc_encode, hdlc_encode_bits};
 use twl2::ieee802154::Ieee802154Encoder;
 use twl2::il2p::{FecLevelBit, TrailingCrc};
 use twl2::il2p_encode::il2p_encode;
+use urf_protocol::framing::HDLC_ENCODED;
 
 use crate::channel::Modulation;
 use crate::psk::Mode;
@@ -157,13 +158,13 @@ pub fn frame(
 ) -> Result<Vec<bool>, String> {
     let octets = match framing {
         Framing::Hdlc => {
-            let mut buf = [0u8; 8192];
+            let mut buf = [0u8; HDLC_ENCODED];
             let len =
                 hdlc_encode_bits(payload, &mut buf).map_err(|e| format!("HDLC encode: {}", e))?;
             return Ok(buf.iter().flat_map(|&octet| framing.octet_bits(octet)).take(len).collect());
         }
         Framing::Fx25 => {
-            let mut buf = [0u8; 8192];
+            let mut buf = [0u8; HDLC_ENCODED];
             let len = hdlc_encode(payload, &mut buf)
                 .map_err(|e| format!("HDLC encode for FX.25: {}", e))?;
             match fx25_encode(&buf[..len]) {

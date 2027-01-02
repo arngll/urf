@@ -656,10 +656,11 @@ turned away because too many were already ringing.
 A `Received` event delivers an unconnected packet addressed to the
 endpoint, with its source, path, port, time of arrival and details of
 how it was received.  A `PortChanged` event says that a published
-attribute of a port the endpoint is bound on has changed, such as the
-largest frame it will carry.  The figures that the provider measures on a
-port ("Information and Statistics") change all the time, so no event is
-sent when only they do, and a `PortChanged` leaves them out.
+attribute of a port the endpoint is bound on has changed, such as its
+largest frame or its largest ARNGLL packet.  The figures that the
+provider measures on a port ("Information and Statistics") change all
+the time, so no event is sent when only they do, and a `PortChanged`
+leaves them out.
 
 A client that falls behind may miss some events, but it is always told
 so.  `Listen` may drop `Refused` notices and received packets, but never
@@ -1381,13 +1382,14 @@ it came from.  (BN4)
 An unconnected packet is always sent as exactly one frame, and never
 fragmented, whatever the provider might do with circuit traffic.  A
 packet too long to go as one frame is refused as too long, and the
-refusal says how long a packet may be.
-This matters to receivers that read such frames directly: a TNC that
-learns its neighbors from ID frames cannot reassemble one sent in
-pieces.  AX.25 and ARNGLL unconnected packets are link-local.  Each goes
-out the port it is sent on, along the path the client gives, and is
-never routed, and none is delivered back to an endpoint at this station.
-(BN5)
+refusal says how long a packet may be.  An AX.25 packet is held to the
+largest frame of the mode it goes in, and an ARNGLL packet to the port's
+largest ARNGLL packet.  This matters to receivers that read such frames
+directly: a TNC that learns its neighbors from ID frames cannot
+reassemble one sent in pieces.  AX.25 and ARNGLL unconnected packets are
+link-local.  Each goes out the port it is sent on, along the path the
+client gives, and is never routed, and none is delivered back to an
+endpoint at this station.  (BN5)
 
 A received packet is delivered to one endpoint on the port it arrived
 on, once every digipeater in its path has repeated it.
@@ -2030,12 +2032,18 @@ for logs, the stream window figures and the keepalive interval.  It also
 says whether the provider is serving clients, whether its ports have
 been started, and the longest time that `Quiesce` takes.  For each
 protocol it says whether the protocol is offered, and for AX.25, NET/ROM
-and ROSE also the largest packet it ever accepts and which options can be
-changed on a live circuit.  `Ports` describes each port: its name,
+and ROSE also the largest packet it ever accepts and which options can
+be changed on a live circuit.  `Ports` describes each port: its name,
 whether it is a radio or a wire, its bit rate, its largest frame, its
-paclen, its default modulation and framing, the modes it offers, and the
-ARNGLL protocol number its network carries, which is 1 for a network of
-many.  A port's paclen is the length within which the provider keeps the
+largest ARNGLL packet, its paclen, its default modulation and framing,
+the modes it offers, and the ARNGLL protocol number its network carries,
+which is 1 for a network of many.  The largest frame is the longest
+information field of an AX.25 frame in the port's default mode.  The
+largest ARNGLL packet is the longest payload of an ARNGLL frame there,
+with the octets that name its protocol where the network carries many.
+It is a figure of its own because an ARNGLL frame always goes in plain
+HDLC, so the framing of the port's default mode does not limit it.  A
+port's paclen is the length within which the provider keeps the
 station's own traffic there, and a client that chooses the length of its
 own unconnected packets should keep them within it as well.
 
@@ -2362,12 +2370,13 @@ far end, the provider confirms it, and the client reads it as an
 end sent it.  A reset discards every interrupt not yet sent or not yet
 confirmed.
 
-**ARNGLL.**  ARNGLL has endpoints, unconnected packets and the
-monitor, and no calls.  The monitor decodes data frames, whether sent
-to a station, to all stations or to a group, and gives every other
-ARNGLL frame as its bytes.  A port's largest frame can change while it
-runs, when a network beacon announces a smaller MTU, and endpoints on
-the port are told with `PortChanged`.
+**ARNGLL.**  ARNGLL has endpoints, unconnected packets and the monitor,
+and no calls.  The monitor decodes data frames, whether sent to a
+station, to all stations or to a group, and gives every other ARNGLL
+frame as its bytes.  A port's largest ARNGLL packet can change while it
+runs, and its largest frame and its paclen with it, when a network
+beacon announces a smaller MTU.  Endpoints on the port are told with
+`PortChanged`.
 
 ## Examples
 

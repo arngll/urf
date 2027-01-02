@@ -46,6 +46,7 @@ message Port {
   optional double loss = 8;
   optional double occupancy = 9;
   optional uint32 effective_packet_size = 10;
+  uint32 largest_arngll_packet = 11;
 }
 
 message Link {

@@ -189,12 +189,13 @@ channel is busy.  The upper bound also matters when timberwolf stops,
 because the thread notices the request to stop only between two slots.
 
 `tx_delay` may be at most 1500 ms and `tx_tail` at most 500 ms.  Both count
-toward the 4.5 s that a burst may last (`LONGEST_BURST`, described under
-LimitReached below), and a frame that does not fit in what they leave is
-refused each time it is sent.  At these bounds 2.5 s are left, or 3000 bits
-at 1200 baud.  An HDLC frame with two addresses and 255 octets of
-information needs at most 2637 of them, however many bits are stuffed.  The
-largest FX.25 block needs 2104, and the same frame in IL2P at most 2600.
+toward the 4.5 s that a burst may last (`LONGEST_BURST` in
+`urf_protocol::framing`, described under LimitReached below), and a frame
+that does not fit in what they leave is refused each time it is sent.  At
+these bounds 2.5 s are left, or 3000 bits at 1200 baud.  An HDLC frame with
+two addresses and 255 octets of information needs at most 2637 of them,
+however many bits are stuffed.  The largest FX.25 block needs 2104, and the
+same frame in IL2P at most 2600.
 
 `dcd_hold` has no bound.
 

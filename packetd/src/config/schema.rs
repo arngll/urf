@@ -64,6 +64,7 @@ static ARNGLL: Section = Section {
         key("protocol", Type::Value),
         key("network_name", Type::Value),
         key("netid", Type::Value),
+        key("max_frame_size", Type::Value),
         key("security", Type::Block(&ARNGLL_SECURITY)),
     ],
 };

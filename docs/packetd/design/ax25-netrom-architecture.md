@@ -4156,6 +4156,7 @@ port "vhf" {
         protocol 1           // the network protocol the beacons say
         network_name "9AM-TALK"
         netid 4919           // the network the port is on; 0 when unset
+        max_frame_size 400   // the longest payload of an ARNGLL frame; the port's when unset
         security {           // when the port's frames are secured
             mic 8            // octets of MIC: 4, 8, 12 or 16
             counter_file "/var/lib/packetd/vhf.counter"   // begun by hand with 0
@@ -4308,6 +4309,33 @@ When it is unset, `max_frame_size` is 256 or its bound, whichever is
 smaller, and `paclen` is 64 to the most that it may be, or that size alone
 if it is less than 64.  So an FX.25 port that sets neither has an N1 of 256
 and a paclen of 64 to 178.
+
+A port's largest ARNGLL packet is the longest payload of an ARNGLL frame.
+An ARNGLL frame goes in plain HDLC on every port, so the port's framing
+does not bound it, and `max_frame_size` in the port's `arngll` block sets
+it.  Without that key it is the port's own `max_frame_size` as written, or
+256 when that is unset too.  An IEEE 802.15.4 port that sets neither has an
+N1 of 108 and a largest ARNGLL packet of 256.  An IL2P port at 9600 bit/s
+whose `arngll` block says 1280 takes a whole IPv6 packet of 1280 octets,
+which no AX.25 frame there could carry.
+
+The key may be no more than the port can send in one HDLC frame, and a
+larger value is refused.  On a radio that comes from timberwolf.  A
+transmission there lasts at most 4.5 s (`LONGEST_BURST` in
+`urf_protocol::framing`), which is 675 octets at 1200 bit/s and 5400 at
+9600, and its HDLC encoder holds 8192 octets (`HDLC_ENCODED`).  Two flags,
+the FCS and the longest ARNGLL header, which is 28 octets, leave 643 octets
+for `AFSK1200` and 5368 for `G3RUH9600`.  The bit rate of `QPSK` and
+`OQPSK` is set in the modem, so only the encoder bounds them, at 8160.  On
+a wire the longest frame that packetd takes from a modem is 65,535 octets,
+which leaves 65,507.  The security fields of a secured port lower each of
+these figures.  They are what could go at best.  The bits that HDLC stuffs,
+TXDELAY and TXTAIL take airtime too, so timberwolf may refuse a frame
+somewhat shorter than the key allows.  Its receiver holds 4096 octets of a
+frame, so another timberwolf does not hear a longer one.  A modem may also
+have a limit that packetd does not know, such as the `mtu` of ipmodemd.  A
+port whose modem is not a radio should give a `rate`, because a
+`modulation` holds the key to what a radio can send.
 
 `--check` prints the `max_frame_size` in force on the port's line, and the
 `paclen` after it, as `paclen 160` or `paclen 64 to 236`, unless that is 64
@@ -8365,16 +8393,18 @@ ports; the loopback is open to every endpoint.  A ROSE endpoint may be
 bound to any address, but a call from one that is neither the node's own
 nor one it covers is refused as `NOT_CONFIGURED`.
 
-**BN3 to BN5.  Unconnected packets.**  A port's largest frame is its N1,
-and bounds the information field of a UI or raw frame and the payload of
-an ARNGLL frame.  The paclen that is published with it is the port's
-`paclen`, or the largest frame where that is shorter.  It counts no
-digipeaters, so a client subtracts seven octets for each one in its path,
-and it does not bound what a client may send.  The loopback takes no
-unconnected packets, and naming it is `NO_SUCH_PORT`.  Received packets go through the table that
-rings calls, so one rule says which endpoint is the most specific.  A
-packet and a call that arrive at an endpoint are queued together and keep
-their order.
+**BN3 to BN5.  Unconnected packets.**  A port's largest frame is its N1
+in the mode a frame goes in, and bounds the information field of a UI or
+raw frame.  Its largest ARNGLL packet (`Mac::largest_arngll_packet`)
+bounds the payload of an ARNGLL frame, whatever mode the client names.
+The paclen that is published with it is the port's `paclen`, or the
+largest frame where that is shorter.  It counts no digipeaters, so a
+client subtracts seven octets for each one in its path, and it does not
+bound what a client may send.  The loopback takes no unconnected
+packets, and naming it is `NO_SUCH_PORT`.  Received packets go through
+the table that rings calls, so one rule says which endpoint is the most
+specific.  A packet and a call that arrive at an endpoint are queued
+together and keep their order.
 
 A port acknowledges an ARNGLL frame sent to an address bound on it, as
 it does one sent to its own, once the endpoint has a `Listen` open: the
@@ -8392,28 +8422,34 @@ that names a framing which an ARNGLL frame cannot have, FX.25 and IL2P among
 them, is malformed.
 
 **A smaller MTU announced.**  A beacon's PHY-MTU bounds a whole ARNGLL
-frame, so what a port publishes as its largest frame is that MTU less the
-longest ARNGLL header, and on a secured port less the security fields too,
-or its N1 when that is smaller.  The specification allows no PHY-MTU under
-127, and `PhyMtu`, the type of an announced MTU, holds none: a beacon that
-gives a smaller one is read as if it gave none, so it bounds nothing.  The
-longest header with its security fields is 50 octets, so what is left is
-always long enough for a packet.  No framing bounds an ARNGLL frame, because
-raw HDLC, the only one it has today, has no limit.  What IL2P and IEEE
-802.15.4 carry bounds AX.25 frames, and the largest frame published is one
-that either protocol can send in the port's default mode, so it is at most
-1006 where that mode is IL2P and 108 where it is IEEE 802.15.4.  The paclen
-published is never longer than the largest frame, so it comes down with it.  Only a beacon of
-the port's own network counts, meaning one that names the same network id,
-or none when the port has none.  A secured port hears unsecured beacons,
-since that is how stations are found, but it takes an MTU only from a
-secured one; otherwise any station could cut its frames short.  Of several
-stations' announcements the smallest holds.  A station's announcement
-lasts until its next beacon, which replaces it, or for an hour, so that a
-station which has gone does not bound the port for good; at most 64
-stations' are remembered.  The bound is on packets sent from then on.  It
-does not change the N1 of an AX.25 circuit, which the two ends settled
-between them.
+frame, so what a port publishes as its largest ARNGLL packet is that MTU
+less the longest ARNGLL header, and on a secured port less the security
+fields too, or the figure that the port is configured with (`config`
+above) when that is smaller.  The specification allows no PHY-MTU under
+127, and `PhyMtu`, the type of an announced MTU, holds none: a beacon
+that gives a smaller one is read as if it gave none, so it bounds
+nothing.  The longest header with its security fields is 50 octets, so
+what is left is always long enough for a packet.  No framing bounds an
+ARNGLL frame, because raw HDLC, the only one it has today, sets no limit
+of its own.  The largest ARNGLL packet is therefore the same whatever
+the port's default mode: on a port that configures none it is 256 where
+that mode is IEEE 802.15.4, as it is where the mode is HDLC.  What IL2P
+and IEEE 802.15.4 carry bounds AX.25 frames, so the largest frame
+published is at most 1006 where the default mode is IL2P and 108 where
+it is IEEE 802.15.4.  An announced MTU brings down the largest frame and
+the paclen too, to the largest ARNGLL packet that it leaves.  A frame
+that a switch sends on to the port is held to the same figure
+(`carries_arngll`).  Only a beacon of the port's own network counts,
+meaning one that names the same network id, or none when the port has
+none.  A secured port hears unsecured beacons, since that is how
+stations are found, but it takes an MTU only from a secured one;
+otherwise any station could cut its frames short.  Of several stations'
+announcements the smallest holds.  A station's announcement lasts until
+its next beacon, which replaces it, or for an hour, so that a station
+which has gone does not bound the port for good; at most 64 stations'
+are remembered.  The bound is on packets sent from then on.  It does not
+change the N1 of an AX.25 circuit, which the two ends settled between
+them.
 
 **DL1.  A dialed call's stream.**  `Connect` answers once the call has
 been placed, has failed for a reason of the station's own such as having
@@ -8617,19 +8653,20 @@ until the disconnect completes, and then `Closed` with `OWNER_GONE`.  A
 link that had already ended when the client asked to disconnect or
 abort, or when its registration ended, reports what ended it.
 
-**RG2.  Loopback.**  Binding a name adds its loopback route and closing the
-endpoint removes it.  A call that takes it rings, and is answered,
+**RG2.  Loopback.**  Binding a name adds its loopback route and closing
+the endpoint removes it.  A call that takes it rings, and is answered,
 rejected or abandoned, as one off the air is, without anything going on
 the air.  The request's own route comes first, so that a call to a local
 name through a digipeater goes out and comes back.  The loopback is
 reported as a wire, the port `LOCAL`, with a bit rate of 0, since it has
-none, and a largest frame and a paclen of 65,535 bytes.  No protocol runs
-on it, so an AX.25 circuit over it reports no version or modulus, a window
-of 0, and its largest packet, 32,639 bytes, as its N1 and paclen; a ROSE
-circuit reports channel 0.  Each end has an idle timeout and a paclen of
-its own, and AX.25's has a PID.  The first end whose idle timeout runs out
-with nothing written either way ends the circuit.  Any other option is
-refused, to set or to read, with `NOT_LIVE`.
+none, and a largest frame, a largest ARNGLL packet and a paclen of
+65,535 bytes.  No protocol runs on it, so an AX.25 circuit over it
+reports no version or modulus, a window of 0, and its largest packet,
+32,639 bytes, as its N1 and paclen; a ROSE circuit reports channel 0.
+Each end has an idle timeout and a paclen of its own, and AX.25's has a
+PID.  The first end whose idle timeout runs out with nothing written
+either way ends the circuit.  Any other option is refused, to set or to
+read, with `NOT_LIVE`.
 
 **RG3.  NET/ROM aliases.**  An alias resolves to the node advertising it
 whose route is best, and among equals to the lowest callsign.  When the

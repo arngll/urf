@@ -237,10 +237,12 @@ it where the station is.  It also means that a request for a beacon,
 which packetd addresses to a station whose counter it does not know,
 crosses a switch before anything from that station has been heard.
 
-A frame longer than the other port carries is dropped and counted.  What a
-port carries is what it carries for a client: the payload may be as long as
-the port's `max_frame_size`, or less when a beacon heard there announced a
-smaller PHY-MTU.  A beacon's PHY-MTU is what a sender has to go by.
+A frame longer than the other port carries is dropped and counted.  What
+a port carries is what it carries for a client: the payload may be as
+long as the port's largest ARNGLL packet, which the framing of the
+port's default mode does not bound, and less when a beacon heard there
+announced a smaller PHY-MTU.  A beacon's PHY-MTU is what a sender has to
+go by.
 
 The switch alters nothing in a frame it sends on.  It is not the
 frame's relay, so it sets no direction bit, and a sealed frame crosses
