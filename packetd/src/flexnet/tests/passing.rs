@@ -487,3 +487,149 @@ fn a_ui_frame_through_the_node_to_an_address_a_client_has_bound_is_delivered_to_
     let packet = packets.try_packet().expect("the frame is delivered");
     assert_eq!((packet.source, packet.info), (id("W1AW"), Bytes::from_static(b"hello")));
 }
+
+fn poll(from: &str, hops: Hops) -> Frame {
+    ui(from, "HB9AJ-4", b"FlexNet-Search", hops)
+}
+
+fn dm(from: &str, to: &str, final_bit: Final, hops: Hops) -> Frame {
+    along(Frame::response_u(id(to), id(from), Unnumbered::Dm, final_bit), hops)
+}
+
+#[test]
+fn the_dm_that_answers_a_search_is_sent_on_along_the_path_of_the_search_reversed() {
+    let mut node = Passer::new();
+    let searching = [("VK2DOT", true), ("N7LEM-5", true), ("KZ2X-3", false)];
+    node.hears(VHF, &poll("N7LEM", &searching));
+    let sent = [("VK2DOT", true), ("N7LEM-5", true), ("KZ2X-3", true), ("DB0FHN", false)];
+    assert_eq!(node.sends(UHF), [poll("N7LEM", &sent)]);
+    assert_eq!(node.sends(VHF), []);
+
+    let answering = [("DB0FHN", true), ("KZ2X-3", false), ("N7LEM-5", false), ("VK2DOT", false)];
+    node.hears(UHF, &dm("HB9AJ-4", "N7LEM", Final::Final, &answering));
+    let sent = [("KZ2X-3", true), ("N7LEM-5", false), ("VK2DOT", false)];
+    assert_eq!(node.sends(VHF), [dm("HB9AJ-4", "N7LEM", Final::Final, &sent)]);
+    assert_eq!(node.sends(UHF), []);
+}
+
+#[test]
+fn a_poll_lets_one_dm_through() {
+    let mut node = Passer::new();
+    node.hears(VHF, &poll("W1AW", FROM_CALLER));
+    assert_eq!(node.sends(UHF), [poll("W1AW", TO_CALLED)]);
+    node.hears(UHF, &answer(Unnumbered::Dm, FROM_CALLED));
+    assert_eq!(node.sends(VHF), [answer(Unnumbered::Dm, TO_CALLER)]);
+
+    node.hears(UHF, &answer(Unnumbered::Dm, FROM_CALLED));
+    assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]));
+}
+
+#[test]
+fn a_dm_is_sent_on_until_30_seconds_after_the_poll() {
+    let mut node = Passer::new();
+    node.hears(VHF, &poll("W1AW", FROM_CALLER));
+    node.runs(297);
+    node.hears(UHF, &answer(Unnumbered::Dm, FROM_CALLED));
+    assert_eq!(node.sends(VHF), [answer(Unnumbered::Dm, TO_CALLER)], "after 29.9 seconds");
+
+    let mut node = Passer::new();
+    node.hears(VHF, &poll("W1AW", FROM_CALLER));
+    node.runs(298);
+    node.hears(UHF, &answer(Unnumbered::Dm, FROM_CALLED));
+    assert_eq!(node.sends(VHF), [], "after 30 seconds");
+}
+
+#[test]
+fn a_dm_without_the_final_bit_is_not_sent_on_and_the_poll_can_still_be_answered() {
+    let mut node = Passer::new();
+    node.hears(VHF, &poll("W1AW", FROM_CALLER));
+    assert_eq!(node.sends(UHF), [poll("W1AW", TO_CALLED)]);
+    node.hears(UHF, &dm("HB9AJ-4", "W1AW", Final::NotFinal, FROM_CALLED));
+    assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]));
+
+    node.hears(UHF, &answer(Unnumbered::Dm, FROM_CALLED));
+    assert_eq!(node.sends(VHF), [answer(Unnumbered::Dm, TO_CALLER)]);
+}
+
+#[test]
+fn a_dm_after_a_ui_frame_without_the_poll_bit_is_not_sent_on() {
+    let mut node = Passer::new();
+    let kind = Unnumbered::Ui(Pid::NoLayer3);
+    let not_polled = Frame::command_u(id("HB9AJ-4"), id("W1AW"), kind, Poll::NoPoll);
+    node.hears(VHF, &along(not_polled.clone(), FROM_CALLER));
+    assert_eq!(node.sends(UHF), [along(not_polled, TO_CALLED)]);
+    node.hears(UHF, &answer(Unnumbered::Dm, FROM_CALLED));
+    assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]));
+
+    node.hears(VHF, &poll("W1AW", FROM_CALLER));
+    node.hears(UHF, &answer(Unnumbered::Dm, FROM_CALLED));
+    assert_eq!(node.sends(VHF), [answer(Unnumbered::Dm, TO_CALLER)]);
+}
+
+#[test]
+fn a_dm_after_a_polled_ui_frame_that_the_node_dropped_is_not_sent_on() {
+    let mut node = Passer::new();
+    node.hears(VHF, &ui("W1AW", "HB9AJ-4", &[b'x'; 301], FROM_CALLER));
+    node.hears(UHF, &answer(Unnumbered::Dm, FROM_CALLED));
+    assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]));
+
+    node.hears(VHF, &ui("W1AW", "HB9AJ-4", &[b'x'; 300], FROM_CALLER));
+    node.hears(UHF, &answer(Unnumbered::Dm, FROM_CALLED));
+    assert_eq!(node.sends(VHF), [answer(Unnumbered::Dm, TO_CALLER)]);
+}
+
+#[test]
+fn a_dm_from_another_port_or_between_other_stations_is_not_sent_on() {
+    let mut node = Passer::new();
+    node.hears(VHF, &Frame::ui(id("BEACON"), id("W1AW-1"), &[], Pid::NoLayer3, b"here"));
+    node.hears(VHF, &poll("W1AW", FROM_CALLER));
+    assert_eq!(node.sends(UHF), [poll("W1AW", TO_CALLED)]);
+    for (port, from, to) in
+        [(VHF, "HB9AJ-4", "W1AW"), (UHF, "HB9AJ-5", "W1AW"), (UHF, "HB9AJ-4", "W1AW-1")]
+    {
+        node.hears(port, &dm(from, to, Final::Final, FROM_CALLED));
+        assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]), "{from} to {to}");
+    }
+
+    node.hears(UHF, &answer(Unnumbered::Dm, FROM_CALLED));
+    assert_eq!(node.sends(VHF), [answer(Unnumbered::Dm, TO_CALLER)]);
+}
+
+#[test]
+fn a_poll_that_comes_while_64_are_remembered_is_sent_on_and_its_dm_is_not() {
+    let mut node = Passer::new();
+    let calls = (b'A'..=b'M').flat_map(|first| {
+        (b'A'..=b'E').map(move |second| format!("W1{}{}", char::from(first), char::from(second)))
+    });
+    let calls: Vec<String> = calls.collect();
+    assert_eq!(calls.len(), 65);
+    for call in &calls {
+        node.hears(VHF, &poll(call, FROM_CALLER));
+        assert_eq!(node.sends(UHF), [poll(call, TO_CALLED)]);
+    }
+
+    let (last, remembered) = calls.split_last().expect("65 callsigns");
+    node.hears(UHF, &dm("HB9AJ-4", last, Final::Final, FROM_CALLED));
+    assert_eq!(node.sends(VHF), []);
+    for call in remembered {
+        node.hears(UHF, &dm("HB9AJ-4", call, Final::Final, FROM_CALLED));
+        assert_eq!(node.sends(VHF), [dm("HB9AJ-4", call, Final::Final, TO_CALLER)]);
+    }
+
+    node.hears(VHF, &poll(last, FROM_CALLER));
+    node.hears(UHF, &dm("HB9AJ-4", last, Final::Final, FROM_CALLED));
+    assert_eq!(node.sends(VHF), [dm("HB9AJ-4", last, Final::Final, TO_CALLER)]);
+}
+
+#[test]
+fn a_dm_from_the_far_station_of_a_connection_that_has_ended_is_not_sent_on() {
+    let mut node = Passer::joined();
+    let far_disc = Frame::command_u(id("W1AW"), id("HB9AJ-4"), Unnumbered::Disc, Poll::Poll);
+    node.hears(UHF, &along(far_disc.clone(), FROM_CALLED));
+    let acknowledged = Frame::response_u(id("HB9AJ-4"), id("W1AW"), Unnumbered::Ua, Final::Final);
+    assert_eq!(node.sends(UHF), [along(acknowledged, TO_CALLED)]);
+    assert_eq!(node.sends(VHF), [along(far_disc, TO_CALLER)]);
+
+    node.hears(UHF, &answer(Unnumbered::Dm, FROM_CALLED));
+    assert_eq!((node.sends(VHF), node.sends(UHF)), (vec![], vec![]));
+}
