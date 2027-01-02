@@ -229,7 +229,8 @@ heard-list times use the timezone supplied by the application wiring.
   with qualifiers of its own would declare them inside its node.
 - **Occurrence counts** are `min`/`max` on a `param`, as in CL.  A
   parameter with `default` or `min=0` is optional.  One whose `max` is
-  above one takes up to that many words.
+  above one takes up to that many words.  A qualifier with `min=0` may be
+  given without a value, as `/bulletin` is in `LIST`.
 - **`spcval`** is a child of a parameter, and gives a word and the text
   it stands for, as CL's `SPCVAL` does.  See [SPCVAL](#spcval).
 - **`values`** is a child of the parameter it restricts, with one word
@@ -445,12 +446,14 @@ ASCII white space:
 
 - `[` and `]` nest a call.  `[[` at the start of a piece opens two
   calls, as in the computed form below.
-- `/name` and `/name=` are qualifiers, and the piece after `/name=` is
-  its value.  A slash that has a number after it in the same word is not a
-  qualifier's, and is part of the word, as each is in `WX/3` and in
-  `/N7LEM/SENT/12`.  Where a parameter of the type `area` comes next, every
-  slash is part of the word, so the qualifiers of such a command come after
-  the area.
+- `/name` and `/name=` are qualifiers, and the piece after `/name=` is its
+  value.  When nothing follows the sign, or another qualifier or a `]`
+  does, a qualifier with `min=0` has the empty word as its value, which is
+  how `HOMEBBS /HIER=` removes an address.  A slash that has a number
+  after it in the same word is not a qualifier's, and is part of the word,
+  as each is in `WX/3` and in `/N7LEM/SENT/12`.  Where a parameter of the
+  type `area` comes next, every slash is part of the word, so the
+  qualifiers of such a command come after the area.
 - A string literal is double-quoted, with `\"` and `\\` inside it.
 - Anything else is a word, in which `[[` after the first character is a
   literal `[`.

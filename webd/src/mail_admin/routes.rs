@@ -283,6 +283,7 @@ async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> P
             call: p.call,
             name: p.name,
             homebbs: p.homebbs,
+            hier: p.hier,
             last_connected: p.last_connected,
         })
         .collect();
@@ -318,6 +319,7 @@ async fn handle_user_detail(
         call: p.call,
         name: decoded(&p.name, charset).into_owned(),
         homebbs: decoded(p.homebbs.as_deref().unwrap_or_default(), charset).into_owned(),
+        hier: decoded(p.hier.as_deref().unwrap_or_default(), charset).into_owned(),
         qth: decoded(&p.qth, charset).into_owned(),
         zip: decoded(&p.zip, charset).into_owned(),
         page_len: p.page_len,
@@ -334,6 +336,7 @@ async fn handle_user_detail(
 struct UserSaveForm {
     name: String,
     homebbs: String,
+    hier: String,
     qth: String,
     zip: String,
     page_len: u16,
@@ -366,16 +369,25 @@ impl UserSaveForm {
         flags
     }
 
-    fn into_writes(self, homebbs: Option<message::At>) -> Vec<UserWrite> {
-        let (roles, flags) = (self.roles(), self.flags());
-        let mut writes = vec![UserWrite::Profile(Change {
-            name: Some(self.name.into()),
+    fn profile(&self) -> Result<Change, String> {
+        let homebbs = message::blank_or::parse(&self.homebbs)
+            .map_err(|_| format!("{:?} is not a BBS", self.homebbs))?;
+        let hier = message::blank_or::parse(&self.hier)
+            .map_err(|_| format!("{:?} is not a hierarchical address", self.hier))?;
+        Ok(Change {
+            name: Some(self.name.as_str().into()),
             homebbs: Some(homebbs),
-            qth: Some(self.qth.into()),
-            zip: Some(self.zip.into()),
+            hier: Some(hier),
+            qth: Some(self.qth.as_str().into()),
+            zip: Some(self.zip.as_str().into()),
             page_len: Some(self.page_len),
             expert: Some(self.expert.is_some()),
-        })];
+        })
+    }
+
+    fn into_writes(self, profile: Change) -> Vec<UserWrite> {
+        let (roles, flags) = (self.roles(), self.flags());
+        let mut writes = vec![UserWrite::Profile(profile)];
         for role in [Role::Sysop, Role::TrafficHandler] {
             writes.push(if roles.contains(role) {
                 UserWrite::Grant(role)
@@ -404,6 +416,7 @@ impl UserSaveForm {
             last_connected,
             name: self.name,
             homebbs: self.homebbs,
+            hier: self.hier,
             qth: self.qth,
             zip: self.zip,
             page_len: self.page_len,
@@ -457,15 +470,17 @@ async fn handle_user_save(
     Path(operator): Path<station::Callsign>,
     axum::Form(form): axum::Form<UserSaveForm>,
 ) -> Result<Response, Error> {
-    let Ok(homebbs) = message::blank_or::parse(&form.homebbs) else {
-        let why = format!("{:?} is not a BBS", form.homebbs);
-        let profile = state.users.profiles.get(&operator).await?;
-        let user = form.into_detail(operator, profile.and_then(|p| p.last_connected));
-        let page = pages::page_user_detail(state.station.bbs_id(), &user, Some(&why));
-        return Ok(page.into_response());
+    let change = match form.profile() {
+        Ok(change) => change,
+        Err(why) => {
+            let profile = state.users.profiles.get(&operator).await?;
+            let user = form.into_detail(operator, profile.and_then(|p| p.last_connected));
+            let page = pages::page_user_detail(state.station.bbs_id(), &user, Some(&why));
+            return Ok(page.into_response());
+        }
     };
     let mut changed = Vec::new();
-    for write in form.into_writes(homebbs) {
+    for write in form.into_writes(change) {
         match write.make(&state.users, &operator).await {
             Ok(()) => changed.push(write.fields()),
             Err(unanswered @ WriteError::Unanswered) => {

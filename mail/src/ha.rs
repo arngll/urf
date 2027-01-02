@@ -5,6 +5,11 @@
 //! Design: [mail-routing](/docs/messagesd/design/mail-routing.md)
 
 use bstr::{BStr, BString, ByteSlice};
+use urf::packet::wire::Malformed;
+use urf::station;
+
+use crate::message::{self, Word};
+use crate::octets;
 
 pub(crate) mod tables;
 
@@ -131,6 +136,64 @@ impl std::fmt::Display for Address {
             write!(f, "{area}")?;
         }
         Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bbs(message::At);
+
+impl Bbs {
+    pub fn new(text: impl AsRef<[u8]>) -> Option<Self> {
+        let at = message::At::new(text)?;
+        let mut areas = at.split(|octet| *octet == b'.');
+        let bbs = areas.next()?;
+        let widest = areas.next_back()?;
+        octets::parse::<station::Callsign>(bbs)?;
+        if areas.any(<[u8]>::is_empty) {
+            return None;
+        }
+        match names(widest.as_bstr(), Continents::default()) {
+            Names::Continent(_) | Names::Country(_) => Some(Self(at)),
+            Names::World | Names::List => None,
+        }
+    }
+
+    pub fn from_wire(field: &str, text: impl AsRef<[u8]>) -> Result<Self, Malformed> {
+        let text = BStr::new(text.as_ref());
+        Self::new(text)
+            .ok_or_else(|| Malformed::new(field, format!("{text:?} is not a hierarchical address")))
+    }
+
+    pub fn as_at(&self) -> &message::At {
+        &self.0
+    }
+
+    pub fn as_bstr(&self) -> &BStr {
+        self.0.as_bstr()
+    }
+}
+
+impl std::ops::Deref for Bbs {
+    type Target = BStr;
+
+    fn deref(&self) -> &BStr {
+        self.as_bstr()
+    }
+}
+
+impl From<Bbs> for message::At {
+    fn from(bbs: Bbs) -> Self {
+        bbs.0
+    }
+}
+
+impl Word for Bbs {
+    fn new(text: &[u8]) -> Option<Self> {
+        Self::new(text)
+    }
+
+    fn as_bstr(&self) -> &BStr {
+        Self::as_bstr(self)
     }
 }
 

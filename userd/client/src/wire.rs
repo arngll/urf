@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use urf::packet::wire::{Malformed, moment, optional_moment};
 use urf::station;
 use urf::time;
-use urf_mail::message;
+use urf_mail::{ha, message};
 use user_api::v1;
 
 use crate::auth::{Challenge, Code, Flags, Keyed, Login, Proven, Refused, Role, Roles, Token};
@@ -28,6 +28,14 @@ fn at(at: Option<&message::At>) -> Vec<u8> {
 
 fn read_home(text: &[u8]) -> Result<Option<message::At>, Malformed> {
     if text.is_empty() { Ok(None) } else { message::At::from_wire("homebbs", text).map(Some) }
+}
+
+fn read_hier(text: Vec<u8>) -> Result<ha::Bbs, Malformed> {
+    ha::Bbs::from_wire("hier", text)
+}
+
+fn read_new_hier(text: Vec<u8>) -> Result<Option<ha::Bbs>, Malformed> {
+    if text.is_empty() { Ok(None) } else { read_hier(text).map(Some) }
 }
 
 pub(crate) fn role(role: Role) -> v1::Role {
@@ -141,6 +149,7 @@ pub fn profile(profile: &Profile) -> v1::Profile {
         last_connected: profile.last_connected.map(time::wire_timestamp),
         created: Some(time::wire_timestamp(profile.created)),
         connects: profile.connects_in,
+        hier: profile.hier.as_ref().map(|address| address.to_vec()),
     }
 }
 
@@ -149,6 +158,7 @@ pub(crate) fn read_profile(profile: v1::Profile) -> Result<Profile, Malformed> {
         call: read_callsign("callsign", &profile.callsign)?,
         name: profile.name.into(),
         homebbs: read_home(&profile.homebbs)?,
+        hier: profile.hier.map(read_hier).transpose()?,
         qth: profile.qth.into(),
         zip: profile.zip.into(),
         expert: profile.expert,
@@ -168,6 +178,7 @@ pub(crate) fn change(operator: &station::Callsign, change: &Change) -> v1::Chang
         zip: change.zip.clone().map(Vec::from),
         page_length: change.page_len.map(u32::from),
         expert: change.expert,
+        hier: change.hier.as_ref().map(|address| address.as_deref().unwrap_or_default().to_vec()),
     }
 }
 
@@ -175,6 +186,7 @@ pub fn read_change(request: v1::ChangeProfileRequest) -> Result<Change, Malforme
     Ok(Change {
         name: request.name.map(BString::from),
         homebbs: request.homebbs.map(|text| read_home(&text)).transpose()?,
+        hier: request.hier.map(read_new_hier).transpose()?,
         qth: request.qth.map(BString::from),
         zip: request.zip.map(BString::from),
         page_len: request.page_length.map(|n| read_u16("page_length", n)).transpose()?,
@@ -229,6 +241,7 @@ pub fn known(known: &Known) -> v1::Known {
         homebbs: homebbs.as_ref().map(said),
         qth: known.qth.as_ref().map(said),
         zip: known.zip.as_ref().map(said),
+        hier: known.hier.as_ref().map(|address| address.to_vec()),
     }
 }
 
@@ -243,6 +256,7 @@ pub(crate) fn read_known(known: v1::Known) -> Result<Known, Malformed> {
         call: read_callsign("callsign", &known.callsign)?,
         name: read_said("name", known.name)?,
         homebbs,
+        hier: known.hier.map(read_hier).transpose()?,
         qth: read_said("qth", known.qth)?,
         zip: read_said("zip", known.zip)?,
     })

@@ -12,7 +12,7 @@ use std::path::Path;
 
 use bstr::{BStr, BString};
 use urf::station;
-use urf_mail::message;
+use urf_mail::{ha, message};
 use urf_store::error::corrupt;
 use urf_store::{Octets, StoreError, db_path, opened};
 
@@ -58,6 +58,15 @@ fn read_homebbs(
 ) -> rusqlite::Result<Option<message::At>> {
     message::blank_or::parse(text)
         .map_err(|_| corrupt(format!("{call}: {column}: {text:?} is not a BBS")))
+}
+
+fn read_hier(
+    call: &station::Callsign,
+    column: &str,
+    text: &BStr,
+) -> rusqlite::Result<Option<ha::Bbs>> {
+    message::blank_or::parse(text)
+        .map_err(|_| corrupt(format!("{call}: {column}: {text:?} is not a hierarchical address")))
 }
 
 #[cfg(test)]

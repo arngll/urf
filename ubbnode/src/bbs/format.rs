@@ -168,6 +168,7 @@ pub(crate) fn format_profile(p: &profile::Profile) -> BString {
         line("Call", p.call.as_str().as_bytes()),
         line("Name", &p.name),
         line("HomeBBS", p.homebbs.as_deref().unwrap_or_default()),
+        line("Hier", p.hier.as_deref().unwrap_or_default()),
         line("QTH", &p.qth),
         line("ZIP", &p.zip),
     ])
@@ -192,7 +193,12 @@ pub(crate) fn format_known(found: &[profile::Known]) -> BString {
         ];
         let columns = columns.map(|(text, width)| octets::padded(text.as_bstr(), width));
         let columns = bstr::join(" ", columns.iter().chain([&said(known.zip.as_ref()).into()]));
-        octets::between("", columns, "\n")
+        let hier = known
+            .hier
+            .as_deref()
+            .map(|hier| octets::between("           Hier: ", hier, "\n"))
+            .unwrap_or_default();
+        bstr::concat([octets::between("", columns, "\n"), hier])
     };
     let headings = "Callsign   Name             Home BBS         QTH              Zip\n";
     bstr::concat(std::iter::once(headings.into()).chain(found.iter().map(line))).into()

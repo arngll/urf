@@ -62,7 +62,7 @@ The continent of a country is found through ISO 3166.
 **Mail for the Internet goes to the gateway.**  A message to an email
 address (`SMTP:user@domain`) is for the gateway, and so is one whose
 `@BBS` is the name in `isp.remote_email`, whatever kind of message it is.
-A message with no `@BBS` is for it as well when the home BBS that routing
+A message with no `@BBS` is for it as well when the address that routing
 looks up for the recipient, as described below, has that name.
 Such a message goes in the gateway's queue and in no partner's.  This is
 decided before any of the rules below, because a partner whose `at_calls`
@@ -146,15 +146,15 @@ callsign is our own.
 partners that a callsign selects, through `to_calls`, `at_calls` and the
 wildcards.  When a personal message or traffic has no `@BBS` and none of
 those selects a partner, `messagesd` asks `userd` what is known of the
-recipient, and routes the message again with the home BBS in the answer.
-That is the one in the recipient's own profile or, if the profile has
-none, the one in the White Pages
-([users](../../userd/design/users.md)).  If the home BBS is this one,
-the message stays here.  If no partner takes mail for the home BBS that
-the profile gives, the White Pages are not tried instead, because the
-recipient has said where their mail goes.  A reply is such a message.
-The White Pages can say where its recipient is, because they learned it
-from the R: lines of the message being answered
+recipient, and routes the message again with the address in the answer.
+That is the hierarchical address in the recipient's own profile, or the
+home BBS there if the profile has no hierarchical address, or the one in
+the White Pages if it has neither ([users](../../userd/design/users.md)).
+If the address is this BBS's, the message stays here.  If no partner takes
+mail for the address that the profile gives, the White Pages are not tried
+instead, because the recipient has said where their mail goes.  A reply is
+such a message.  The White Pages can say where its recipient is, because
+they learned it from the R: lines of the message being answered
 ([r-lines](r-lines.md)).
 
 `messagesd` fills in that `@BBS` itself when a personal message is submitted
@@ -166,14 +166,15 @@ came with.
 
 The BBS fills in the `@BBS` when the message is begun, as LinBPQ's
 `DecodeSendParams` does.  When SEND, SR or SC names a personal recipient
-with no `@`, the BBS asks `messagesd` with `Address`, which looks up the home
-BBS by the same function as routing does.  The BBS uses the home BBS in the
-answer, and tells the sender where the answer came from:
-"Address @X added from HomeBBS" or "from WP".  The message then travels
-with its home BBS, so every BBS on the way routes it the same way.  If
-no home BBS is known here, the message is proposed to a partner with the
-partner's own callsign, without its SSID, as its `@BBS`, because that is
-the name the partner's `at_calls` use.
+with no `@`, the BBS asks `messagesd` with `Address`, which looks up the
+recipient's address by the same function as routing does.  The BBS uses the
+address in the answer, and tells the sender where the answer came from:
+"Address @X added from HomeBBS" when the recipient's profile has it, as the
+hierarchical address or the home BBS, or "from WP".  The message then
+travels with that address, so every BBS on the way routes it the same way.
+If no address is known here, the message is proposed to a partner with the
+partner's own callsign, without its SSID, as its `@BBS`, because that is the
+name the partner's `at_calls` use.
 
 ## Examples
 

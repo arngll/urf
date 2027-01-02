@@ -9,7 +9,7 @@
 use bstr::BString;
 use internet_utils::rfc822::decoded;
 use urf_mail::charset::Charset;
-use urf_mail::message;
+use urf_mail::{ha, message};
 use userd_client::{WriteError, wp};
 
 use std::time::Duration;
@@ -260,6 +260,7 @@ pub(crate) struct UserListEntry {
     pub call: station::Callsign,
     pub name: BString,
     pub homebbs: Option<message::At>,
+    pub hier: Option<ha::Bbs>,
     pub last_connected: Option<jiff::Timestamp>,
 }
 
@@ -277,15 +278,16 @@ pub(crate) fn page_user_list(
             input type="submit" value="Open";
         }
         table {
-            tr { th { "Callsign" } th { "Name" } th { "HomeBBS" } th { "Last Connected" } }
+            tr { th { "Callsign" } th { "Name" } th { "HomeBBS" } th { "Hierarchical Address" } th { "Last Connected" } }
             @if users.is_empty() {
-                tr { td colspan="4" { "(no users)" } }
+                tr { td colspan="5" { "(no users)" } }
             } @else {
                 @for u in users {
                     tr {
                         td { a href=(format!("/mail-admin/user/{}", u.call)) { (u.call) } }
                         td { (decoded(&u.name, charset)) }
                         td { (decoded(u.homebbs.as_deref().unwrap_or_default(), charset)) }
+                        td { (decoded(u.hier.as_deref().unwrap_or_default(), charset)) }
                         td { (date_or_never(u.last_connected)) }
                     }
                 }
@@ -300,6 +302,7 @@ pub(crate) struct UserDetail {
     pub call: station::Callsign,
     pub name: String,
     pub homebbs: String,
+    pub hier: String,
     pub qth: String,
     pub zip: String,
     pub page_len: u16,
@@ -327,6 +330,7 @@ pub(crate) fn page_user_detail(
                 div.field { label { "Callsign:" } (user.call) " (read only)" }
                 div.field { label { "Name:" } input type="text" name="name" value=(user.name); }
                 div.field { label { "Home BBS:" } input type="text" name="homebbs" value=(user.homebbs); }
+                div.field { label { "Hierarchical Address:" } input type="text" name="hier" value=(user.hier); }
                 div.field { label { "QTH:" } input type="text" name="qth" value=(user.qth); }
                 div.field { label { "ZIP:" } input type="text" name="zip" value=(user.zip); }
                 div.field { label { "Page Length:" } input type="number" name="page_len" value=(user.page_len); }

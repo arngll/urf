@@ -87,11 +87,11 @@ impl Handle {
         reply.known.map(wire::read_known).transpose().map_err(Error::Malformed)
     }
 
-    pub async fn home_bbs(
+    pub async fn home_address(
         &self,
         operator: &station::Callsign,
     ) -> Result<Option<Said<message::At>>, Error> {
-        Ok(self.known(operator).await?.and_then(|known| known.homebbs))
+        Ok(self.known(operator).await?.and_then(Known::home_address))
     }
 
     pub async fn known_by(&self, query: &Query) -> Result<Vec<Known>, Error> {

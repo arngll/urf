@@ -86,12 +86,12 @@ The columns that hold the values above (`from_call`, `to_call`, `at_bbs`,
 `bid`, `subject`, an attachment's `name`, the traffic steps' `line`, and
 the names of areas and of the destinations in the forwarding history,
 which are made from the words of an address) are TEXT columns, and so are
-userd's columns for a name, a QTH, a postal code and a home BBS.  They
-hold the octets as they were sent, and SQLite compares them as text.
-SQLite does not check that the text it is given is UTF-8, and
-`urf_store::Octets` passes a value to a TEXT column and reads it back
-without checking either.  A BLOB in such a column is an error when the
-row is read.
+userd's columns for a name, a QTH, a postal code, a home BBS and a
+hierarchical address.  They hold the octets as they were sent, and SQLite
+compares them as text.  SQLite does not check that the text it is given is
+UTF-8, and `urf_store::Octets` passes a value to a TEXT column and reads
+it back without checking either.  A BLOB in such a column is an error when
+the row is read.
 
 The folding of ASCII letters in the words of an address is done when the
 value is parsed, so the message store needs no collation for them.  A
@@ -115,15 +115,15 @@ only the edge knows about it.
 
 A protobuf `string` must be UTF-8, and the library refuses a message in
 which one is not, so a field that carries station text cannot be a
-`string`.  In the messages interface the fields for a sender, a
-recipient, an at-BBS, a BID, a subject, an attachment's name, an area's
-name, a destination of the forwarding history and the line of a traffic
-step are `bytes`; in the chat interface the text of a message, a name, a
-QTH and a topic; in the user interface the name, the QTH, the postal
-code, the home BBS and the line that is shown to a session, as the
-notice of new mail is; in the APRS interface the text of a message and
-the name of an object.  Fields for callsigns, addresses, areas' kinds
-and the like stay strings.  (`api/messages`, `api/chat`, `api/user` and
+`string`.  In the messages interface the fields for a sender, a recipient,
+an at-BBS, a BID, a subject, an attachment's name, an area's name, a
+destination of the forwarding history and the line of a traffic step are
+`bytes`; in the chat interface the text of a message, a name, a QTH and a
+topic; in the user interface the name, the QTH, the postal code, the home
+BBS, the hierarchical address and the line that is shown to a session, as
+the notice of new mail is; in the APRS interface the text of a message and
+the name of an object.  Fields for callsigns, addresses, areas' kinds and
+the like stay strings.  (`api/messages`, `api/chat`, `api/user` and
 `api/aprs` have the definitions.)
 
 ### What is read from a partner or a caller

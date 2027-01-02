@@ -13,18 +13,20 @@ was last seen, how often it has been seen, and how reliable the
 information is.
 
 A home BBS in a profile, a White Pages record or an update is an
-`Option<message::At>`.  Input is normalized where it enters the program:
-an address that is present becomes a `message::At`, and a missing one
-becomes `None`.  The store writes an empty value for a missing address,
-and the `?` in a broadcast becomes `None` when it is parsed.  The store
-writes these columns from the type, so a stored home BBS that is neither
-empty nor an address means that the row is damaged.  Reading the row, in
-the profiles or in the White Pages, is then an error that names the
-callsign and the column.  It is not read as no home BBS, because the
-next change to the row would then write that back and lose what was
-there.  An update with no home BBS leaves both copies of the existing
-one (see below) alone.  Lookup and routing use the typed address
-directly.
+`Option<message::At>`.  A record has one address for a station, and what a
+user's profile gives for it is the hierarchical address if the profile has
+one, and the home BBS if not ([users](users.md)).  Input is normalized
+where it enters the program: an address that is present becomes a
+`message::At`, and a missing one becomes `None`.  The store writes an
+empty value for a missing address, and the `?` in a broadcast becomes
+`None` when it is parsed.  The store writes these columns from the type,
+so a stored home BBS that is neither empty nor an address means that the
+row is damaged.  Reading the row, in the profiles or in the White Pages,
+is then an error that names the callsign and the column.  It is not read
+as no home BBS, because the next change to the row would then write that
+back and lose what was there.  An update with no home BBS leaves both
+copies of the existing one (see below) alone.  Lookup and routing use the
+typed address directly.
 
 Deserializing a standalone `message::At` uses the same constructor,
 which trims and uppercases an address and rejects a blank value or one
@@ -125,15 +127,15 @@ other BBSs send to `WP`.  If the block is empty, it accepts the updates
 and sends no broadcast.
 
 The station keeps White Pages of its own with or without the block.  It
-records the sender of a message as seen, whether a partner sent the message
-or a user submitted it, and learns from the R: lines where the sender and
-the BBSs the message passed are
+records the sender of a message as seen, whether a partner sent the
+message or a user submitted it, and learns from the R: lines where the
+sender and the BBSs the message passed are
 ([r-lines](../../messagesd/design/r-lines.md)).  It learns nothing from a
-message that is held until the sysop releases it.  It records a user's own name, home BBS, QTH
-and postal code when the user or the sysop changes them in the user's
-profile ([users](users.md)).  Housekeeping promotes secondary copies, routing looks
-up a home BBS, and the `WP` and `I` commands and the web page show the
-records.
+message that is held until the sysop releases it.  It records a user's own
+name, address, QTH and postal code when the user or the sysop changes them
+in the user's profile ([users](users.md)).  Housekeeping promotes
+secondary copies, routing looks up a home BBS, and the `WP` and `I`
+commands and the web page show the records.
 
 LinBPQ's setting, `SendWP`, controls the broadcast in the same way: it
 gates only `CreateWPMessage` (`Housekeeping.c` 323).  The `I` lookup
@@ -180,12 +182,12 @@ handle on it.  An `I` lookup, whether of a callsign
 (`userd_client::profile::Handle::known`) or by home BBS, area or ZIP
 (`known_by`), can therefore be one query over both tables.  The query
 makes one row for each station that has a profile or a record, and takes
-each field from the profile if the profile has it, and otherwise from
-the record's primary copy.  What a station said about itself in its
-profile is thus used in preference to what was heard about it, one field
-at a time.  A lookup of a callsign picks that station's row, and the
-other lookups pick the rows whose home BBS or postal code matches, in
-callsign order.  Upper and lower case of an ASCII letter are the same
-there.  A lookup by home BBS or by area compares the beginning or the
-end of an address with SQLite's `LIKE`, which reads text as UTF-8, and to
+each field from the profile if the profile has it, and otherwise from the
+record's primary copy.  What a station said about itself in its profile is
+thus used in preference to what was heard about it, one field at a time.
+A lookup of a callsign picks that station's row, and the other lookups
+pick the rows whose home BBS, hierarchical address or postal code matches,
+in callsign order.  Upper and lower case of an ASCII letter are the same
+there.  A lookup by home BBS or by area compares the beginning or the end
+of an address with SQLite's `LIKE`, which reads text as UTF-8, and to
 which every octet that is not part of a UTF-8 character is the same.

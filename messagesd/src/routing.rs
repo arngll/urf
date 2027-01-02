@@ -133,7 +133,7 @@ async fn at_home(
 ) -> Result<Option<delivery::Addressed>, userd_client::Error> {
     let message::Destination::Station { to, at: None } = dst else { return Ok(None) };
     let Some(addressee) = octets::parse::<station::Id>(to) else { return Ok(None) };
-    let home = profiles.home_bbs(addressee.operator()).await?;
+    let home = profiles.home_address(addressee.operator()).await?;
     Ok(home.map(|home| delivery::Addressed {
         dst: message::Destination::Station { to: to.clone(), at: Some(home.value) },
         home: Some(home.source),

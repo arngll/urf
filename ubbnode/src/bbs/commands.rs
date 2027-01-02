@@ -35,7 +35,7 @@ use messagesd_client::message::{AreaCounts, Category, Requester, Scope, Sequence
 use urf::station;
 use urf_mail::message;
 use urf_mail::message::{Selection, TypedArea, sequence};
-use urf_mail::{Caller, octets};
+use urf_mail::{Caller, ha, octets};
 use userd_client::WriteError;
 use userd_client::profile;
 
@@ -88,7 +88,10 @@ pub(crate) enum BbsCommands {
         days: i64,
     },
     Name(Option<BString>),
-    HomeBbs(Option<message::At>),
+    HomeBbs {
+        homebbs: Option<message::At>,
+        hier: Option<Option<ha::Bbs>>,
+    },
     Qth(Option<BString>),
     Zip(Option<BString>),
     SetPassword(BString),
@@ -265,7 +268,7 @@ const SIGNATURES: &[Signature] = &[
     Signature {
         operation: "homebbs",
         params: &[Reads::optional("bbs", ValueType::Word)],
-        quals: &[],
+        quals: &[Reads::optional("hier", ValueType::Word)],
     },
     Signature {
         operation: "qth",
@@ -292,12 +295,19 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "unfile", params: WHICH, quals: &[] },
 ];
 
-fn current(what: &str, value: impl AsRef<[u8]>) -> Evaluated {
+fn current(what: &str, value: impl AsRef<[u8]>) -> BString {
     if value.as_ref().is_empty() {
-        Evaluated::text(format!("{what} is not set\n"))
+        format!("{what} is not set\n").into()
     } else {
-        Evaluated::text(octets::between(&format!("{what} is "), value, "\n"))
+        octets::between(&format!("{what} is "), value, "\n")
     }
+}
+
+async fn current_home(bbs: &Bbs) -> Result<BString, Diagnostic> {
+    let profile = bbs.profile().await.map_err(|e| store_error(&e))?;
+    let homebbs = current("HomeBBS", profile.homebbs.as_deref().unwrap_or_default());
+    let hier = current("Hierarchical address", profile.hier.as_deref().unwrap_or_default());
+    Ok(bstr::concat([homebbs, hier]).into())
 }
 
 pub(super) fn store_error(e: &impl std::fmt::Display) -> Diagnostic {
@@ -335,6 +345,28 @@ fn at_word(bound: &Invocation<'_>, word: &BStr) -> Result<message::At, Diagnosti
     message::At::new(word).ok_or_else(|| Diagnostic::Malformed {
         verb: bound.verb.name.clone(),
         what: octets::between("\"", word, "\" is not a BBS"),
+    })
+}
+
+fn home_bbs(bound: &Invocation<'_>) -> Result<BbsCommands, Diagnostic> {
+    let homebbs = bound.word_opt("bbs")?.map(|home| at_word(bound, home.as_ref())).transpose()?;
+    let hier = match bound.qual("hier")? {
+        Some(Value::Word(text)) => Some(hierarchical_address(bound, text)?),
+        _ if bound.was_given("hier")? => return Err(Diagnostic::Usage(bound.verb.usage())),
+        _ => homebbs.as_ref().and_then(|home| ha::Bbs::new(home.as_bstr())).map(Some),
+    };
+    Ok(BbsCommands::HomeBbs { homebbs, hier })
+}
+
+fn hierarchical_address(
+    bound: &Invocation<'_>,
+    text: &BString,
+) -> Result<Option<ha::Bbs>, Diagnostic> {
+    message::blank_or::parse(text).map_err(|_| Diagnostic::BadValue {
+        verb: bound.verb.name.clone(),
+        place: "/HIER".to_owned(),
+        expected: "a hierarchical address such as KZ2X.#EMA.MA.USA.NOAM".to_owned(),
+        got: text.clone(),
     })
 }
 
@@ -662,13 +694,23 @@ async fn reply(
     }
 }
 
-async fn change_profile(
+async fn change_home(
     bbs: &Bbs,
-    change: &profile::Change,
-    said: &str,
+    homebbs: Option<message::At>,
+    hier: Option<Option<ha::Bbs>>,
 ) -> Result<Evaluated, Diagnostic> {
+    const UPDATED: &str = "Profile updated.\n";
+    let change = profile::Change { homebbs: homebbs.map(Some), hier, ..profile::Change::default() };
+    change_profile(bbs, &change).await?;
+    match current_home(bbs).await {
+        Ok(home) => Ok(Evaluated::text(octets::between(UPDATED, home, ""))),
+        Err(why) => Err(why.after(Some(Value::Text(UPDATED.into())))),
+    }
+}
+
+async fn change_profile(bbs: &Bbs, change: &profile::Change) -> Result<(), Diagnostic> {
     match bbs.mail.profiles.change(bbs.user(), change).await {
-        Ok(()) => Ok(Evaluated::text(said.to_owned())),
+        Ok(()) => Ok(()),
         Err(unanswered @ WriteError::Unanswered) => {
             log::warn!("BBS: {}'s profile: {unanswered}", bbs.user());
             Err(Diagnostic::Malformed {
@@ -947,33 +989,34 @@ impl BbsCommands {
             ))),
             Self::Name(Some(name)) => {
                 let change = profile::Change { name: Some(name), ..profile::Change::default() };
-                change_profile(bbs, &change, "Name updated.\n").await
+                change_profile(bbs, &change).await?;
+                Ok(Evaluated::text("Name updated.\n"))
             }
             Self::Name(None) => {
-                Ok(current("Name", &bbs.profile().await.map_err(|e| store_error(&e))?.name))
+                let profile = bbs.profile().await.map_err(|e| store_error(&e))?;
+                Ok(Evaluated::text(current("Name", &profile.name)))
             }
-            Self::HomeBbs(Some(home)) => {
-                let change =
-                    profile::Change { homebbs: Some(Some(home)), ..profile::Change::default() };
-                change_profile(bbs, &change, "HomeBBS updated.\n").await
+            Self::HomeBbs { homebbs: None, hier: None } => {
+                Ok(Evaluated::text(current_home(bbs).await?))
             }
-            Self::HomeBbs(None) => {
-                let homebbs = bbs.profile().await.map_err(|e| store_error(&e))?.homebbs;
-                Ok(current("HomeBBS", homebbs.as_deref().unwrap_or_default()))
-            }
+            Self::HomeBbs { homebbs, hier } => change_home(bbs, homebbs, hier).await,
             Self::Qth(Some(qth)) => {
                 let change = profile::Change { qth: Some(qth), ..profile::Change::default() };
-                change_profile(bbs, &change, "QTH updated.\n").await
+                change_profile(bbs, &change).await?;
+                Ok(Evaluated::text("QTH updated.\n"))
             }
             Self::Qth(None) => {
-                Ok(current("QTH", &bbs.profile().await.map_err(|e| store_error(&e))?.qth))
+                let profile = bbs.profile().await.map_err(|e| store_error(&e))?;
+                Ok(Evaluated::text(current("QTH", &profile.qth)))
             }
             Self::Zip(Some(zip)) => {
                 let change = profile::Change { zip: Some(zip), ..profile::Change::default() };
-                change_profile(bbs, &change, "ZIP updated.\n").await
+                change_profile(bbs, &change).await?;
+                Ok(Evaluated::text("ZIP updated.\n"))
             }
             Self::Zip(None) => {
-                Ok(current("ZIP", &bbs.profile().await.map_err(|e| store_error(&e))?.zip))
+                let profile = bbs.profile().await.map_err(|e| store_error(&e))?;
+                Ok(Evaluated::text(current("ZIP", &profile.zip)))
             }
             Self::Profile => Ok(Evaluated::text(format::format_profile(
                 &bbs.profile().await.map_err(|e| store_error(&e))?,
@@ -1068,9 +1111,7 @@ impl Bound for BbsCommands {
             )),
             "not" => Self::Select(Selection::Not(Box::new(bound.msg_list("a")?))),
             "name" => Self::Name(bound.text_opt("name")?),
-            "homebbs" => Self::HomeBbs(
-                bound.word_opt("bbs")?.map(|home| at_word(bound, home.as_ref())).transpose()?,
-            ),
+            "homebbs" => home_bbs(bound)?,
             "qth" => Self::Qth(bound.text_opt("location")?),
             "zip" => Self::Zip(bound.word_opt("code")?),
             "password" => Self::SetPassword(bound.text("password")?),

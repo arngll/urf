@@ -8,12 +8,13 @@ use std::num::NonZeroI32;
 use urf_store::actor::Schema;
 
 pub const PROFILES_SCHEMA: Schema = Schema {
-    version: NonZeroI32::new(1).unwrap(),
+    version: NonZeroI32::new(2).unwrap(),
     sql: "
 CREATE TABLE IF NOT EXISTS profiles (
     call                TEXT    PRIMARY KEY,
     name                TEXT    NOT NULL DEFAULT '',
     homebbs             TEXT    NOT NULL DEFAULT '',
+    hier                TEXT    NOT NULL DEFAULT '',
     qth                 TEXT    NOT NULL DEFAULT '',
     zip                 TEXT    NOT NULL DEFAULT '',
     expert              INTEGER NOT NULL DEFAULT 0,

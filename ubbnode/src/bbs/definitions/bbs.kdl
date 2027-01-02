@@ -182,6 +182,7 @@ command "n*ame" category="Profile" help="Show or set your name" returns="text" {
 command "ho*mebbs" category="Profile" help="Show or set your home BBS" returns="text" {
     args {
         param "bbs" type="word" min=0
+        qual "h*ier" type="word" min=0 help="Its hierarchical address, or nothing after the = to remove it"
     }
 }
 command "q*th" category="Profile" help="Show or set your QTH" returns="text" {

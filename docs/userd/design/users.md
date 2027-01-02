@@ -285,13 +285,13 @@ notes the time of a connection and counts it.  `List` and `Count` cover
 every profile.
 
 `Change` changes one user's profile.  The request gives any of the name,
-the home BBS, the location, the postal code, the page length and whether
-the user wants terse prompts, and `userd` leaves the fields that are not
-given as they are.  A field given
-as empty is cleared, which is not the same as a field left out.  If the
-user has no profile, `userd` makes one.  No program reads a profile,
-edits it and writes it back, so two sessions that change different
-fields at the same time both keep their change.
+the home BBS, the hierarchical address, the location, the postal code, the
+page length and whether the user wants terse prompts, and `userd` leaves
+the fields that are not given as they are.  A field given as empty is
+cleared, which is not the same as a field left out.  If the user has no
+profile, `userd` makes one.  No program reads a profile, edits it and
+writes it back, so two sessions that change different fields at the same
+time both keep their change.
 
 `userd` also offers the change to the user's White Pages record as
 something the user said, dated by `userd`'s own clock.  The record takes
@@ -304,12 +304,11 @@ else is not offered to them.  The profile and the record are written in one tran
 the record cannot be read or written, the profile does not change
 either, and the request fails.
 
-*Approved by the owner on 2 January 2027, and not built yet:* a profile has
-a hierarchical address beside the home BBS.  The home BBS is whatever the
-user calls it, and an Internet hostname such as `KZ2X.AMPR.ORG` is a proper
-answer.  A hostname does not say where the BBS is, though, and mail is
-routed by area, so a BBS that does not forward to KZ2X itself has no route
-for it.  The user can give both:
+A profile has a hierarchical address beside the home BBS.  The home BBS is
+whatever the user calls it, and an Internet hostname such as
+`KZ2X.AMPR.ORG` is a proper answer.  A hostname does not say where the BBS
+is, though, and mail is routed by area, so a BBS that does not forward to
+KZ2X itself has no route for it.  The user can give both:
 
 ```
 HOMEBBS KZ2X.AMPR.ORG /HIER=KZ2X.#EMA.MA.USA.NOAM
@@ -335,44 +334,47 @@ leaves the hierarchical address as it was.  A user who moves and says only
 the new name therefore still has mail routed to the old address, until they
 give the new one.  The answer to every `HOMEBBS` shows both, so that they
 see it.  `HOMEBBS /HIER=` with nothing after the sign removes the
-hierarchical address.
+hierarchical address.  `HOMEBBS /HIER`, without the sign, changes nothing
+and is answered with the command's usage.
 
 Where mail is routed by a user's home, the hierarchical address is used if
 the profile has one, and the home BBS if not.  The same address is the one
 that a change offers to the user's White Pages record, so it is what a
 broadcast says.  The White Pages record does not get a second address,
 because the line that BBSs exchange has room for one and does not say which
-kind it is.  `PROFILE`, `INFO` and the web pages show both, and a lookup by
-home BBS or by area finds a station by either.
+kind it is.  `PROFILE`, `INFO`, finger and the web pages show both, and a
+lookup by home BBS or by area finds a station by either.
 
-The address is a column of its own in `profiles`, `hier`, and the schema's
-version goes from 1 to 2.  `userd` refuses a database of another version,
-and starting with a new one would lose the station's profiles and its White
-Pages.  An operator who wants to keep them stops `urf`, copies
-`profiles_node.db` as a precaution, changes it with `sqlite3`, and starts the
-new programs:
+The address is a column of its own in `profiles`, `hier`, which is empty if
+the profile has none, and the schema's version is 2.  `userd` refuses a
+database of another version, and starting with a new one would lose the
+station's profiles and its White Pages.  An operator who has a database of
+version 1 and wants to keep them stops `urf`, copies `profiles_node.db` as a
+precaution, changes it with `sqlite3`, and starts the new programs:
 
 ```
 ALTER TABLE profiles ADD COLUMN hier TEXT NOT NULL DEFAULT '';
 PRAGMA user_version = 2;
 ```
 
-Passwords are in another database, which does not change.
+Passwords are in another database, which needs no change.
 
-`FindKnown` answers what the station knows of one callsign: the name,
-the home BBS, the location and the postal code.  Each field comes from
-the user's own profile if the profile has it, and otherwise from the
-White Pages, and the answer says for each which of the two it was.  A
-field that neither has is absent, and a callsign of which neither says
-anything has no answer.  For example, if KZ2X has given a name and no
-home BBS, and the White Pages have heard that KZ2X's home BBS is W1AW,
-the answer is the name from the profile and W1AW from the White Pages.
+`FindKnown` answers what the station knows of one callsign: the name, the
+home BBS, the location and the postal code.  Each field comes from the
+user's own profile if the profile has it, and otherwise from the White
+Pages, and the answer says for each which of the two it was.  A field that
+neither has is absent, and a callsign of which neither says anything has
+no answer.  The answer also has the hierarchical address, if the profile
+has one.  For example, if KZ2X has given a name and no home BBS, and the
+White Pages have heard that KZ2X's home BBS is W1AW, the answer is the
+name from the profile and W1AW from the White Pages.
 
-`KnownBy` finds the stations whose home BBS has a given name, lies in a
-given area, or is in a given postal code.  It searches the answers that
-`FindKnown` would give, so a station whose profile names one home BBS is
-not found under another that the White Pages have for it.  In the store,
-both requests select from the same query over the two tables.
+`KnownBy` finds the stations whose home BBS or hierarchical address has a
+given name or lies in a given area, and those in a given postal code.  It
+searches the answers that `FindKnown` would give, so a station whose
+profile names one home BBS is not found under another that the White Pages
+have for it.  In the store, both requests select from the same query over
+the two tables.
 
 ### WhitePages
 

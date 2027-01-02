@@ -349,6 +349,7 @@ message Profile {
   google.protobuf.Timestamp last_connected = 8;
   google.protobuf.Timestamp created = 9;
   uint32 connects = 10;
+  optional bytes hier = 11;
 }
 
 message GetProfileRequest {
@@ -367,6 +368,7 @@ message ChangeProfileRequest {
   optional bytes zip = 5;
   optional uint32 page_length = 6;
   optional bool expert = 7;
+  optional bytes hier = 8;
 }
 
 message ChangeProfileReply {}
@@ -427,6 +429,7 @@ message Known {
   optional Said homebbs = 3;
   optional Said qth = 4;
   optional Said zip = 5;
+  optional bytes hier = 6;
 }
 
 enum Authority {

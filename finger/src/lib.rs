@@ -88,6 +88,7 @@ fn format_user_response(
         known("Name:     ", &profile.name),
         known("QTH:      ", &profile.qth),
         known("Home BBS: ", profile.homebbs.as_deref().unwrap_or_default()),
+        known("Hier:     ", profile.hier.as_deref().unwrap_or_default()),
         format!("Last on:  {last_on}\r\nStatus:   {status}\r\n").into(),
     ])
     .into()

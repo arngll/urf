@@ -945,6 +945,10 @@
     "round_trip": "urf interface::tests::a_name_of_the_kernels_characters_reads_back_as_written",
     "never_panics": "urf interface::tests::any_text_is_refused_or_is_a_name_written_as_it"
   },
+  "mail/src/ha.rs::Bbs": {
+    "round_trip": "urf-mail ha::tests::properties::the_address_of_a_bbs_reads_back_and_is_under_its_country",
+    "never_panics": "urf-mail ha::tests::properties::any_octets_are_the_address_of_a_bbs_or_are_refused"
+  },
   "mail/src/message.rs::At": {
     "round_trip": "urf-mail message::properties::any_text_of_a_message_is_a_bbs_or_is_refused",
     "never_panics": "urf-mail message::properties::any_text_of_a_message_is_a_bbs_or_is_refused"

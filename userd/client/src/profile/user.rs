@@ -9,7 +9,7 @@
 use bstr::BString;
 use jiff::Timestamp;
 
-use urf_mail::message;
+use urf_mail::{ha, message};
 
 use urf::station;
 
@@ -20,8 +20,9 @@ pub struct Profile {
     pub call: station::Callsign,
     /// User's real name.
     pub name: BString,
-    /// Home BBS hierarchical address (e.g. "VK2RZA.NSW.AUS.OC").
+    /// Home BBS (e.g. "VK2RZA.NSW.AUS.OC").
     pub homebbs: Option<message::At>,
+    pub hier: Option<ha::Bbs>,
     /// Location (QTH).
     pub qth: BString,
     /// ZIP/postal code.
@@ -45,6 +46,7 @@ impl Profile {
             call: *operator,
             name: BString::default(),
             homebbs: None,
+            hier: None,
             qth: BString::default(),
             zip: BString::default(),
             expert: false,
@@ -54,12 +56,17 @@ impl Profile {
             connects_in: 0,
         }
     }
+
+    pub fn home_address(&self) -> Option<&message::At> {
+        self.hier.as_ref().map(ha::Bbs::as_at).or(self.homebbs.as_ref())
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Change {
     pub name: Option<BString>,
     pub homebbs: Option<Option<message::At>>,
+    pub hier: Option<Option<ha::Bbs>>,
     pub qth: Option<BString>,
     pub zip: Option<BString>,
     pub page_len: Option<u16>,
@@ -78,8 +85,18 @@ pub struct Known {
     pub call: station::Callsign,
     pub name: Option<Said<BString>>,
     pub homebbs: Option<Said<message::At>>,
+    pub hier: Option<ha::Bbs>,
     pub qth: Option<Said<BString>>,
     pub zip: Option<Said<BString>>,
+}
+
+impl Known {
+    pub fn home_address(self) -> Option<Said<message::At>> {
+        match self.hier {
+            Some(hier) => Some(Said { value: hier.into(), source: Source::Profile }),
+            None => self.homebbs,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

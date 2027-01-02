@@ -20,7 +20,7 @@ use winnow::token::{any, none_of, one_of, rest, take_while};
 
 use urf_mail::octets;
 
-use super::{Abbrev, Check, Command, Diagnostic, Param, Value, ValueType};
+use super::{Abbrev, Check, Command, Diagnostic, Param, Qual, Value, ValueType};
 
 /// Where a word is looked up: one definitions file, or all of those on a
 /// stack.  A word names a command, in full or truncated, or an
@@ -410,6 +410,21 @@ fn verb_named(
     }
 }
 
+fn value_after_sign(
+    input: &mut &[u8],
+    reader: &mut Reader<'_>,
+    verb: &Command,
+    qual: &Qual,
+) -> Result<(Read, Option<Piece>), Diagnostic> {
+    match next_piece(input, &verb.name)? {
+        next @ (None | Some(Piece::Qual(_) | Piece::Close)) if qual.optional => {
+            Ok((Read::Literal(BString::default()), next))
+        }
+        Some(piece) => Ok((read_arg(piece, input, reader, &verb.name)?, None)),
+        None => Err(Diagnostic::Usage(verb.usage())),
+    }
+}
+
 fn read_qual(
     spelled: &[u8],
     input: &mut &[u8],
@@ -457,10 +472,8 @@ fn read_qual(
             }
         },
         (ty, _, _) => {
-            let Some(next_piece) = next_piece(input, &verb.name)? else {
-                return Err(usage());
-            };
-            let read = read_arg(next_piece, input, reader, &verb.name)?;
+            let (read, next) = value_after_sign(input, reader, verb, qual)?;
+            waiting = next;
             Some(typed(read, ty, &qual.check, verb, &place)?)
         }
     };

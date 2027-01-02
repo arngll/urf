@@ -212,15 +212,16 @@ pub(crate) fn page_profiles(
         h2 { "User Profiles" }
         p { (profiles.len()) " profiles" }
         table {
-            tr { th { "Call" } th { "Name" } th { "HomeBBS" } th { "QTH" } th { "ZIP" } }
+            tr { th { "Call" } th { "Name" } th { "HomeBBS" } th { "Hierarchical Address" } th { "QTH" } th { "ZIP" } }
             @if profiles.is_empty() {
-                tr { td colspan="5" { "(no profiles)" } }
+                tr { td colspan="6" { "(no profiles)" } }
             } @else {
                 @for p in profiles {
                     tr {
                         td { (p.call) }
                         td { (decoded(&p.name, charset)) }
                         td { (decoded(p.homebbs.as_deref().unwrap_or_default(), charset)) }
+                        td { (decoded(p.hier.as_deref().unwrap_or_default(), charset)) }
                         td { (decoded(&p.qth, charset)) }
                         td { (decoded(&p.zip, charset)) }
                     }

@@ -24,7 +24,7 @@ use urf_store::parse_db_timestamp;
 
 use crate::store::schema;
 use crate::store::wp::do_update;
-use crate::store::{octets, read_homebbs, written_homebbs};
+use crate::store::{octets, read_hier, read_homebbs, written_homebbs};
 use urf_store::actor::{DbActor, Syncs};
 
 /// Handle to the SQLite profile store.
@@ -138,10 +138,12 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Profile>
         )
     })?;
     let homebbs = read_homebbs(&call, "homebbs", octets(row, "homebbs")?.as_bstr())?;
+    let hier = read_hier(&call, "hier", octets(row, "hier")?.as_bstr())?;
     Ok(profile::Profile {
         call,
         name: octets(row, "name")?,
         homebbs,
+        hier,
         qth: octets(row, "qth")?,
         zip: octets(row, "zip")?,
         expert: row.get("expert")?,
@@ -180,15 +182,16 @@ fn upsert_profile(conn: &Transaction<'_>, p: &profile::Profile) -> Result<(), St
     conn.prepare_cached(
         "INSERT INTO profiles (\
             call, name, homebbs, qth, zip, expert, page_len, \
-            last_connected, created, connects_in\
+            last_connected, created, connects_in, hier\
         ) VALUES (\
-            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10\
+            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11\
         ) ON CONFLICT(call) DO UPDATE SET \
             name = excluded.name, homebbs = excluded.homebbs, qth = excluded.qth, \
             zip = excluded.zip, \
             expert = excluded.expert, page_len = excluded.page_len, \
             last_connected = excluded.last_connected, \
-            created = excluded.created, connects_in = excluded.connects_in",
+            created = excluded.created, connects_in = excluded.connects_in, \
+            hier = excluded.hier",
     )?
     .execute(params![
         p.call.as_str(),
@@ -201,6 +204,7 @@ fn upsert_profile(conn: &Transaction<'_>, p: &profile::Profile) -> Result<(), St
         p.last_connected.map_or_else(String::new, |at| at.to_string()),
         urf_store::db_timestamp(p.created),
         i64::from(p.connects_in),
+        Octets(p.hier.as_deref().unwrap_or_default()),
     ])?;
     Ok(())
 }
@@ -211,29 +215,27 @@ fn do_change(
     change: profile::Change,
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    let profile::Change { name, homebbs, qth, zip, page_len, expert } = change;
+    let profile::Change { name, homebbs, hier, qth, zip, page_len, expert } = change;
     let name = name.map(one_line);
     let qth = qth.map(one_line);
-    let anything_offered = name.is_some() || homebbs.is_some() || qth.is_some() || zip.is_some();
-    let offered = wp::UpdateInfo {
-        name: name.clone(),
-        homebbs: homebbs.clone().flatten(),
-        qth: qth.clone(),
-        zip: zip.clone(),
-    };
+    let home_changed = homebbs.is_some() || hier.is_some();
+    let anything_offered = name.is_some() || home_changed || qth.is_some() || zip.is_some();
 
     let old = do_get_or_create(conn, operator, now)?;
     let new = profile::Profile {
-        name: name.unwrap_or(old.name),
+        name: name.clone().unwrap_or(old.name),
         homebbs: homebbs.unwrap_or(old.homebbs),
-        qth: qth.unwrap_or(old.qth),
-        zip: zip.unwrap_or(old.zip),
+        hier: hier.unwrap_or(old.hier),
+        qth: qth.clone().unwrap_or(old.qth),
+        zip: zip.clone().unwrap_or(old.zip),
         page_len: page_len.unwrap_or(old.page_len),
         expert: expert.unwrap_or(old.expert),
         ..old
     };
     upsert_profile(conn, &new)?;
     if anything_offered {
+        let homebbs = if home_changed { new.home_address().cloned() } else { None };
+        let offered = wp::UpdateInfo { name, homebbs, qth, zip };
         do_update(conn, *operator, wp::Type::User, &offered, now)?;
     }
     Ok(())
@@ -247,6 +249,7 @@ const KNOWN: &str = "\
             ifnull(iif(w.first_homebbs = '', w.second_homebbs, w.first_homebbs), ''), \
             p.homebbs) AS homebbs, \
         p.homebbs = '' AS homebbs_heard, \
+        p.hier AS hier, \
         iif(p.qth = '', ifnull(w.first_qth, ''), p.qth) AS qth, \
         p.qth = '' AS qth_heard, \
         iif(p.zip = '', ifnull(w.first_zip, ''), p.zip) AS zip, \
@@ -254,20 +257,22 @@ const KNOWN: &str = "\
     FROM profiles p LEFT JOIN wp_records w ON w.callsign = p.call \
     UNION ALL \
     SELECT callsign, name, 1, iif(first_homebbs = '', second_homebbs, first_homebbs), 1, \
-        first_qth, 1, first_zip, 1 \
+        '', first_qth, 1, first_zip, 1 \
     FROM wp_records WHERE callsign NOT IN (SELECT call FROM profiles)";
 
 fn do_known(
     conn: &Reader<'_>,
     operator: &station::Callsign,
 ) -> rusqlite::Result<Option<profile::Known>> {
-    let sql =
-        format!("SELECT * FROM ({KNOWN}) WHERE call = ?1 AND name || homebbs || qth || zip <> ''");
+    let sql = format!(
+        "SELECT * FROM ({KNOWN}) WHERE call = ?1 AND name || homebbs || hier || qth || zip <> ''"
+    );
     conn.prepare_cached(&sql)?.query_row(params![operator.as_str()], row_to_known).optional()
 }
 
 fn do_known_by(conn: &Reader<'_>, query: &Query) -> Result<Vec<profile::Known>, StoreError> {
-    const HOME_BBS: &str = r"(homebbs = ?1 COLLATE NOCASE OR homebbs LIKE ?2 ESCAPE '\')";
+    const HOME_BBS: &str = r"(homebbs = ?1 COLLATE NOCASE OR homebbs LIKE ?2 ESCAPE '\'
+        OR hier = ?1 COLLATE NOCASE OR hier LIKE ?2 ESCAPE '\')";
     let (matches, values) = match query {
         Query::HomeBbs(at) => {
             (HOME_BBS, vec![at.to_vec(), [like_literal(at).as_slice(), b".%"].concat()])
@@ -301,6 +306,7 @@ fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<profile::Known> {
         call,
         name: said(row, "name", "name_heard")?,
         homebbs,
+        hier: read_hier(&call, "hier", octets(row, "hier")?.as_bstr())?,
         qth: said(row, "qth", "qth_heard")?,
         zip: said(row, "zip", "zip_heard")?,
     })

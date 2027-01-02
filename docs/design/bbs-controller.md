@@ -173,15 +173,15 @@ there is a message to submit, and the SMTP server asks it at `RCPT TO`.
 ### userd: a user's change is one request
 
 `Change` in `Profiles` changes the fields of a profile that are given and
-leaves the rest: the name, the home BBS, the location, the postal code,
-the page length and whether the user wants terse prompts (the sysop's
-page sets the last two).  `userd` makes the profile if there is none, and
-offers the same change to the White Pages as something the user said, in
-the same transaction, with its own clock.  The two tables are in one
-database file, so this can be one transaction.  Each of the BBS's profile
-commands is one call of it, and so is the sysop's page that edits a user.
-Nothing reads a profile in order to write it.  The display of one's own
-profile uses `Get`, and shows a blank profile when there is none.
+leaves the rest: the name, the home BBS, the hierarchical address, the
+location, the postal code, the page length and whether the user wants terse
+prompts (the sysop's page sets the last two).  `userd` makes the profile if
+there is none, and offers the change to the White Pages as something the
+user said, in the same transaction, with its own clock.  The two tables are
+in one database file, so this can be one transaction.  Each of the BBS's
+profile commands is one call of it, and so is the sysop's page that edits a
+user.  Nothing reads a profile in order to write it.  The display of one's
+own profile uses `Get`, and shows a blank profile when there is none.
 
 `FindKnown` answers what the station knows of one callsign, field by
 field: from the user's own profile where the profile says, from the White
@@ -231,14 +231,15 @@ the session has proved KZ2X and `userd` says KZ2X is sysop, the request
 is for the sysop KZ2X, and `messagesd` kills the message whoever it
 belongs to.
 
-A user types `NH W1AW.#EMA.MA.USA.NOAM`.  `ubbnode` sends one request:
-KZ2X's home BBS is this.  `userd` changes the profile and the White Pages
-record together.
+A user types `HOMEBBS W1AW.#EMA.MA.USA.NOAM`.  `ubbnode` sends one request
+for the change: KZ2X's home BBS and hierarchical address are this.  `userd`
+changes the profile and the White Pages record together.  `ubbnode` then
+reads the profile and shows the user both.
 
 A user types `SP N7LEM`.  `ubbnode` asks `userd` once what is known of
-N7LEM.  If the profile names no home BBS and the White Pages do, the
-answer says that the home BBS came from the White Pages, which is what
-the BBS tells the user.
+N7LEM.  If the profile has neither address and the White Pages have one, the
+answer says that the home BBS came from the White Pages, which is what the
+BBS tells the user.
 
 ## Decided
 
