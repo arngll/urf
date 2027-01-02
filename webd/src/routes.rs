@@ -3,7 +3,6 @@
 //! Axum route definitions and handlers for the web UI.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::Router;
@@ -165,13 +164,13 @@ async fn handle_profiles(
 }
 
 async fn handle_aprs(State(state): State<HttpState>) -> Result<Html, StatusCode> {
-    let call = &state.station.my_id;
+    let (call, charset) = (&state.station.my_id, &state.station.config.mail_charset());
     let Some(ref aprs) = state.aprs else {
         return Ok(aprs_not_enabled(call));
     };
 
     let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    Ok(pages::page_aprs_overview(call, &stations[..stations.len().min(200)]))
+    Ok(pages::page_aprs_overview(call, charset, &stations[..stations.len().min(200)]))
 }
 
 fn unix_seconds(now: jiff::Timestamp) -> u64 {
@@ -283,10 +282,7 @@ async fn handle_aprsdata_txt(State(state): State<HttpState>) -> Result<Response,
             .unwrap());
     };
     let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let mut out = String::new();
-    for (st, pos) in stations.iter().filter_map(|st| st.pos.map(|pos| (st, pos))) {
-        let _ = writeln!(out, "{}|{:.6}|{:.6}|0|0|0|{}", st.id, pos.lat, pos.lon, st.last_comment);
-    }
+    let out = aprs_pages::aprsdata(&stations, &state.station.config.mail_charset());
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .body(axum::body::Body::from(out))
@@ -303,15 +299,7 @@ async fn handle_aisdata_txt(State(state): State<HttpState>) -> Result<Response, 
             .unwrap());
     };
     let stations = aprs.stations().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let mut out = String::new();
-    for (st, pos) in stations.iter().filter_map(|st| st.pos.map(|pos| (st, pos))) {
-        // The fields are MMSI|name|lat|lon|course|speed|type|comment.
-        let _ = writeln!(
-            out,
-            "{}|{}|{:.6}|{:.6}|0|0|AIS|{}",
-            st.id, st.id, pos.lat, pos.lon, st.last_comment,
-        );
-    }
+    let out = aprs_pages::aisdata(&stations, &state.station.config.mail_charset());
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .body(axum::body::Body::from(out))
@@ -327,7 +315,7 @@ async fn handle_aprs_station(
     State(state): State<HttpState>,
     Path(station_call): Path<String>,
 ) -> Result<Html, StatusCode> {
-    let call = &state.station.my_id;
+    let (call, charset) = (&state.station.my_id, &state.station.config.mail_charset());
     let Some(ref aprs) = state.aprs else {
         return Ok(aprs_not_enabled(call));
     };
@@ -335,7 +323,9 @@ async fn handle_aprs_station(
     let station = aprs.station(&station_call).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
 
     Ok(match station {
-        Some(st) => aprs_pages::page_aprs_station(&st, unix_seconds(state.clock.now()), call),
+        Some(st) => {
+            aprs_pages::page_aprs_station(&st, unix_seconds(state.clock.now()), call, charset)
+        }
         None => aprs_station_not_found(call, &station_call),
     })
 }
@@ -360,7 +350,7 @@ async fn handle_aprs_stations(
     State(state): State<HttpState>,
     Query(params): Query<StationsQuery>,
 ) -> Result<Html, StatusCode> {
-    let call = &state.station.my_id;
+    let (call, charset) = (&state.station.my_id, &state.station.config.mail_charset());
     let Some(ref aprs) = state.aprs else {
         return Ok(aprs_not_enabled(call));
     };
@@ -377,7 +367,7 @@ async fn handle_aprs_stations(
         (None, _) => true,
     };
     let stations: Vec<&Station> = stations.iter().filter(in_grid).collect();
-    Ok(aprs_pages::page_aprs_stations(&stations, here, now, call))
+    Ok(aprs_pages::page_aprs_stations(&stations, here, now, call, charset))
 }
 
 async fn handle_aprs_track(

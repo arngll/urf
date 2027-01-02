@@ -238,7 +238,11 @@ pub(crate) fn page_aprs(node_id: &station::Id, body: &Html) -> Html {
 }
 
 /// Main APRS station overview page.
-pub(crate) fn page_aprs_overview(node_id: &station::Id, stations: &[Station]) -> Html {
+pub(crate) fn page_aprs_overview(
+    node_id: &station::Id,
+    charset: &Charset,
+    stations: &[Station],
+) -> Html {
     let body = html! {
         h2 { "APRS Stations" }
         p { (stations.len()) " stations tracked" }
@@ -254,7 +258,7 @@ pub(crate) fn page_aprs_overview(node_id: &station::Id, stations: &[Station]) ->
                         td { (position) }
                         td { (st.packet_count) }
                         td { (st.last_port.as_deref().unwrap_or_default()) }
-                        td { (st.last_comment) }
+                        td { (decoded(&st.last_comment, charset)) }
                     }
                 }
             }

@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 aprs-api.workspace = true
+bstr.workspace = true
 bytes.workspace = true
 log.workspace = true
 maidenhead = "0.2"

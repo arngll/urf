@@ -83,7 +83,7 @@ pub struct Object {
     pub state: ObjState,
     pub pos: Position,
     pub symbol: Symbol,
-    pub comment: String,
+    pub comment: BString,
 }
 
 /// Parsed APRS message.
@@ -144,7 +144,7 @@ pub struct Located {
     pub symbol: Symbol,
     pub course_speed: Option<CourseSpeed>,
     pub extension: Option<Extension>,
-    pub comment: String,
+    pub comment: BString,
     pub messaging: bool,
 }
 
@@ -173,15 +173,15 @@ pub enum Payload {
     /// Weather report.
     Weather { pos: Option<Position>, symbol: Option<Symbol>, report: WeatherReport },
     /// Status report (`>`).
-    Status { text: String },
+    Status { text: BString },
     /// Telemetry data (`T#`).
-    Telemetry { sequence: String, values: Vec<String> },
+    Telemetry { sequence: BString, values: Vec<BString> },
     /// Query (`?`).
-    Query { query_type: String },
+    Query { query_type: BString },
     /// Third-party traffic (`}`).
     ThirdParty { packet: Tnc2, inner: Box<Payload> },
     /// User-defined or unrecognized.
-    UserDefined { raw: String },
+    UserDefined { raw: BString },
 }
 
 #[cfg(test)]

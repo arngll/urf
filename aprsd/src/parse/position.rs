@@ -6,6 +6,7 @@
 use crate::error::Error;
 use crate::types::{Extension, Located, Phg};
 use aprsd_client::{Course, CourseSpeed, Symbol};
+use bstr::BString;
 use urf::geo::{Ambiguity, Position};
 
 const NMEA_SOURCE: u8 = 0b0001_1000;
@@ -174,7 +175,7 @@ pub fn parse_compressed_position(data: &[u8]) -> Result<(Located, &[u8]), Error>
             symbol: Symbol::try_from([sym_table, sym_code])?,
             course_speed,
             extension: altitude.map(Extension::Altitude),
-            comment: String::new(),
+            comment: BString::default(),
             messaging: false,
         },
         rest,

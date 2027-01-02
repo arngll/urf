@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use bstr::ByteSlice;
 use bytes::Bytes;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader, Split};
 use tokio::net::TcpStream;
@@ -134,7 +135,7 @@ async fn connect(config: &IsClientConfig) -> Result<Session, std::io::Error> {
 
     // Read server banner.
     if let Some(banner) = next_line(&mut lines).await? {
-        log::info!("APRS-IS: {}", String::from_utf8_lossy(&banner));
+        log::info!("APRS-IS: {:?}", banner.as_bstr());
     }
 
     // Send login.
@@ -146,11 +147,10 @@ async fn connect(config: &IsClientConfig) -> Result<Session, std::io::Error> {
 
     // Read login response.
     if let Some(response) = next_line(&mut lines).await? {
-        let response = String::from_utf8_lossy(&response);
-        if response.contains("unverified") && config.passcode.is_some() {
+        if response.contains_str("unverified") && config.passcode.is_some() {
             log::warn!("APRS-IS: login unverified (bad passcode?)");
         } else {
-            log::info!("APRS-IS: {response}");
+            log::info!("APRS-IS: {:?}", response.as_bstr());
         }
     }
 

@@ -225,7 +225,8 @@ address, area and name of a file in the character set that the Internet's
 servers would label it with (`internet_utils::rfc822::decoded`): as UTF-8 if
 it is that, and otherwise as `services.bbs.charset` decodes it.  A message
 that is shown or downloaded as plain text is written in the same way, and so
-is the name under which a browser saves a file.
+is the name under which a browser saves a file.  The comment of an APRS
+station is shown in the same way.
 
 What a form sends is stored as the octets the browser sent, which are UTF-8.
 A reply therefore quotes in UTF-8 what may have arrived in another character

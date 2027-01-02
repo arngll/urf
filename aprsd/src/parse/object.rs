@@ -56,9 +56,7 @@ pub fn parse_object(data: &[u8]) -> Result<Payload, Error> {
     };
     let (pos, symbol, rest) = parse_place(pos_data)?;
 
-    let comment = String::from_utf8_lossy(rest).to_string();
-
-    Ok(Payload::Object(Object { name, state, pos, symbol, comment }))
+    Ok(Payload::Object(Object { name, state, pos, symbol, comment: rest.into() }))
 }
 
 /// Parse an item report (after the `)` data type byte).
@@ -93,9 +91,7 @@ pub fn parse_item(data: &[u8]) -> Result<Payload, Error> {
     let pos_data = &data[name_end + 1..];
     let (pos, symbol, rest) = parse_place(pos_data)?;
 
-    let comment = String::from_utf8_lossy(rest).to_string();
-
-    Ok(Payload::Item(Object { name, state, pos, symbol, comment }))
+    Ok(Payload::Item(Object { name, state, pos, symbol, comment: rest.into() }))
 }
 
 #[cfg(test)]

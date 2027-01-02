@@ -410,23 +410,23 @@ impl Igate {
     /// - `?APRS?` — respond with position beacon.
     /// - `?WX?` — ask the weather server for a report, if one is configured.
     /// - `?IGATE?` — respond with IGate status.
-    pub fn handle_query(&self, query_type: &str, now: u64) -> Vec<Action> {
+    pub fn handle_query(&self, query_type: &[u8], now: u64) -> Vec<Action> {
         let mut actions = Vec::new();
 
         if self.config.rx_only {
             return actions;
         }
 
-        if query_type.starts_with("APRS?") {
+        if query_type.starts_with(b"APRS?") {
             if let (Some(beacon), Some(position)) = (&self.config.beacon, &self.position) {
                 let info = beacon::format_position_beacon(beacon, position, self.motion.as_ref());
                 self.transmit_on_all_ports(&mut actions, info.as_bytes());
             }
-        } else if query_type.starts_with("WX?") {
+        } else if query_type.starts_with(b"WX?") {
             if self.config.weather.is_some() {
                 actions.push(Action::AskWeather(WeatherFor::Query));
             }
-        } else if query_type.starts_with("IGATE?") {
+        } else if query_type.starts_with(b"IGATE?") {
             self.transmit_on_all_ports(&mut actions, self.status(now).as_bytes());
         }
 

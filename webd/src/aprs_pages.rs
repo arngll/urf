@@ -6,6 +6,8 @@
 //! weather data, path, and recent packet information.  Uses maud
 //! compile-time templates with automatic escaping.
 
+use std::fmt::Write as _;
+
 use maud::{Html, html};
 use urf::station;
 
@@ -13,7 +15,10 @@ use super::pages;
 use aprsd_client::geo;
 use aprsd_client::symbol::symbol_name;
 use aprsd_client::{Station, Symbol};
+use internet_utils::rfc822::decoded;
 use urf::geo::Position;
+use urf_mail::charset::Charset;
+use urf_mail::octets;
 
 /// How long ago `then` was, as the pages say it.
 pub(crate) fn elapsed(now: u64, then: u64) -> String {
@@ -30,7 +35,12 @@ pub(crate) fn time_of_day(unix: u64) -> String {
 }
 
 /// Generate the APRS station detail page.
-pub(crate) fn page_aprs_station(station: &Station, now: u64, node_id: &station::Id) -> Html {
+pub(crate) fn page_aprs_station(
+    station: &Station,
+    now: u64,
+    node_id: &station::Id,
+    charset: &Charset,
+) -> Html {
     let body = html! {
         h2 { "APRS Station: " (station.id) }
         table {
@@ -58,7 +68,7 @@ pub(crate) fn page_aprs_station(station: &Station, now: u64, node_id: &station::
             tr { td { strong { "Last Port" } } td { (station.last_port.as_deref().unwrap_or_default()) } }
             tr { td { strong { "Last Heard" } } td { (elapsed(now, station.last_heard)) } }
             @if !station.last_comment.is_empty() {
-                tr { td { strong { "Comment" } } td { (station.last_comment) } }
+                tr { td { strong { "Comment" } } td { (decoded(&station.last_comment, charset)) } }
             }
         }
         @if station.pos.is_some() {
@@ -93,6 +103,7 @@ pub(crate) fn page_aprs_stations(
     here: Option<Position>,
     now: u64,
     node_id: &station::Id,
+    charset: &Charset,
 ) -> Html {
     let body = html! {
         style {
@@ -135,7 +146,7 @@ pub(crate) fn page_aprs_stations(
                     td { (range) }
                     td { (elapsed(now, st.last_heard)) }
                     td { (st.packet_count) }
-                    td { (st.last_comment) }
+                    td { (decoded(&st.last_comment, charset)) }
                 }
             }
         }
@@ -172,6 +183,32 @@ pub(crate) fn page_aprs_track(station: &Station, node_id: &station::Id) -> Html 
         }
     };
     pages::page_aprs(node_id, &body)
+}
+
+fn located(stations: &[Station]) -> impl Iterator<Item = (&Station, Position)> {
+    stations.iter().filter_map(|st| st.pos.map(|pos| (st, pos)))
+}
+
+pub(crate) fn aprsdata(stations: &[Station], charset: &Charset) -> String {
+    let mut out = String::new();
+    for (st, pos) in located(stations) {
+        let comment = octets::one_line(&st.last_comment);
+        let comment = decoded(&comment, charset);
+        let _ = writeln!(out, "{}|{:.6}|{:.6}|0|0|0|{comment}", st.id, pos.lat, pos.lon);
+    }
+    out
+}
+
+pub(crate) fn aisdata(stations: &[Station], charset: &Charset) -> String {
+    let mut out = String::new();
+    for (st, pos) in located(stations) {
+        let comment = octets::one_line(&st.last_comment);
+        let comment = decoded(&comment, charset);
+        // The fields are MMSI|name|lat|lon|course|speed|type|comment.
+        let _ =
+            writeln!(out, "{}|{}|{:.6}|{:.6}|0|0|AIS|{comment}", st.id, st.id, pos.lat, pos.lon);
+    }
+    out
 }
 
 #[cfg(test)]

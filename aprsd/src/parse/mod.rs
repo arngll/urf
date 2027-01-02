@@ -14,6 +14,7 @@ pub mod weather;
 use crate::error::Error;
 use crate::types::{Extension, Located, Payload};
 use aprsd_client::Tnc2;
+use bstr::BString;
 use position::{
     parse_compressed_position, parse_course_speed, parse_phg, parse_uncompressed_position,
 };
@@ -83,26 +84,16 @@ fn parse_own(dst: &[u8], info: &[u8]) -> Result<Payload, Error> {
             Ok(Payload::Weather { pos: None, symbol: None, report })
         }
         // Status
-        b'>' => {
-            let text = String::from_utf8_lossy(payload).to_string();
-            Ok(Payload::Status { text })
-        }
+        b'>' => Ok(Payload::Status { text: payload.into() }),
         // Telemetry
         b'T' => Ok(parse_telemetry(payload)),
         // Query
-        b'?' => {
-            let query_type = String::from_utf8_lossy(payload).trim().to_string();
-            Ok(Payload::Query { query_type })
-        }
+        b'?' => Ok(Payload::Query { query_type: payload.into() }),
         // User-defined
-        b'{' | b'<' => {
-            let raw = String::from_utf8_lossy(payload).to_string();
-            Ok(Payload::UserDefined { raw })
-        }
+        b'{' | b'<' => Ok(Payload::UserDefined { raw: payload.into() }),
         _ => {
             // Unrecognized data type: keep the whole field
-            let raw = String::from_utf8_lossy(info).to_string();
-            Ok(Payload::UserDefined { raw })
+            Ok(Payload::UserDefined { raw: info.into() })
         }
     }
 }
@@ -133,37 +124,32 @@ fn parse_position_report(data: &[u8], messaging: bool) -> Result<Payload, Error>
             comment_start = after;
         }
 
-        let comment = String::from_utf8_lossy(comment_start).to_string();
-
         Ok(Payload::Position(Located {
             pos,
             symbol,
             course_speed,
             extension: phg.map(Extension::Phg),
-            comment,
+            comment: comment_start.into(),
             messaging,
         }))
     } else {
         let (mut located, rest) = parse_compressed_position(data)?;
-        located.comment = String::from_utf8_lossy(rest).to_string();
+        located.comment = rest.into();
         located.messaging = messaging;
         Ok(Payload::Position(located))
     }
 }
 
 fn parse_telemetry(data: &[u8]) -> Payload {
-    let s = String::from_utf8_lossy(data);
-
     // Format: #seq,val1,val2,...
-    if !s.starts_with('#') {
-        return Payload::UserDefined { raw: format!("T{s}") };
-    }
+    let Some(fields) = data.strip_prefix(b"#") else {
+        return Payload::UserDefined { raw: [b"T", data].concat().into() };
+    };
 
-    let parts: Vec<&str> = s[1..].split(',').collect();
-    let sequence = parts.first().unwrap_or(&"").to_string();
-    let values: Vec<String> = parts.iter().skip(1).map(|s| s.to_string()).collect();
+    let mut fields = fields.split(|&b| b == b',').map(BString::from);
+    let sequence = fields.next().unwrap_or_default();
 
-    Payload::Telemetry { sequence, values }
+    Payload::Telemetry { sequence, values: fields.collect() }
 }
 
 pub(crate) fn digits(bytes: &[u8]) -> Option<u32> {

@@ -121,8 +121,8 @@ destination of the forwarding history and the line of a traffic step are
 `bytes`; in the chat interface the text of a message, a name, a QTH and a
 topic; in the user interface the name, the QTH, the postal code, the home
 BBS, the hierarchical address and the line that is shown to a session, as
-the notice of new mail is; in the APRS interface the text of a message and
-the name of an object.  Fields for callsigns, addresses, areas' kinds and
+the notice of new mail is; in the APRS interface the text of a message, the
+name of an object, and the last comment and the status of a station.  Fields for callsigns, addresses, areas' kinds and
 the like stay strings.  (`api/messages`, `api/chat`, `api/user` and
 `api/aprs` have the definitions.)
 
@@ -161,6 +161,11 @@ the like stay strings.  (`api/messages`, `api/chat`, `api/user` and
   the caller's terminal, not of what is stored.
 - **CONVERS and chat.**  A line of a conference is octets from the link
   or the user to every listener.
+- **APRS.**  The text of a message and of a status report, a comment, a
+  query, the fields of telemetry and a packet in a user's own format are
+  octets, and the white space around them is part of them.  The
+  addressee and the number of a message and the name of an object are
+  ASCII by the specification.
 - **SMTP, NNTP.**  A command line is ASCII by its RFC.  A message's
   header and body are read as octets; a header field's value is kept as
   it was written, an encoded word (RFC 2047) included, and is not
@@ -187,7 +192,8 @@ character set, so it says what it knows:
   no line is longer than SMTP allows, and otherwise sends the same octets
   as quoted-printable or base64.  A header field with such text is
   written as an RFC 2047 encoded word in the same character set.
-- The web pages are UTF-8, so webd decodes text for display by the same
+- The web pages are UTF-8, and so are the lists of APRS stations that webd
+  serves as plain text, so webd decodes text for display by the same
   three steps (ASCII, valid UTF-8, else `mail.charset`).  What a form
   sends back is UTF-8 and is stored as those octets.
 - The terminal over a WebSocket sends binary frames, so that a session's
@@ -203,10 +209,7 @@ stored or forwarded.
 ## What does not change
 
 Callsigns, SSIDs, aliases and ROSE addresses, which fold to uppercase
-ASCII as now.  E-mail addresses.  The configuration.  APRS, whose
-packets aprsd already treats as octets where the specification says
-they are, and whose remaining lossy conversions are filed separately if
-this design is approved.  The emulators (kissemud's TNC2 and host mode
+ASCII as now.  E-mail addresses.  The configuration.  The emulators (kissemud's TNC2 and host mode
 command lines), which read commands and not text.
 
 ## The order of the work

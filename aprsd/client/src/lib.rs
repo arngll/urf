@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 
+use bstr::BString;
 use bytes::Bytes;
 
 mod client;
@@ -221,8 +222,8 @@ pub struct Station {
     pub symbol: Option<Symbol>,
     pub course_speed: Option<CourseSpeed>,
     pub altitude: Option<f64>,
-    pub last_comment: String,
-    pub status: String,
+    pub last_comment: BString,
+    pub status: BString,
     pub last_heard: u64,
     pub packet_count: u32,
     pub last_port: Option<urf::port::Name>,
@@ -238,8 +239,8 @@ impl Station {
             symbol: None,
             course_speed: None,
             altitude: None,
-            last_comment: String::new(),
-            status: String::new(),
+            last_comment: BString::default(),
+            status: BString::default(),
             last_heard: now,
             packet_count: 0,
             last_port: None,

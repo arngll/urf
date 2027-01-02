@@ -237,6 +237,7 @@ name = "aprsd-client"
 version = "0.1.0"
 dependencies = [
  "aprs-api",
+ "bstr",
  "bytes",
  "log",
  "maidenhead",

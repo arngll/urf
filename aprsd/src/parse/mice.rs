@@ -7,6 +7,7 @@
 
 use crate::error::Error;
 use aprsd_client::{Course, CourseSpeed, Symbol};
+use bstr::{BString, ByteSlice};
 use urf::geo::Position;
 
 /// A decoded MIC-E packet.
@@ -15,7 +16,7 @@ pub struct MicEResult {
     pub pos: Position,
     pub symbol: Symbol,
     pub course_speed: CourseSpeed,
-    pub status: String,
+    pub status: BString,
     /// Altitude in feet, extracted from `/A=XXXXXX` in the comment field.
     pub altitude: Option<f64>,
 }
@@ -29,7 +30,7 @@ pub struct MicEResult {
 pub fn decode_mic_e(
     dst: &[u8],
     payload: &[u8],
-) -> Result<(Position, Symbol, CourseSpeed, String), Error> {
+) -> Result<(Position, Symbol, CourseSpeed, BString), Error> {
     if dst.len() < 6 {
         return Err(Error::TooShort("MIC-E dst"));
     }
@@ -95,11 +96,7 @@ pub fn decode_mic_e(
     let sym_table = payload[7];
 
     // Status text from remaining payload
-    let status = if payload.len() > 8 {
-        String::from_utf8_lossy(&payload[8..]).trim().to_string()
-    } else {
-        String::new()
-    };
+    let status = payload[8..].into();
 
     Ok((Position::new(lat, lon), Symbol::try_from([sym_table, sym_code])?, course_speed, status))
 }
@@ -135,15 +132,10 @@ pub fn decode_mic_e_full(dst: &[u8], payload: &[u8]) -> Result<MicEResult, Error
 }
 
 /// Extract `/A=XXXXXX` altitude (in feet) from a comment/status string.
-fn extract_altitude(text: &str) -> Option<f64> {
-    let marker = "/A=";
-    let idx = text.find(marker)?;
-    let after = &text[idx + marker.len()..];
-    let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() {
-        return None;
-    }
-    digits.parse::<f64>().ok()
+fn extract_altitude(text: &[u8]) -> Option<f64> {
+    let (_, after) = text.split_once_str("/A=")?;
+    let digits = after.iter().take_while(|b| b.is_ascii_digit()).count();
+    str::from_utf8(&after[..digits]).ok()?.parse().ok()
 }
 
 /// Decode one destination character for MIC-E.
