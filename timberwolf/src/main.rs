@@ -22,6 +22,7 @@ pub(crate) mod tx;
 mod tx_thread;
 
 use std::collections::HashMap;
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -31,7 +32,7 @@ use clap::Parser;
 use tokio::sync::broadcast;
 
 use card::{AudioStreams, Card};
-use config::{DaemonConfig, ListenAddr, Port, TlsConfig};
+use config::{DaemonConfig, ListenAddr, TlsConfig};
 use key_timer::Expired;
 use sync::{AtomicBool, Mutex};
 use telemetry::ChannelTelemetry;
@@ -120,30 +121,18 @@ fn build_router(
 
 fn listen_of(addr: &ListenAddr) -> Result<urf::listen::Listen> {
     Ok(match addr {
-        ListenAddr::Tcp { host, port } => {
-            let port = match port {
-                Port::Number(n) => n.to_string(),
-                Port::Service(name) => name.clone(),
-            };
-            urf::listen::Listen::Tcp(resolve_tcp(host, &port)?)
-        }
+        ListenAddr::Tcp { host, port } => urf::listen::Listen::Tcp(resolve_tcp(host, *port)?),
         ListenAddr::Unix(path) => urf::listen::Listen::Unix(path.clone()),
     })
 }
 
-/// Resolve a host and port/service name to a socket address via getaddrinfo.
-fn resolve_tcp(host: &str, port: &str) -> Result<std::net::SocketAddr> {
-    use dns_lookup::getaddrinfo;
-
-    let addrs: Vec<_> = getaddrinfo(Some(host), Some(port), None)
-        .map_err(|e| anyhow::anyhow!("resolving {}:{}: {:?}", host, port, e))?
-        .collect::<std::io::Result<Vec<_>>>()
-        .with_context(|| format!("resolving {}:{}", host, port))?;
-
-    addrs
-        .first()
-        .map(|ai| ai.sockaddr)
-        .with_context(|| format!("no addresses found for {}:{}", host, port))
+/// Resolve a host and port to a socket address via getaddrinfo.
+fn resolve_tcp(host: &str, port: u16) -> Result<SocketAddr> {
+    (host, port)
+        .to_socket_addrs()
+        .with_context(|| format!("resolving {host}:{port}"))?
+        .next()
+        .with_context(|| format!("no addresses found for {host}:{port}"))
 }
 
 fn ptt_for(ch: &config::ChannelConfig) -> Result<Box<dyn ptt::Ptt>> {

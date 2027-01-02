@@ -36,17 +36,10 @@ pub struct DaemonConfig {
     pub channels: Vec<ChannelConfig>,
 }
 
-/// A TCP port: either a numeric port or a service name (e.g. from /etc/services).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Port {
-    Number(u16),
-    Service(String),
-}
-
 /// A listen address: either a TCP socket or a Unix domain socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListenAddr {
-    Tcp { host: String, port: Port },
+    Tcp { host: String, port: u16 },
     Unix(PathBuf),
 }
 
@@ -278,15 +271,12 @@ fn parse_server(doc: &KdlDocument) -> Result<ServerConfig> {
                     .and_then(|v| v.as_string())
                     .context("'tcp' requires a host argument")?
                     .to_string();
-                let port_val = child.get(1).context("'tcp' requires a port argument")?;
-                let port = if let Some(n) = port_val.as_integer() {
-                    let n = u16::try_from(n).context("port out of range")?;
-                    Port::Number(n)
-                } else if let Some(s) = port_val.as_string() {
-                    Port::Service(s.to_string())
-                } else {
-                    bail!("'tcp' port must be a number or service name");
-                };
+                let port = child
+                    .get(1)
+                    .context("'tcp' requires a port argument")?
+                    .as_integer()
+                    .context("'tcp' port must be a number")?;
+                let port = u16::try_from(port).context("port out of range")?;
                 listen.push(ListenAddr::Tcp { host, port });
             }
             "unix" => {
@@ -769,10 +759,7 @@ channel "uhf" {
         let cfg = DaemonConfig::parse(FULL).unwrap();
 
         assert_eq!(cfg.server.listen.len(), 2);
-        assert_eq!(
-            cfg.server.listen[0],
-            ListenAddr::Tcp { host: "0.0.0.0".into(), port: Port::Number(50051) }
-        );
+        assert_eq!(cfg.server.listen[0], ListenAddr::Tcp { host: "0.0.0.0".into(), port: 50051 });
         assert_eq!(
             cfg.server.listen[1],
             ListenAddr::Unix(PathBuf::from("/run/timberwolf/modem.sock"))
@@ -819,7 +806,7 @@ channel "test" {
     }
 
     #[test]
-    fn service_name_port() {
+    fn rejects_a_port_that_is_not_a_number() {
         let input = r#"
 server {
     listen {
@@ -833,11 +820,8 @@ channel "test" {
     framing "hdlc"
 }
 "#;
-        let cfg = DaemonConfig::parse(input).unwrap();
-        assert_eq!(
-            cfg.server.listen[0],
-            ListenAddr::Tcp { host: "0.0.0.0".into(), port: Port::Service("grpc".into()) }
-        );
+        let err = DaemonConfig::parse(input).unwrap_err();
+        assert_eq!(err.to_string(), "'tcp' port must be a number");
     }
 
     #[test]

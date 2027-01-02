@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::{
-    ChannelConfig, DaemonConfig, ListenAddr, ModulationConfig, Port, PskConfig, PttConfig,
-    SerialLine,
+    ChannelConfig, DaemonConfig, ListenAddr, ModulationConfig, PskConfig, PttConfig, SerialLine,
 };
 
 impl DaemonConfig {
@@ -18,10 +17,7 @@ impl DaemonConfig {
 
 fn listen(address: &ListenAddr) -> String {
     match address {
-        ListenAddr::Tcp { host, port } => match port {
-            Port::Number(number) => format!("tcp {host}:{number}"),
-            Port::Service(name) => format!("tcp {host}:{name}"),
-        },
+        ListenAddr::Tcp { host, port } => format!("tcp {host}:{port}"),
         ListenAddr::Unix(path) => format!("unix {}", path.display()),
     }
 }

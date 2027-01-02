@@ -117,7 +117,7 @@ fn server_with_missing_certificates(client_ca: Option<&str>) -> config::ServerCo
 }
 
 fn tcp() -> ListenAddr {
-    ListenAddr::Tcp { host: "127.0.0.1".to_owned(), port: Port::Number(8001) }
+    ListenAddr::Tcp { host: "127.0.0.1".to_owned(), port: 8001 }
 }
 
 fn unix() -> ListenAddr {
@@ -129,6 +129,12 @@ fn router_for(server: &config::ServerConfig, address: &ListenAddr) -> Result<(),
     build_router(frame_tx, Arc::new(ChannelMap::new()), server.tls_for(address))
         .map(drop)
         .map_err(|e| format!("{e:#}"))
+}
+
+#[test]
+fn a_tcp_listener_has_the_address_of_its_host_and_its_port() {
+    let address = SocketAddr::from(([127, 0, 0, 1], 8001));
+    assert_eq!(listen_of(&tcp()).unwrap(), urf::listen::Listen::Tcp(address));
 }
 
 #[test]
