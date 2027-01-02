@@ -153,12 +153,14 @@ the like stay strings.  (`api/messages`, `api/chat`, `api/user` and
   line discipline to the command that reads it.  A command's name and
   its keywords are ASCII, and so are the names of a macro and of its
   parameters; its arguments are octets (the text of a subject, a chat
-  line, a name).  What separates them is ASCII white space.  An answer
-  that quotes what was typed quotes the octets.  A listing cuts and pads
-  its columns by the width of the text on the screen, and an octet that
-  is not UTF-8 is one column wide.  `urf-term`'s `Charset` stays: it says
-  how many octets one erase removes from the line, which is a matter of
-  the caller's terminal, not of what is stored.
+  line, a name).  What separates them is ASCII white space.  The line
+  that gives a message's subject, typed or sent by a partner as text,
+  and a line of chat are kept whole, with the spaces around them.  An
+  answer that quotes what was typed quotes the octets.  A listing cuts
+  and pads its columns by the width of the text on the screen, and an
+  octet that is not UTF-8 is one column wide.  `urf-term`'s `Charset`
+  stays: it says how many octets one erase removes from the line, which
+  is a matter of the caller's terminal, not of what is stored.
 - **CONVERS and chat.**  A line of a conference is octets from the link
   or the user to every listener.
 - **APRS.**  The text of a message and of a status report, a comment, a

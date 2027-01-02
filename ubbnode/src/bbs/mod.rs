@@ -394,18 +394,17 @@ impl LineUi for TextUi {
         state: &mut State,
     ) -> Collected {
         let Some(subject) = &composer.subject else {
-            let subject = line.trim_ascii();
             if matches!(composer.message, Incoming::Forwarded(_)) {
-                composer.subject = Some(subject.into());
+                composer.subject = Some(line.into());
                 return Collected::More;
             }
-            if subject.is_empty() {
+            if line.trim_ascii().is_empty() {
                 return Collected::Said(vec![
                     Response::Output("Subject cannot be empty\n".into()),
                     Response::Output("Subject:\n".into()),
                 ]);
             }
-            composer.subject = Some(subject.into());
+            composer.subject = Some(line.into());
             return Collected::Said(vec![Response::Output(BODY_PROMPT.into())]);
         };
         let trimmed = line.trim_ascii();

@@ -349,13 +349,13 @@ impl Relay for ChatMode {
     }
 
     async fn typed(&mut self, line: &BStr) -> Result<Then, Error> {
-        let line = line.trim_ascii();
-        if line.is_empty() {
+        let trimmed = line.trim_ascii();
+        if trimmed.is_empty() {
             return Ok(Then::Show(None));
         }
-        let Some(command) = line.strip_prefix(b"/") else {
+        let Some(command) = trimmed.strip_prefix(b"/") else {
             let topic = self.topic();
-            self.attached.seated().say(&topic, Kind::Line, line.as_bstr(), None).await?;
+            self.attached.seated().say(&topic, Kind::Line, line, None).await?;
             return Ok(Then::Show(None));
         };
         let bound = match definitions().resolve(command) {

@@ -250,14 +250,15 @@ async fn handle_chat_send(
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<ChatSendForm>,
 ) -> Result<Response, StatusCode> {
-    let text = form.text.trim().to_owned();
     let room = topic_named(&form.topic)?;
-    if !text.is_empty()
+    if !form.text.trim_ascii().is_empty()
         && let Some(chat) = &state.chat
     {
         let caller = urf::station::Id::from(auth.operator);
         let room = chatd_client::conference::Topic::Chat(room);
-        chat.post(&caller, &room, text.as_str().into()).await.map_err(|e| super::no_chatd(&e))?;
+        chat.post(&caller, &room, form.text.as_str().into())
+            .await
+            .map_err(|e| super::no_chatd(&e))?;
     }
     let back = super::link("/chat/messages", &[("topic", &form.topic)]);
     Ok(axum::response::Redirect::to(&back).into_response())
