@@ -38,7 +38,7 @@ port "user" {
         answer_time "600ms"
         station_silence "90s"
         connect_slot every="30s" lasts="1s"
-        idle_every 5
+        idle_poll 5
     }
 }
 ```
@@ -49,7 +49,7 @@ except that it has no connect slot: a port has one only if its block has
 poll before the master goes on to the next station.  `station_silence` is
 how long a station may leave polls unanswered before the master takes it
 to be gone.  `connect_slot` is the pause for stations that have no link
-yet.  `idle_every` is the largest number of passes between two polls of a
+yet.  `idle_poll` is the largest number of passes between two polls of a
 station whose link is idle.  A port cannot have both a `dama_master` and a `dama_slave` block;
 the configuration's type for a port has one of the two roles or neither,
 so the parser refuses a file with both.
@@ -103,7 +103,7 @@ direction.  Each turn in which nothing moved makes it due one pass later
 than before, up to every fifth pass, and the first data brings it back to
 every pass.  A link that is new is due at once.  FlexNet/32 has this
 shape, and XNet has a setting for the shortest time between two polls of
-an idle station.  `idle_every` is that setting here, counted in passes:
+an idle station.  `idle_poll` is that setting here, counted in passes:
 it replaces the five above, and 1 polls every station on every pass.
 
 ### What does not wait for a turn
@@ -239,5 +239,5 @@ others as first written.
    FlexNet/32 has none.  It was first written as on by default with
    XNet's values.
 5. What waited goes before the poll and not after it.
-6. `idle_every` sets how often an idle station is polled.  It was first
+6. `idle_poll` sets how often an idle station is polled.  It was first
    written with no setting.
