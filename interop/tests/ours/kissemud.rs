@@ -80,21 +80,10 @@ fn a_silent_pty_fails_the_expectation_by_its_deadline() {
 }
 
 fn call_n7lem_7(bins: &Bins, client_socket: &str) -> (bool, String, String) {
-    bins.place_call(&[
-        "N7LEM-7",
-        "--from",
-        "W1AW",
-        "--protocol",
-        "ax25",
-        "--port",
-        "vhf",
-        "--client",
-        client_socket,
-        "--send",
-        "hello from W1AW",
-        "--seconds",
-        "5",
-    ])
+    bins.place_call(
+        &["--from", "W1AW", "--server", client_socket, "--idle", "5", "vhf", "N7LEM-7"],
+        &["hello from W1AW"],
+    )
 }
 
 #[test]

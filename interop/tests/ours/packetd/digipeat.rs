@@ -32,21 +32,21 @@ fn a_call_packetd_digipeats_between_two_packetd_reaches_the_far_end() {
     let listener = runtime.block_on(listening(&b.client.url(), ax25_listen("VK2DOT")));
     let server = runtime.spawn(say_and_hang_up(listener, "VK2DOT behind the relay"));
 
-    let (_, stdout, stderr) = bins.place_call(&[
-        "VK2DOT",
-        "--from",
-        "N7LEM",
-        "--protocol",
-        "ax25",
-        "--port",
-        "p1",
-        "--via",
-        "RELAY",
-        "--client",
-        &a.client.url(),
-        "--seconds",
-        "30",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &[
+            "--from",
+            "N7LEM",
+            "--server",
+            &a.client.url(),
+            "--idle",
+            "30",
+            "p1",
+            "VK2DOT",
+            "via",
+            "RELAY",
+        ],
+        &[],
+    );
     let logs = || {
         format!(
             "A:\n{}\ndigi:\n{}\nB:\n{}",

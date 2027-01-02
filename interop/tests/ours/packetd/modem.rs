@@ -141,21 +141,10 @@ fn a_link_comes_down_when_its_modem_comes_back() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&a_client_socket, ax25_listen("N7LEM")));
     let caller = std::thread::spawn(move || {
-        support::bins().place_call(&[
-            "N7LEM",
-            "--from",
-            "VK2DOT",
-            "--protocol",
-            "ax25",
-            "--port",
-            "vhf",
-            "--client",
-            &b_client_socket,
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            "90",
-        ])
+        support::bins().place_call(
+            &["--from", "VK2DOT", "--server", &b_client_socket, "--idle", "90", "vhf", "N7LEM"],
+            &["hello from the caller"],
+        )
     });
 
     let closed_by = runtime.block_on(async {

@@ -420,20 +420,11 @@ fn a_netrom_circuit_to_jnos2s_node_reaches_its_mailbox() {
         Duration::from_secs(120),
         |heard| format!("no NET/ROM circuit to JNOS2: {heard}\n{}", pair.logs()),
         || {
-            let (_, stdout, stderr) = bins().place_call(&[
-                JNOS2,
-                "--from",
-                "N7LEM-5",
-                "--protocol",
-                "netrom",
-                "--client",
-                &pair.client_sockets[0],
-                "--send",
-                "",
-                "--seconds",
-                "10",
-            ]);
-            (stderr.contains("over netrom") && stdout.contains(">\r"))
+            let (_, stdout, stderr) = bins().place_call(
+                &["--from", "N7LEM-5", "--server", &pair.client_sockets[0], "--idle", "10", JNOS2],
+                &[""],
+            );
+            (stderr.contains("over NET/ROM") && stdout.contains(">\r"))
                 .then(|| stdout.clone())
                 .ok_or(format!("stdout: {stdout}\nstderr: {stderr}"))
         },
@@ -481,21 +472,12 @@ fn a_netrom_circuit_crosses_jnos2s_node_between_two_packetd() {
     ));
     runtime.block_on(routed(&net.client_sockets[0], "VK2DOT"));
 
-    let (_, stdout, stderr) = bins().place_call(&[
-        "VK2DOT",
-        "--from",
-        "N7LEM-5",
-        "--protocol",
-        "netrom",
-        "--client",
-        &net.client_sockets[0],
-        "--send",
-        "hello through JNOS2",
-        "--seconds",
-        "20",
-    ]);
+    let (_, stdout, stderr) = bins().place_call(
+        &["--from", "N7LEM-5", "--server", &net.client_sockets[0], "--idle", "20", "VK2DOT"],
+        &["hello through JNOS2"],
+    );
     assert!(
-        stderr.contains("connected to VK2DOT") && stderr.contains("over netrom"),
+        stderr.contains("connected to VK2DOT") && stderr.contains("over NET/ROM"),
         "no NET/ROM circuit through JNOS2:\nstdout: {stdout}\nstderr: {stderr}\n{}",
         net.logs()
     );

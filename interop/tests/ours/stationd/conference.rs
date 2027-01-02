@@ -73,17 +73,19 @@ impl Conference {
             let bins = Bins::from_env();
             let deadline = Instant::now() + WITHIN;
             loop {
-                let (ok, stdout, stderr) = bins.place_call(&[
-                    &called,
-                    "--from",
-                    "VK2DOT",
-                    "--client",
-                    &client_socket,
-                    "--send",
-                    &send,
-                    "--seconds",
-                    "8",
-                ]);
+                let (ok, stdout, stderr) = bins.place_call(
+                    &[
+                        "--from",
+                        "VK2DOT",
+                        "--server",
+                        &client_socket,
+                        "--idle",
+                        "8",
+                        "vhf",
+                        &called,
+                    ],
+                    &[&send],
+                );
                 if ok && !stdout.is_empty() {
                     return stdout.replace('\r', "\n");
                 }

@@ -200,19 +200,10 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         taken.say("hello from NODEA").await;
         taken.read_to_end().await;
     });
-    let (_, stdout, stderr) = bins.place_call(&[
-        "N7LEM",
-        "--from",
-        "VK3XX-5",
-        "--protocol",
-        "netrom",
-        "--client",
-        &c_client_socket,
-        "--send",
-        "hello from C",
-        "--seconds",
-        "8",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &["--from", "VK3XX-5", "--server", &c_client_socket, "--idle", "8", "N7LEM"],
+        &["hello from C"],
+    );
     assert!(
         stderr.contains("connected to N7LEM"),
         "the call was not placed:\nstdout: {stdout}\nstderr: {stderr}\n{}",

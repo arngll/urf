@@ -134,6 +134,21 @@ fn a_packetctl_file_reaches_packetd_by_a_socket_and_by_nothing_else() {
 }
 
 #[test]
+fn a_packetctl_file_may_name_the_address_the_operator_calls_from() {
+    let operator = |text: &str| {
+        File::parse(text).map(|file| file.operator).map_err(|refused| refused.to_string())
+    };
+    assert_eq!(operator("operator \"kz2x-7\""), Ok(Some("KZ2X-7".parse().unwrap())));
+    assert_eq!(operator(KZ2X), Ok(None));
+    assert_eq!(
+        operator("operator \"KZ2X-77\""),
+        Err("invalid value for operator: 'KZ2X-77' \
+             (not an address: SSID out of range (0-15): 77)"
+            .to_owned())
+    );
+}
+
+#[test]
 fn a_packetctl_file_may_name_the_socket_where_packetd_serves_its_clients() {
     let server = |line: &str| {
         let control = "control unix \"/run/packetd-control/control.sock\"";

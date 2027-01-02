@@ -103,7 +103,7 @@ and to notice when the neighbor goes down.
 
 packetd can use a FlexNet network the way a user does, and needs nothing
 special to do so.  A call names the entry and exit nodes as digipeaters
-(`call --via`, or `Dial.via` in `packet.v1.ax25`), the network builds
+(`call PORT ADDRESS via ...`, or `Dial.via` in `packet.v1.ax25`), the network builds
 the circuit, and the answer comes back along the reverse of that path.
 UI frames with digipeaters travel the same way.  Since a FlexNet node
 passes every PID, NET/ROM and ROSE work across one as they would across

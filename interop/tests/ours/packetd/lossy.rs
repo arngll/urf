@@ -36,23 +36,12 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
     let listener = runtime.block_on(listening(&a_client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(hear_then_say_and_hang_up(listener, "hello and goodbye"));
 
-    let (_, stdout, stderr) = bins.place_call(&[
-        "N7LEM",
-        "--from",
-        "VK2DOT",
-        "--protocol",
-        "ax25",
-        "--port",
-        "vhf",
-        "--client",
-        &b_client_socket,
-        // A session on an AX.25 link is offered on its first text
-        // frame, so the caller speaks first here.
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "60",
-    ]);
+    // A session on an AX.25 link is offered on its first text
+    // frame, so the caller speaks first here.
+    let (_, stdout, stderr) = bins.place_call(
+        &["--from", "VK2DOT", "--server", &b_client_socket, "--idle", "60", "vhf", "N7LEM"],
+        &["hello from the caller"],
+    );
     assert!(
         stdout.contains("hello and goodbye"),
         "a greeting the listener hung up after did not reach the caller:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nA:\n{}\nB:\n{}",

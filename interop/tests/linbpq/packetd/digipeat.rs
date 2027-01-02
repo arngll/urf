@@ -140,23 +140,21 @@ fn a_call_from_packetd_through_packetd_reaches_linbpq() {
 
     // packetd calls LinBPQ through the packetd in the middle, and asks its
     // node something only it can answer.
-    let (_, stdout, stderr) = bins.place_call(&[
-        "G8BPQ-7",
-        "--from",
-        "N7LEM",
-        "--protocol",
-        "ax25",
-        "--port",
-        "p1",
-        "--via",
-        "RELAY",
-        "--client",
-        &a_client_socket,
-        "--send",
-        "PORTS",
-        "--seconds",
-        "30",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &[
+            "--from",
+            "N7LEM",
+            "--server",
+            &a_client_socket,
+            "--idle",
+            "30",
+            "p1",
+            "G8BPQ-7",
+            "via",
+            "RELAY",
+        ],
+        &["PORTS"],
+    );
     let logs = || {
         format!(
             "A:\n{}\ndigi:\n{}\nbpq:\n{}",

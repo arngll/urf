@@ -3,6 +3,7 @@
 //! The packetd processes that a station test starts: an ether, one or
 //! more packetd, and `call`.
 
+use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -69,8 +70,13 @@ impl Bins {
 
     /// Run `call` with these arguments, and return whether it succeeded,
     /// its stdout and its stderr.
-    pub fn place_call(&self, args: &[&str]) -> (bool, String, String) {
-        said(Command::new(self.call()).args(args))
+    pub fn place_call(&self, args: &[&str], lines: &[&str]) -> (bool, String, String) {
+        let mut input = tempfile::tempfile().expect("a file for the lines");
+        for line in lines {
+            writeln!(input, "{line}").expect("write a line");
+        }
+        input.rewind().expect("the start of the lines");
+        said(Command::new(self.call()).args(args).stdin(input))
     }
 
     pub fn send_datagram(&self, client_socket: &str, args: &[&str]) -> (bool, String, String) {

@@ -151,7 +151,8 @@ is and may depend on.
 | `mail` | Mail's types: a message and its header, its character set, e-mail addresses, hierarchical addresses, a delivery and its attachments; the package is `urf-mail` |
 | `store` | What the services that keep a SQLite database share: the actor that owns the connection, the check of a schema's version, and the error a store returns; the package is `urf-store` |
 | `api/*` | The gRPC interfaces: `packet` (the session interface), `station`, `user`, `messages`, `chat`, `modem`, `weather`, `aprs` |
-| `packetd` (+ `protocol`) | The packet protocol stack: AX.25, NET/ROM, ROSE, FlexNet, ARNGLL, the packet switch and digipeating; and the programs `ipmodemd`, `call`, `ether` and `packetctl` |
+| `packetd` (+ `protocol`) | The packet protocol stack: AX.25, NET/ROM, ROSE, FlexNet, ARNGLL, the packet switch and digipeating; and the programs `ipmodemd`, `ether` and `packetctl` |
+| `call` | The terminal program that places one call through packetd for a person, on a split screen, and sends and receives files with YAPP; the package is `urf-call` |
 | `timberwolf` (+ `modem`, `l2`, `audio`, `gpu`, `testutil`) | The modem |
 | `stationd` (+ `session`) | The station daemon: calls over the air, talk, the heard list, the Internet listeners and the forwarding partners' timers.  It links `internet-utils` and `isp` below, and starts the programs `telnet`, `ssh`, `imap`, `nntp`, `pop3`, `smtp`, `ftp`, `relay`, `finger` and `term`; `stationd-session` is the library that runs the program of a session, which `telnet`, `ssh`, `webd`, `term` and `ubbnode` use too |
 | `internet-utils` | What the Internet's servers share: serving, TLS, what stationd gives a program it starts for a connection, RFC 822 messages, the message store as files |

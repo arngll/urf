@@ -37,7 +37,6 @@ Binaries:
 * `ipmodemd <ipmodemd.kdl>`: an IP modem, which carries frames over UDP
   or TCP, for reaching other stations on the Internet or other software
   on a network.
-* `call`: places a call through a node's session interface.
 
 ## Building and testing
 

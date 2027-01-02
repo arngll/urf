@@ -272,6 +272,17 @@ pub fn sending_ports(
     wanted.iter().filter(|name| numbered(offered, name).is_some()).cloned().collect()
 }
 
+pub fn in_order(names: impl IntoIterator<Item = port::Name>) -> BTreeMap<port::Num, Port> {
+    names
+        .into_iter()
+        .enumerate()
+        .filter_map(|(at, name)| {
+            let num = u16::try_from(at + 1).ok().and_then(port::Num::new)?;
+            Some((num, Port { name, num }))
+        })
+        .collect()
+}
+
 pub fn named(ports: &BTreeMap<port::Num, Port>, num: port::Num) -> Option<&port::Name> {
     ports.get(&num).map(|port| &port.name)
 }
@@ -327,6 +338,20 @@ mod tests {
         for text in ["2043651001", "2043-651001"] {
             assert_eq!(text.parse::<Address>(), Ok(Address::X121(number())), "{text}");
         }
+    }
+
+    #[test]
+    fn ports_are_numbered_from_one_in_the_order_packetd_offers_them() {
+        let vhf = "vhf".parse::<port::Name>().unwrap();
+        let ports = in_order([vhf.clone(), udp0()]);
+        let (one, two) = (port::Num::new(1).unwrap(), port::Num::new(2).unwrap());
+        assert_eq!(
+            ports,
+            BTreeMap::from([
+                (one, Port { name: vhf, num: one }),
+                (two, Port { name: udp0(), num: two }),
+            ])
+        );
     }
 
     #[test]

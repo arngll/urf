@@ -75,21 +75,10 @@ fn call_between(a_extra: &str, b_extra: &str) -> (std::vec::Vec<Observed>, Strin
     // Watching before the call, so the whole setup goes by.
     let mut frames = runtime.block_on(watch(&b_client_socket));
 
-    let (_, stdout, stderr) = bins.place_call(&[
-        "N7LEM",
-        "--from",
-        "VK2DOT",
-        "--protocol",
-        "ax25",
-        "--port",
-        "vhf",
-        "--client",
-        &b_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "10",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &["--from", "VK2DOT", "--server", &b_client_socket, "--idle", "10", "vhf", "N7LEM"],
+        &["hello from the caller"],
+    );
     assert!(
         stderr.contains("connected to N7LEM"),
         "the call was not placed:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",

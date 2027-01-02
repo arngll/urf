@@ -5220,8 +5220,8 @@ called to a node or to an alias, and the two are not confused: a node is
 called by its address and reached by the table's route to it, and an
 alias is looked up and the circuit goes to the node that advertises it.
 A name somebody types or configures may be either, as both are a few
-letters and digits, so `call --protocol netrom` and the station call the
-node of that name, and then, if there is no route to one and the name
+letters and digits, so `call LEMCHT` and the station call the node of
+that name, and then, if there is no route to one and the name
 has no SSID, the alias.  Nothing has been sent when a route is found to
 be missing.
 
@@ -5389,8 +5389,8 @@ SSID open, and among listeners equally specific one that lists the
 octet comes before one that takes the rest (`Listeners::offer`).  The
 call's `Caller` names the callsign called, and an endpoint bound to the
 address alone places no call.  A call nobody takes goes to the user
-port, or is cleared, as before.  `call --protocol rose <x121>` places
-one, `--to-call` naming the callsign called there.
+port, or is cleared, as before.  `call <x121>` places one, and
+`call <x121> <callsign>` names the callsign called there.
 
 **Config.**  The `rose` block holds the call's timers in seconds,
 `t1`, `t2`, `t3`, `hold_back`, `idle` (0 for none) and `window` (1 to
@@ -5909,8 +5909,9 @@ data once and in order over such a channel); and
 `--udp channel=listen,a,b` relays AXIP datagrams between two UDP peers
 on a channel, impairing them as that channel does, which is the only way
 a station that speaks AXIP rather than this modem -- LinBPQ -- can be
-put on a channel that loses), and `call`, a client of the session
-interface that dials a node, sends a datagram, or prints those heard.
+put on a channel that loses).  The calls are placed with `call`
+(call.md, "Without a screen"), and the datagrams sent and printed with
+`packetctl send` and `packetctl recv`.
 The tests in `interop/tests/ours/packetd` run two or three packetd
 against both, one per protocol (`ax25.rs`, `netrom.rs`, `inp3.rs`,
 `arngll.rs`, `rose.rs`): the binaries are in the directory that

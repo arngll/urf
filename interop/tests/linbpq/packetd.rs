@@ -240,23 +240,12 @@ fn a_call_from_packetd_reaches_linbpqs_node_and_its_answer_comes_back() {
 
     // packetd calls LinBPQ's node and asks it something only LinBPQ can
     // answer: the ports it was configured with.
-    let (_, stdout, stderr) = bins().place_call(&[
-        "G8BPQ-1",
-        "--from",
-        "N7LEM",
-        "--protocol",
-        "ax25",
-        "--port",
-        "udp",
-        "--client",
-        &pair.client_socket,
-        "--send",
-        "PORTS",
-        "--seconds",
-        "20",
-    ]);
+    let (_, stdout, stderr) = bins().place_call(
+        &["--from", "N7LEM", "--server", &pair.client_socket, "--idle", "20", "udp", "G8BPQ-1"],
+        &["PORTS"],
+    );
     assert!(
-        stderr.contains("connected to G8BPQ-1") && stderr.contains("over ax25"),
+        stderr.contains("connected to G8BPQ-1") && stderr.contains("over AX.25"),
         "no AX.25 link to LinBPQ:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("packetd.log"))
@@ -290,21 +279,10 @@ fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
     // B is the node's bye: LinBPQ acts on the frame and disconnects,
     // so each call ends when its exchange does rather than on a timer.
     let ask = || {
-        let (_, _, stderr) = bins().place_call(&[
-            "G8BPQ-1",
-            "--from",
-            "N7LEM",
-            "--protocol",
-            "ax25",
-            "--port",
-            "udp",
-            "--client",
-            &pair.client_socket,
-            "--send",
-            "B",
-            "--seconds",
-            "60",
-        ]);
+        let (_, _, stderr) = bins().place_call(
+            &["--from", "N7LEM", "--server", &pair.client_socket, "--idle", "60", "udp", "G8BPQ-1"],
+            &["B"],
+        );
         stderr
     };
 
@@ -371,21 +349,10 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.client_socket));
 
-    let (_, stdout, _) = bins().place_call(&[
-        "G8BPQ-1",
-        "--from",
-        "N7LEM",
-        "--protocol",
-        "ax25",
-        "--port",
-        "udp",
-        "--client",
-        &pair.client_socket,
-        "--send",
-        "PORTS",
-        "--seconds",
-        "20",
-    ]);
+    let (_, stdout, _) = bins().place_call(
+        &["--from", "N7LEM", "--server", &pair.client_socket, "--idle", "20", "udp", "G8BPQ-1"],
+        &["PORTS"],
+    );
     assert!(
         stdout.contains("Ports"),
         "LinBPQ did not answer PORTS:\nstdout: {stdout}\nlinbpq:\n{}\npacketd:\n{}",
@@ -472,21 +439,10 @@ fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
     // that proves is the whole of it -- the link came up, an I-frame
     // crossed and was acted on, and the disconnect came back -- over a
     // channel losing a fifth of it.
-    let (_, stdout, stderr) = bins().place_call(&[
-        "G8BPQ-1",
-        "--from",
-        "N7LEM",
-        "--protocol",
-        "ax25",
-        "--port",
-        "udp",
-        "--client",
-        &pair.client_socket,
-        "--send",
-        "B",
-        "--seconds",
-        "120",
-    ]);
+    let (_, stdout, stderr) = bins().place_call(
+        &["--from", "N7LEM", "--server", &pair.client_socket, "--idle", "120", "udp", "G8BPQ-1"],
+        &["B"],
+    );
     assert!(
         stderr.contains("connected to G8BPQ-1"),
         "the link never came up over the lossy channel:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nlinbpq:\n{}\npacketd:\n{}",
@@ -617,21 +573,10 @@ fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alon
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.client_socket));
 
-    let (_, _, stderr) = bins().place_call(&[
-        "G8BPQ-1",
-        "--from",
-        "N7LEM",
-        "--protocol",
-        "ax25",
-        "--port",
-        "udp",
-        "--client",
-        &pair.client_socket,
-        "--send",
-        &"PORTS\r".repeat(200),
-        "--seconds",
-        "15",
-    ]);
+    let (_, _, stderr) = bins().place_call(
+        &["--from", "N7LEM", "--server", &pair.client_socket, "--idle", "15", "udp", "G8BPQ-1"],
+        &[&("PORTS\r".repeat(200) + "\r")],
+    );
 
     let mut seen = std::vec::Vec::new();
     runtime.block_on(async {
@@ -665,7 +610,7 @@ fn linbpq_asks_with_srej_for_the_frame_it_missed_and_packetd_sends_that_one_alon
     assert_eq!(sent_after, ["N7LEM I s4 r0"], "{after:?}\n{}", pair.logs());
     let last = after.last().map(|frame| frame.trim_end_matches(" f"));
     assert_eq!(last, Some("G8BPQ-1 RR r5"), "{after:?}\n{}", pair.logs());
-    assert!(stderr.ends_with("giving up after 15s\n"), "{stderr}\n{}", pair.logs());
+    assert!(stderr.contains("\nnothing has passed for 15s\n"), "{stderr}\n{}", pair.logs());
 }
 
 #[test]
@@ -686,21 +631,10 @@ fn packetd_asks_with_srej_for_the_frame_it_missed_and_linbpq_sends_it_at_once() 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.client_socket));
 
-    let (_, stdout, _) = bins().place_call(&[
-        "G8BPQ-1",
-        "--from",
-        "N7LEM",
-        "--protocol",
-        "ax25",
-        "--port",
-        "udp",
-        "--client",
-        &pair.client_socket,
-        "--send",
-        "INFO",
-        "--seconds",
-        "15",
-    ]);
+    let (_, stdout, _) = bins().place_call(
+        &["--from", "N7LEM", "--server", &pair.client_socket, "--idle", "15", "udp", "G8BPQ-1"],
+        &["INFO"],
+    );
     let mut seen = std::vec::Vec::new();
     runtime.block_on(async {
         while let Ok(Some(frame)) =
@@ -951,21 +885,12 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
 
     // A NET/ROM circuit from packetd to LinBPQ's node, which greets it
     // and answers what is asked down it.
-    let (_, stdout, stderr) = bins().place_call(&[
-        "G8BPQ-3",
-        "--from",
-        "N7LEM-5",
-        "--protocol",
-        "netrom",
-        "--client",
-        &pair.client_socket,
-        "--send",
-        "PORTS",
-        "--seconds",
-        "30",
-    ]);
+    let (_, stdout, stderr) = bins().place_call(
+        &["--from", "N7LEM-5", "--server", &pair.client_socket, "--idle", "30", "G8BPQ-3"],
+        &["PORTS"],
+    );
     assert!(
-        stderr.contains("connected to G8BPQ-3") && stderr.contains("over netrom"),
+        stderr.contains("connected to G8BPQ-3") && stderr.contains("over NET/ROM"),
         "no NET/ROM circuit to LinBPQ:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("packetd.log"))
@@ -1088,23 +1013,21 @@ fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
     let listener = runtime.block_on(listening(&trio.answerer, ax25_listen("VK2DOT")));
     let server = runtime.spawn(say_and_hang_up(listener, "the node behind the digi"));
 
-    let (_, stdout, stderr) = bins().place_call(&[
-        "VK2DOT",
-        "--from",
-        "N7LEM",
-        "--protocol",
-        "ax25",
-        "--port",
-        "udp",
-        "--via",
-        "G8BPQ-4",
-        "--client",
-        &trio.caller,
-        "--send",
-        "hello through the digi",
-        "--seconds",
-        "30",
-    ]);
+    let (_, stdout, stderr) = bins().place_call(
+        &[
+            "--from",
+            "N7LEM",
+            "--server",
+            &trio.caller,
+            "--idle",
+            "30",
+            "udp",
+            "VK2DOT",
+            "via",
+            "G8BPQ-4",
+        ],
+        &["hello through the digi"],
+    );
     assert!(
         stderr.contains("connected to VK2DOT"),
         "the digipeated call to a node did not come up:\nstdout: {stdout}\nstderr: {stderr}\n{}",
@@ -1206,23 +1129,21 @@ fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
 
     // The caller names LinBPQ as the digipeater, and speaks first so
     // that a session is offered on the other side.
-    let (_, stdout, stderr) = bins().place_call(&[
-        "VK2DOT",
-        "--from",
-        "N7LEM",
-        "--protocol",
-        "ax25",
-        "--port",
-        "udp",
-        "--via",
-        "G8BPQ-4",
-        "--client",
-        &trio.caller,
-        "--send",
-        "hello through the digi",
-        "--seconds",
-        "30",
-    ]);
+    let (_, stdout, stderr) = bins().place_call(
+        &[
+            "--from",
+            "N7LEM",
+            "--server",
+            &trio.caller,
+            "--idle",
+            "30",
+            "udp",
+            "VK2DOT",
+            "via",
+            "G8BPQ-4",
+        ],
+        &["hello through the digi"],
+    );
     assert!(
         stderr.contains("connected to VK2DOT"),
         "the digipeated call did not come up:\nstdout: {stdout}\nstderr: {stderr}\n{}",

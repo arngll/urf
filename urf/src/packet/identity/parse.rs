@@ -105,6 +105,7 @@ static PACKETD: Section = Section {
 static FILE: Section = Section {
     keys: &[
         key("packetd", Type::Block(&PACKETD)),
+        key("operator", Type::Value),
         key("netrom", Type::Block(&NETROM_NODE)),
         key("rose", Type::Block(&ROSE)),
         key("flexnet", Type::Block(&FLEXNET)),
@@ -137,7 +138,8 @@ pub(super) fn file(text: &str) -> Result<File, FileError> {
         &reserve,
     );
     let packetd = kdl_children(&doc, "packetd").map(packetd).transpose()?;
-    Ok(File { packetd, identity })
+    let operator = kdl_station_id(&doc, "operator")?;
+    Ok(File { packetd, operator, identity })
 }
 
 fn packetd(doc: &KdlDocument) -> Result<Packetd, Refused> {

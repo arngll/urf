@@ -98,21 +98,10 @@ fn ax25_lines(peers: &str) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&a_client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
-    let (_, stdout, stderr) = bins.place_call(&[
-        "N7LEM",
-        "--from",
-        "VK2DOT",
-        "--protocol",
-        "ax25",
-        "--port",
-        "vhf",
-        "--client",
-        &b_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "120",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &["--from", "VK2DOT", "--server", &b_client_socket, "--idle", "120", "vhf", "N7LEM"],
+        &["hello from the caller"],
+    );
     assert!(
         stderr.contains("connected to N7LEM"),
         "the call was not placed:\nstderr: {stderr}\n{}",
@@ -201,19 +190,10 @@ fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_cha
         "B never learned NODEA",
     ));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
-    let (_, stdout, stderr) = bins.place_call(&[
-        "N7LEM",
-        "--from",
-        "VK2DOT-5",
-        "--protocol",
-        "netrom",
-        "--client",
-        &b_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "120",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &["--from", "VK2DOT-5", "--server", &b_client_socket, "--idle", "120", "N7LEM"],
+        &["hello from the caller"],
+    );
     assert!(
         stderr.contains("connected to N7LEM"),
         "the call was not placed:\nstderr: {stderr}\n{}",
@@ -285,19 +265,10 @@ fn an_inp3_call_two_hops_away_hears_its_data_once_and_in_order_over_jittery_dupl
         "C never learned NODEA over INP3",
     ));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
-    let (_, stdout, stderr) = bins.place_call(&[
-        "N7LEM",
-        "--from",
-        "VK3XX-5",
-        "--protocol",
-        "netrom",
-        "--client",
-        &c_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "120",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &["--from", "VK3XX-5", "--server", &c_client_socket, "--idle", "120", "N7LEM"],
+        &["hello from the caller"],
+    );
     assert!(
         stderr.contains("connected to N7LEM"),
         "the call was not placed:\nstderr: {stderr}\n{}",
@@ -338,23 +309,21 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
     let listener =
         runtime.block_on(listening(&a_client_socket, rose_listen("N7LEM-9", "2080000001")));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
-    let (_, stdout, stderr) = bins.place_call(&[
-        "2080000001",
-        "--from",
-        "VK2DOT-5",
-        "--protocol",
-        "rose",
-        "--to-call",
-        "N7LEM-9",
-        "--client",
-        &b_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "120",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &[
+            "--from",
+            "VK2DOT-5",
+            "--server",
+            &b_client_socket,
+            "--idle",
+            "120",
+            "2080000001",
+            "N7LEM-9",
+        ],
+        &["hello from the caller"],
+    );
     assert!(
-        stderr.contains("connected to 2080000001") && stderr.contains("over rose"),
+        stderr.contains("connected to N7LEM-9 at 2080000001") && stderr.contains("over ROSE"),
         "the call was not placed over ROSE:\nstderr: {stderr}\n{}",
         logs(&dir, &["ether", "a", "b"])
     );

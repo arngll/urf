@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: ISC
 
 //! ROSE between two packetd over the ether: each is the other's neighbor
-//! and route, A serves its X.121 address, and `call --protocol rose`
+//! and route, A serves its X.121 address, and `call`
 //! from B, calling N7LEM-9 there, restarts the link, places the call,
 //! and gets A's greeting.
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
+use std::io::Write;
 use std::process::Command;
 use std::time::Duration;
 
@@ -143,21 +144,19 @@ impl Three {
     /// `call` from A over ROSE to `dst`, calling VK3XX-9 there for
     /// N7LEM-5: its stdout and stderr once it is done.
     fn call_from_a(&self, dst: &str, seconds: &str) -> (String, String) {
-        let (_, stdout, stderr) = bins().place_call(&[
-            dst,
-            "--from",
-            "N7LEM-5",
-            "--protocol",
-            "rose",
-            "--to-call",
-            "VK3XX-9",
-            "--client",
-            &self.a_client_socket,
-            "--send",
-            "hello from the caller",
-            "--seconds",
-            seconds,
-        ]);
+        let (_, stdout, stderr) = bins().place_call(
+            &[
+                "--from",
+                "N7LEM-5",
+                "--server",
+                &self.a_client_socket,
+                "--idle",
+                seconds,
+                dst,
+                "VK3XX-9",
+            ],
+            &["hello from the caller"],
+        );
         (stdout, stderr)
     }
 }
@@ -222,23 +221,21 @@ fn a_rose_call_between_two_packetd_reaches_the_listener_and_answers() {
     ));
 
     // The call from B, over ROSE.
-    let (_, stdout, stderr) = bins.place_call(&[
-        "2080000001",
-        "--from",
-        "VK2DOT-5",
-        "--protocol",
-        "rose",
-        "--to-call",
-        "N7LEM-9",
-        "--client",
-        &b_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "10",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &[
+            "--from",
+            "VK2DOT-5",
+            "--server",
+            &b_client_socket,
+            "--idle",
+            "10",
+            "2080000001",
+            "N7LEM-9",
+        ],
+        &["hello from the caller"],
+    );
     assert!(
-        stderr.contains("connected to 2080000001") && stderr.contains("over rose"),
+        stderr.contains("connected to N7LEM-9 at 2080000001") && stderr.contains("over ROSE"),
         "the call was not placed over ROSE:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -330,23 +327,21 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     ));
 
     // The call from A, through B, over ROSE.
-    let (_, stdout, stderr) = bins.place_call(&[
-        "2080000003",
-        "--from",
-        "N7LEM-5",
-        "--protocol",
-        "rose",
-        "--to-call",
-        "VK3XX-9",
-        "--client",
-        &a_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "10",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &[
+            "--from",
+            "N7LEM-5",
+            "--server",
+            &a_client_socket,
+            "--idle",
+            "10",
+            "2080000003",
+            "VK3XX-9",
+        ],
+        &["hello from the caller"],
+    );
     assert!(
-        stderr.contains("connected to 2080000003") && stderr.contains("over rose"),
+        stderr.contains("connected to VK3XX-9 at 2080000003") && stderr.contains("over ROSE"),
         "the call was not placed over ROSE:\nstdout: {stdout}\nstderr: {stderr}\n{}",
         logs()
     );
@@ -447,24 +442,22 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     // The call from A, through B, kept up for as long as it lasts.
     let mut caller = Command::new(bins.call())
         .args([
-            "2080000003",
             "--from",
             "N7LEM-5",
-            "--protocol",
-            "rose",
-            "--to-call",
-            "VK3XX-9",
-            "--client",
+            "--server",
             &a_client_socket,
-            "--send",
-            "hello from the caller",
-            "--seconds",
+            "--idle",
             "60",
+            "2080000003",
+            "VK3XX-9",
         ])
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("run call");
+    let mut input = caller.stdin.take().unwrap();
+    input.write_all(b"hello from the caller\n").expect("write to call");
     wait_for_log("a.log", "ROSE: call up", "A's call never came up");
     wait_for_log("b.log", "ROSE: call switched", "B did not switch the call");
 
@@ -690,13 +683,11 @@ fn a_user_calls_through_a_switch(fields: &[&str]) {
         Some(station("W1AW")),
     ));
 
-    let mut args = vec!["N7LEM-9", "--from", "W1AW", "--protocol", "ax25", "--port", "vhf"];
-    for field in std::iter::once("VK2DOT").chain(fields.iter().copied()) {
-        args.extend(["--via", field]);
-    }
     let client_socket = user.client.url();
-    args.extend(["--client", &client_socket, "--send", "hello from the user", "--seconds", "15"]);
-    let (_, stdout, stderr) = bins.place_call(&args);
+    let mut args = vec!["--from", "W1AW", "--server", &client_socket, "--idle", "15"];
+    args.extend(["vhf", "N7LEM-9", "via", "VK2DOT"]);
+    args.extend(fields);
+    let (_, stdout, stderr) = bins.place_call(&args, &["hello from the user"]);
     let logs = || {
         format!(
             "A:\n{}\nB:\n{}\nuser:\n{}",
@@ -778,19 +769,10 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
     let listener = runtime.block_on(listening(&user.client.url(), ax25_listen("W1AW")));
     let server = runtime.spawn(greet_and_wait(listener, "hello from W1AW"));
 
-    let (_, stdout, stderr) = bins.place_call(&[
-        "2080000002",
-        "--from",
-        "N7LEM-5",
-        "--protocol",
-        "rose",
-        "--to-call",
-        "W1AW",
-        "--client",
-        &a.client.url(),
-        "--seconds",
-        "10",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &["--from", "N7LEM-5", "--server", &a.client.url(), "--idle", "10", "2080000002", "W1AW"],
+        &[],
+    );
     let logs = || {
         format!(
             "A:\n{}\nB:\n{}\nuser:\n{}",
@@ -857,11 +839,9 @@ fn a_switch_with_user_access_false_answers_no_user_and_puts_no_call_through_to_o
     };
 
     let user_client_socket = user.client.url();
-    let through_b = ["--via", "VK2DOT", "--via", "2080", "--via", "000001"];
-    let mut args = vec!["N7LEM-9", "--from", "W1AW-1", "--protocol", "ax25", "--port", "vhf"];
-    args.extend(through_b);
-    args.extend(["--client", &user_client_socket, "--seconds", "5"]);
-    let (connected, stdout, stderr) = bins.place_call(&args);
+    let from = ["--from", "W1AW-1", "--server", &user_client_socket, "--idle", "5"];
+    let through_b = ["vhf", "N7LEM-9", "via", "VK2DOT", "2080", "000001"];
+    let (connected, stdout, stderr) = bins.place_call(&[&from[..], &through_b].concat(), &[]);
     assert_eq!(
         (connected, stdout.as_str(), stderr.as_str()),
         (false, "", "call failed: timed out\n"),
@@ -870,9 +850,10 @@ fn a_switch_with_user_access_false_answers_no_user_and_puts_no_call_through_to_o
     );
 
     let a_client_socket = a.client.url();
-    let args = ["2080000002", "--from", "N7LEM-5", "--protocol", "rose", "--to-call", "W1AW"];
-    let (connected, stdout, stderr) =
-        bins.place_call(&[&args[..], &["--client", &a_client_socket, "--seconds", "5"]].concat());
+    let (connected, stdout, stderr) = bins.place_call(
+        &["--from", "N7LEM-5", "--server", &a_client_socket, "--idle", "5", "2080000002", "W1AW"],
+        &[],
+    );
     assert!(!connected && stdout.is_empty(), "stdout: {stdout}\nstderr: {stderr}\n{}", logs());
     assert!(
         stderr.contains("call failed: cleared, cause 5 diagnostic 120"),

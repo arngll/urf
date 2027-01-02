@@ -20,6 +20,7 @@ members = [
   "testkit/cargo",
   "aprsd",
   "aprsd/client",
+  "call",
   "chatd",
   "chatd/client",
   "config",
@@ -107,6 +108,7 @@ clap = { version = "4", features = ["derive"] }
 cobs = "0.5"
 crc = "3"
 crc32fast = "1"
+crossterm = { version = "0.29", features = ["event-stream"] }
 data-encoding = "2"
 encodify = "1"
 fastrand = "2"
@@ -153,6 +155,7 @@ smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-i
 prost = "0.14"
 prost-types = "0.14"
 rand = "0.10"
+ratatui = "0.30"
 rcgen = "0.14"
 retrocompressor = "1.0.1"
 rfmsgsfwd = { path = "rfmsgsfwd" }

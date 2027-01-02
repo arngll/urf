@@ -155,6 +155,7 @@ pub enum FileError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     pub packetd: Option<Packetd>,
+    pub operator: Option<Id>,
     pub identity: Identity,
 }
 

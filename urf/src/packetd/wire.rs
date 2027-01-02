@@ -12,14 +12,7 @@ use crate::station::wire::{NeighborStatus, Objects, ProtocolObjects, Routes};
 use crate::transport::{self, CircuitId};
 
 pub(super) fn offered(ports: Vec<Port>) -> BTreeMap<port::Num, transport::Port> {
-    ports
-        .into_iter()
-        .enumerate()
-        .filter_map(|(at, Port { name, .. })| {
-            let num = u16::try_from(at + 1).ok().and_then(port::Num::new)?;
-            Some((num, transport::Port { name, num }))
-        })
-        .collect()
+    transport::in_order(ports.into_iter().map(|port| port.name))
 }
 
 fn neighbor(status: &NeighborStatus) -> Option<routing::Neighbor> {

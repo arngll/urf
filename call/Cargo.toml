@@ -1,0 +1,32 @@
+[package]
+name = "urf-call"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The terminal program that places one call over AX.25, NET/ROM or ROSE and shows it on a split screen"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "call"
+path = "src/main.rs"
+
+[dependencies]
+bytes.workspace = true
+clap = { workspace = true, features = ["derive"] }
+crossterm.workspace = true
+futures-util.workspace = true
+jiff.workspace = true
+ratatui.workspace = true
+rustix.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["full"] }
+unicode-width.workspace = true
+urf = { workspace = true }
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+urf = { workspace = true, features = ["test-util"] }

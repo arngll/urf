@@ -182,10 +182,10 @@ impl Stations {
         self.client_sockets[nth].url()
     }
 
-    /// Run packetd's `call` with these arguments.  Returns whether it
+    /// Run `call` with these arguments.  Returns whether it
     /// succeeded, its stdout and its stderr.
-    fn call(&self, args: &[&str]) -> (bool, String, String) {
-        self.bin.place_call(args)
+    fn call(&self, args: &[&str], input: &[&str]) -> (bool, String, String) {
+        self.bin.place_call(args, input)
     }
 
     /// Call until the station answers with `expected` and the call was
@@ -195,13 +195,14 @@ impl Stations {
     fn call_until(
         &self,
         args: &[&str],
+        input: &[&str],
         expected: &str,
         over: &str,
         within: Duration,
     ) -> (String, String) {
         let deadline = Instant::now() + within;
         loop {
-            let (ok, stdout, stderr) = self.call(args);
+            let (ok, stdout, stderr) = self.call(args, input);
             if ok && stdout.contains(expected) && stderr.contains(over) {
                 return (stdout, stderr);
             }
@@ -251,18 +252,18 @@ fn a_call_through_a_live_packetd_reaches_the_node_prompt() {
     let stations = pair(bin, |s| s, |s| s);
     let (stdout, _) = stations.call_until(
         &[
-            "N7LEM",
             "--from",
             "VK2DOT",
-            "--client",
+            "--server",
             &stations.client_socket(1),
-            "--send",
-            "BOGUSCMD",
-            "--seconds",
+            "--idle",
             "3",
+            "vhf",
+            "N7LEM",
         ],
+        &["BOGUSCMD"],
         "N7LEM > ",
-        "over ax25",
+        "over AX.25",
         Duration::from_secs(30),
     );
     assert!(stdout.contains("Unknown command"), "the node did not refuse BOGUSCMD: {stdout:?}");
@@ -431,16 +432,18 @@ fn stationd_answers_again_once_packetd_restarts() {
     let reaches_the_node = |stations: &Stations| {
         stations.call_until(
             &[
-                "N7LEM",
                 "--from",
                 "VK2DOT",
-                "--client",
+                "--server",
                 &stations.client_socket(1),
-                "--seconds",
+                "--idle",
                 "3",
+                "vhf",
+                "N7LEM",
             ],
+            &[],
             "N7LEM > ",
-            "over ax25",
+            "over AX.25",
             Duration::from_secs(60),
         )
     };
@@ -466,37 +469,17 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
     stations.stationd(&a);
     stations.stationd_as("VK2DOT", &b, "", "");
     let (stdout, _) = stations.call_until(
-        &[
-            "N7LEM",
-            "--from",
-            "VK2DOT-5",
-            "--protocol",
-            "netrom",
-            "--client",
-            &stations.client_socket(1),
-            "--send",
-            "BOGUSCMD",
-            "--seconds",
-            "3",
-        ],
+        &["--from", "VK2DOT-5", "--server", &stations.client_socket(1), "--idle", "3", "N7LEM"],
+        &["BOGUSCMD"],
         "N7LEM > ",
-        "over netrom",
+        "over NET/ROM",
         Duration::from_secs(40),
     );
     assert!(stdout.contains("Unknown command"), "{stdout:?}");
 
     let (stdout, _) = stations.call_until(
-        &[
-            "LEMCHT",
-            "--from",
-            "VK2DOT-5",
-            "--protocol",
-            "netrom",
-            "--client",
-            &stations.client_socket(1),
-            "--seconds",
-            "3",
-        ],
+        &["--from", "VK2DOT-5", "--server", &stations.client_socket(1), "--idle", "3", "LEMCHT"],
+        &[],
         "welcome to N7LEM-2 chat",
         "connected to LEMCHT",
         Duration::from_secs(40),
@@ -676,21 +659,10 @@ fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
     stations.stationd_as("VK3XX", &c, "", "");
 
     let (stdout, _) = stations.call_until(
-        &[
-            "N7LEM",
-            "--from",
-            "VK3XX-5",
-            "--protocol",
-            "netrom",
-            "--client",
-            &stations.client_socket(2),
-            "--send",
-            "BOGUSCMD",
-            "--seconds",
-            "3",
-        ],
+        &["--from", "VK3XX-5", "--server", &stations.client_socket(2), "--idle", "3", "N7LEM"],
+        &["BOGUSCMD"],
         "N7LEM > ",
-        "over netrom",
+        "over NET/ROM",
         Duration::from_secs(60),
     );
     assert!(stdout.contains("Unknown command"), "{stdout:?}");
@@ -706,22 +678,18 @@ fn a_rose_call_reaches_the_node_prompt() {
     );
     let (stdout, _) = stations.call_until(
         &[
-            "2080000001",
-            "--to-call",
-            "N7LEM",
             "--from",
             "VK2DOT-5",
-            "--protocol",
-            "rose",
-            "--client",
+            "--server",
             &stations.client_socket(1),
-            "--send",
-            "BOGUSCMD",
-            "--seconds",
+            "--idle",
             "3",
+            "2080000001",
+            "N7LEM",
         ],
+        &["BOGUSCMD"],
         "N7LEM > ",
-        "over rose",
+        "over ROSE",
         Duration::from_secs(40),
     );
     assert!(stdout.contains("Unknown command"), "{stdout:?}");
@@ -737,20 +705,18 @@ fn a_rose_call_to_a_services_station_id_reaches_the_service() {
     );
     stations.call_until(
         &[
-            "2080000001",
-            "--to-call",
-            "N7LEM-2",
             "--from",
             "VK2DOT-5",
-            "--protocol",
-            "rose",
-            "--client",
+            "--server",
             &stations.client_socket(1),
-            "--seconds",
+            "--idle",
             "3",
+            "2080000001",
+            "N7LEM-2",
         ],
+        &[],
         "Welcome to chat!",
-        "over rose",
+        "over ROSE",
         Duration::from_secs(40),
     );
 }
@@ -792,18 +758,18 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
     stations.stationd(&a);
     let (stdout, _) = stations.call_until(
         &[
-            "N7LEM",
             "--from",
             "VK2DOT",
-            "--client",
+            "--server",
             &stations.client_socket(1),
-            "--send",
-            "BOGUSCMD",
-            "--seconds",
+            "--idle",
             "3",
+            "vhf",
+            "N7LEM",
         ],
+        &["BOGUSCMD"],
         "N7LEM > ",
-        "over ax25",
+        "over AX.25",
         Duration::from_secs(30),
     );
     assert!(stdout.contains("Unknown command"), "{stdout:?}");
@@ -857,16 +823,18 @@ fn stationd_alone_runs_a_station_that_a_caller_reaches_and_stops_all_of_it() {
     let reaches_the_node = |stations: &Stations| {
         stations.call_until(
             &[
-                "N7LEM",
                 "--from",
                 "VK2DOT",
-                "--client",
+                "--server",
                 &stations.client_socket(0),
-                "--seconds",
+                "--idle",
                 "3",
+                "vhf",
+                "N7LEM",
             ],
+            &[],
             "N7LEM > ",
-            "over ax25",
+            "over AX.25",
             Duration::from_secs(60),
         )
     };
@@ -1106,19 +1074,10 @@ fn a_station_with_its_helpers_apart_from_its_daemons_answers_telnet_and_the_air_
     let b_telnet = vk2dot_called_by_n7lem(&mut stations, &b);
 
     stations.call_until(
-        &[
-            "N7LEM",
-            "--from",
-            "K1ABC",
-            "--port",
-            "vhf",
-            "--client",
-            &stations.client_socket(1),
-            "--seconds",
-            "3",
-        ],
+        &["--from", "K1ABC", "--server", &stations.client_socket(1), "--idle", "3", "vhf", "N7LEM"],
+        &[],
         "N7LEM > ",
-        "over ax25",
+        "over AX.25",
         Duration::from_secs(30),
     );
     a_message_travels_by_abtp(&stations, a_telnet, b_telnet);

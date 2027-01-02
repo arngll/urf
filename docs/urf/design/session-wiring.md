@@ -172,7 +172,7 @@ and `loss_shown` gives `*** Text was lost (reassembly failed).`, each with
 its reason.
 
 Two kinds of person see it.  One has placed a call and reads what comes back:
-`call` prints the line, and the gateway of the node shows it to its user.
+`call` shows the line, and the gateway of the node shows it to its user.
 The other has called this station, and what they typed may be what is
 missing.  Whoever typed a line is the one who can type it again, so the
 terminal that `tty::attach` puts on the circuit sends them the line, as it

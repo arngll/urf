@@ -148,8 +148,10 @@ From the bottom:
      `packetd/protocol` holds the state machines, the NET/ROM routing
      table and INP3, FlexNet's link, its routes and its search for a
      destination, the packet switch's tables and its spanning tree, the
-     size of a stream's frames, and ARNGLL's link-layer codec.  `ipmodemd`, `call`,
-     `ether` and `packetctl` are built with it.
+     size of a stream's frames, and ARNGLL's link-layer codec.
+     `ipmodemd`, `ether` and `packetctl` are built with it.
+   - **`call`** is the terminal program with which a person at a shell
+     places a call.  It is a client of packetd and needs `urf` alone.
    - **`timberwolf`** is the modem, with its crates `timberwolf/modem`,
      `timberwolf/l2`, `timberwolf/audio` and `timberwolf/gpu`.
    - **`stationd`** coordinates the station.  It reads the station's

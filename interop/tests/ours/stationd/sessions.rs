@@ -175,17 +175,19 @@ fn a_telnet_caller_and_an_ax25_caller_each_reach_a_process_of_their_own() {
 
     let deadline = Instant::now() + WITHIN;
     let ax25_said = loop {
-        let (ok, stdout, stderr) = bins.place_call(&[
-            "N7LEM-5",
-            "--from",
-            "VK2DOT",
-            "--client",
-            &vk2dot.client.url(),
-            "--send",
-            "hello",
-            "--seconds",
-            "3",
-        ]);
+        let (ok, stdout, stderr) = bins.place_call(
+            &[
+                "--from",
+                "VK2DOT",
+                "--server",
+                &vk2dot.client.url(),
+                "--idle",
+                "3",
+                "vhf",
+                "N7LEM-5",
+            ],
+            &["hello"],
+        );
         if ok && stdout.contains("you said: hello") {
             break stdout;
         }
@@ -257,15 +259,10 @@ fn a_telnet_caller_and_an_ax25_caller_reach_the_node_at_once_in_two_ubbnode_proc
         let bins = Bins::from_env();
         let deadline = Instant::now() + WITHIN;
         loop {
-            let (ok, stdout, stderr) = bins.place_call(&[
-                "N7LEM",
-                "--from",
-                "VK2DOT",
-                "--client",
-                &client_socket,
-                "--seconds",
-                "8",
-            ]);
+            let (ok, stdout, stderr) = bins.place_call(
+                &["--from", "VK2DOT", "--server", &client_socket, "--idle", "8", "vhf", "N7LEM"],
+                &[],
+            );
             if ok && stdout.contains("N7LEM > ") {
                 return stdout;
             }

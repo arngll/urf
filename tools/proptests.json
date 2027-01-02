@@ -1,4 +1,14 @@
 {
+  "call/src/files.rs::Files": {
+    "not_a_codec": "read and write move blocks between YAPP and a file; they parse nothing"
+  },
+  "call/src/terminal.rs::Line": {
+    "not_a_codec": "write queues octets for the call; it lays out no bytes"
+  },
+  "call/src/text.rs::Decoder": {
+    "decode_only": "decode shows what a station sent; what is typed is sent as UTF-8 and never through it",
+    "never_panics": "urf-call::bin/call text::tests::properties::any_octets_are_shown_wherever_they_are_divided"
+  },
   "ipgated/src/arngll.rs::Ipv4Addr": {
     "decode_only": "read tells an IPv4 packet from ARP and hands the packet on as it came; ipgated/src/arp.rs writes the ARP",
     "never_panics": "ipgated::bin/ipgated arngll::tests::any_payload_is_a_packet_a_neighbors_message_or_unreadable"

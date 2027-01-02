@@ -43,19 +43,10 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
     let listener = runtime.block_on(listening(&a.client.url(), ax25_listen("N7LEM")));
     let server = runtime.spawn(say_and_hang_up(listener, "N7LEM over TCP"));
 
-    let (_, stdout, stderr) = bins.place_call(&[
-        "N7LEM",
-        "--from",
-        "VK2DOT",
-        "--protocol",
-        "ax25",
-        "--port",
-        "tcp",
-        "--client",
-        &b.client.url(),
-        "--seconds",
-        "30",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &["--from", "VK2DOT", "--server", &b.client.url(), "--idle", "30", "tcp", "N7LEM"],
+        &[],
+    );
     let logs = || {
         format!(
             "ipmodemd A:\n{}\naxudp B:\n{}\nA:\n{}\nB:\n{}",

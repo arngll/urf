@@ -309,6 +309,8 @@ interrupted, or for the time that `--timeout` gives.
 ## The file
 
 ```kdl
+operator "KZ2X-7"
+
 packetd {
     control unix "/run/packetd-control/control.sock"
     server unix "/run/packetd/client.sock"
@@ -358,6 +360,7 @@ port "vhf1" {
 
 | Statement | Means |
 |---|---|
+| `operator ADDRESS` | The address that `call` calls from when it is not given one (call.md).  packetctl itself does not use it, and the line may be left out. |
 | `packetd { control unix ... }` | packetd's control socket, the one that `control` names in packetd's own configuration. |
 | `packetd { server unix\|url ... }` | packetd's client socket, the one that `clients` names in packetd's own configuration.  Only `monitor`, `test`, `query`, `send` and `recv` use it, and the line may be left out. |
 | `netrom { id; alias }` | The NET/ROM node.  `id` is the address that its links, circuits and NODES broadcasts come from, and `alias` is the alias that NODES gives it; without `alias` it has none.  Without this block packetd runs no NET/ROM. |

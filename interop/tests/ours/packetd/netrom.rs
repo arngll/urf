@@ -5,7 +5,7 @@
 //! Two packetd share one `ether` channel, a modem with no radio in it.
 //! Each does NET/ROM.  The test serves N7LEM over NET/ROM on the
 //! first, as a session daemon would, and places a call from the
-//! second with packetd's `call --protocol netrom`: the second must learn
+//! second with `call`: the second must learn
 //! N7LEM from the first's NODES, the call must reach the listener on
 //! the first, and what the listener says must come back to the
 //! caller.  A plain AX.25 call on the circuit's link is refused, and
@@ -127,19 +127,10 @@ fn a_netrom_call_between_two_packetd_reaches_the_listener_and_answers() {
     ));
 
     // The call from B, over NET/ROM.
-    let (_, stdout, stderr) = bins().place_call(&[
-        "N7LEM",
-        "--from",
-        "VK2DOT-5",
-        "--protocol",
-        "netrom",
-        "--client",
-        b_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "10",
-    ]);
+    let (_, stdout, stderr) = bins().place_call(
+        &["--from", "VK2DOT-5", "--server", b_client_socket, "--idle", "10", "N7LEM"],
+        &["hello from the caller"],
+    );
     assert!(
         stderr.contains("connected to N7LEM"),
         "the call was not placed:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
@@ -162,17 +153,10 @@ fn a_netrom_call_between_two_packetd_reaches_the_listener_and_answers() {
     // A plain AX.25 call on the same link is refused: NET/ROM is on it,
     // LinBPQ drops text on such a link, and nothing on the link
     // would tell the far end a session had joined.
-    let (_, stdout, stderr) = bins().place_call(&[
-        "N7LEM",
-        "--from",
-        "VK2DOT",
-        "--client",
-        b_client_socket,
-        "--send",
-        "over ax25",
-        "--seconds",
-        "5",
-    ]);
+    let (_, stdout, stderr) = bins().place_call(
+        &["--from", "VK2DOT", "--server", b_client_socket, "--idle", "5", "vhf", "N7LEM"],
+        &["over ax25"],
+    );
     assert!(
         stderr.contains("call failed: already linked"),
         "the AX.25 call on the internode link was not refused:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
@@ -193,19 +177,10 @@ fn a_link_to_the_node_from_a_station_that_is_not_a_neighbor_is_greeted_before_it
     let listener = runtime.block_on(listening(&nodes.a_client_socket, ax25_listen("N7LEM")));
     let server = runtime.spawn(say_and_hang_up(listener, "hello from N7LEM"));
 
-    let (_, stdout, stderr) = bins().place_call(&[
-        "N7LEM",
-        "--from",
-        "KZ2X",
-        "--protocol",
-        "ax25",
-        "--port",
-        "vhf",
-        "--client",
-        &nodes.b_client_socket,
-        "--seconds",
-        "5",
-    ]);
+    let (_, stdout, stderr) = bins().place_call(
+        &["--from", "KZ2X", "--server", &nodes.b_client_socket, "--idle", "5", "vhf", "N7LEM"],
+        &[],
+    );
     assert!(
         stdout.contains("hello from N7LEM"),
         "the caller was not greeted before it spoke:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
@@ -283,19 +258,10 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     });
 
     // The call from C, which only VK2DOT can forward.
-    let (_, stdout, stderr) = bins.place_call(&[
-        "N7LEM",
-        "--from",
-        "VK3XX-5",
-        "--protocol",
-        "netrom",
-        "--client",
-        &c_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "10",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &["--from", "VK3XX-5", "--server", &c_client_socket, "--idle", "10", "N7LEM"],
+        &["hello from the caller"],
+    );
     assert!(
         stderr.contains("connected to N7LEM"),
         "the two-hop call was not placed:\nstdout: {stdout}\nstderr: {stderr}\n{}",

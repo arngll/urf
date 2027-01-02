@@ -35,21 +35,10 @@ fn a_call_goes_between_two_packetd_on_a_modem_at_a_socket_path() {
         None,
     ));
 
-    let (_, stdout, stderr) = bins.place_call(&[
-        "N7LEM",
-        "--from",
-        "VK2DOT",
-        "--protocol",
-        "ax25",
-        "--port",
-        "vhf",
-        "--client",
-        &b_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "10",
-    ]);
+    let (_, stdout, stderr) = bins.place_call(
+        &["--from", "VK2DOT", "--server", &b_client_socket, "--idle", "10", "vhf", "N7LEM"],
+        &["hello from the caller"],
+    );
     assert!(
         stdout.contains("hello over the socket"),
         "the greeting did not reach the caller:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nA:\n{}\nB:\n{}",

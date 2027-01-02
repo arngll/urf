@@ -1,21 +1,19 @@
 # call: a terminal program for packet calls
 
-*Approved by the owner on 2 January 2027, and not built yet.*
+*Approved by the owner on 2 January 2027, and built.*
 
 An operator at a keyboard needs a program that places a call and then lets the
 two ends type at each other.  On Linux that program is `call` from ax25-apps.
-packetd already comes with a program named `call`, but it is a tool for tests:
-it sends at most one line, prints what comes back, and gives up after ten
-seconds.  It reads nothing from the keyboard.
 
-This document describes a program for the operator.  It divides the screen in
+Ours has the same name and is a client of packetd.  It divides the screen in
 two, with the conversation above and the line being typed below, so that text
 arriving from the far end does not break into what the operator is writing.
 
 ## What it does
 
 ```
-call [--from ADDRESS] [--server ADDRESS] DESTINATION
+call [--from ADDRESS] [--server ADDRESS] [--config FILE]
+     [--plain] [--idle SECONDS] DESTINATION
 ```
 
 The destination is written as it is after `CONNECT` at our node:
@@ -28,15 +26,17 @@ The destination is written as it is after `CONNECT` at our node:
 | `call 3100617401` | A ROSE call to an X.121 address |
 | `call 3100617401 KZ2X-3` | The same, naming the station called |
 
-The code that reads these words is in `ubbnode` today.  The part that turns
-words into a destination moves to `urf`, and `ubbnode` and `call` both use it.
-An operator then learns one form, and a correction to it reaches both programs.
+The code that turns these words into a destination is
+`urf::transport::target`, and `ubbnode` and `call` both use it.  An operator
+learns one form, and a correction to it reaches both programs.
 
 `--from` is the address the call is placed from, and `--server` is packetd's
-client socket.  When they are not given, `call` reads `packetctl.kdl`, as
-`packetctl` does.  The file already names the socket.  It does not say which
-address an operator calls from, so it gains one line for that.  A call without
-an address from either place is refused; `call` does not guess one.
+client socket.  When they are not given, `call` reads
+`/etc/urf/packetctl.kdl`, as `packetctl` does, or the FILE of `--config`.  The
+file names the socket in the `server` line of its `packetd` block, and the
+address an operator calls from in its `operator` line (packetctl.md, "The
+file").  A call without an address from either place is refused; `call` does not
+guess one.
 
 ## The screen
 
@@ -67,7 +67,12 @@ The lower part is the line being typed.  It is edited there and nothing is sent
 until Enter, which sends the line with a carriage return, as packet stations
 expect.  Up and Down recall earlier lines.  The operator may go on typing while
 earlier lines wait for the window to open, and the status line then says how
-many are waiting.
+many are waiting.  Lines typed while the station is still being called wait in
+the same way, and are sent when it answers.  If it does not, or if the call ends
+first, `call` lists them as not sent.
+
+When the screen is too narrow for the whole status line, the counts of octets
+are left out first, then the frames sent again, then the lines that wait.
 
 A reset, or data that was lost on the way, is reported in the conversation at
 the place where it happened.  When the call ends, the reason is shown, and the
@@ -101,7 +106,11 @@ ax25-apps' `call` has for the same things, so an operator's habits carry over:
 
 Control-C clears the line, and ends the call if the line is empty.
 
-The file of `~o` holds the octets received, unchanged, and the lines sent.
+The file of `~o` holds the octets received, unchanged, and the lines sent.  The
+octets of a YAPP transfer are not in it.  `~o` does not write over a file that
+exists.
+
+`~.` also leaves while the station is being called and after the call has ended.
 
 There is no command that runs a program, and nothing the far end sends is taken
 as a command.  ax25-apps' `call` starts a file transfer when it sees certain text
@@ -160,7 +169,9 @@ When standard input or standard output is not a terminal, or `--plain` is given,
 there is no screen.  Lines read from standard input are sent, and what arrives is
 written to standard output unchanged.  At the end of the input `call` waits for
 the far end to end the call.  `--idle SECONDS` ends it when nothing has passed in
-either direction for that long.
+either direction for that long, and is refused when there is a screen.  Commands
+that begin with `~` belong to the screen, so a line that begins with `~` is sent
+as it is.
 
 ```
 printf 'lm\nb\n' | call --from KZ2X vhf N7LEM-3 >messages
@@ -169,33 +180,28 @@ printf 'lm\nb\n' | call --from KZ2X vhf N7LEM-3 >messages
 The program exits with 0 when the call was connected and ended normally, 1 when
 it was not connected or was lost, and 2 when the arguments were wrong.
 
-This replaces `--send` and `--seconds` of the present program.  The tests that
-use them write to standard input in their place.
+The tests in `interop` that call one station from another use this form.
 
-## What becomes of the present `call`
-
-It has two jobs.  Placing a call goes to the new program, which takes the name.
-Sending and printing datagrams, `--msg` and `--recv`, has nothing to do with a
-call, and goes to `packetctl`, beside `monitor`, `test` and `query`, which
-already use the same socket.  `packetctl send` sends one AX.25 UI frame or ARNGLL
-message, and `packetctl recv` prints those that arrive.  `packetd/src/bin/call.rs`
-is then deleted.
+Sending and printing datagrams has nothing to do with a call, and is done by
+`packetctl send` and `packetctl recv` (packetctl.md).
 
 ## Where the code goes
 
 `call` is a crate of its own, `urf-call`, at the top of the workspace.  It is a
-client of the packet interface and uses `urf` and `config`.  Left in `packetd`, it
-would give the packet daemon's crate a dependency on a terminal library.
+client of the packet interface and uses `urf`, which also reads `packetctl.kdl`.
+In `packetd` it would give the packet daemon's crate a dependency on a terminal
+library.
 
 The screen is drawn with `ratatui`, over `crossterm`.  Both build on Linux
 and the BSDs.
 
-The program is divided between what happens and what is done about it.  A `Conversation` holds the lines, the line being typed, the history, the state
-of the call and the transfer in progress, if there is one.  It takes one event
-at a time, a key, octets from the far end, a block read from a file, a change
-of the call, or a new count, and returns what is to be done: send these
-octets, end the call, open this file, write this block, leave.  It does no I/O and reads no clock.
-One task owns it, waits for the keyboard, the circuit and a timer that asks for
+The program is divided between what happens and what is done about it.  A
+`Conversation` holds the lines, the line being typed, the history, the state of
+the call and the transfer in progress, if there is one.  It takes one event at a
+time, a key, octets from the far end, a block read from a file, a change of the
+call, or a new count, and returns what is to be done: send these octets, end the
+call, open this file, write this block, leave.  It does no I/O and reads no
+clock.  One task owns it, waits for the keyboard, the circuit and a timer that asks for
 the counts each second, and carries out what it returns.  Another task sends the
 lines, so that a closed window does not stop the keyboard.
 

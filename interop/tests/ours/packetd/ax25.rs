@@ -66,23 +66,12 @@ fn an_ax25_call_between_two_packetd_reaches_the_listener_and_answers() {
     ));
 
     // The call from B, over AX.25 on port 1.
-    let (_, stdout, stderr) = bins().place_call(&[
-        "N7LEM",
-        "--from",
-        "VK2DOT",
-        "--protocol",
-        "ax25",
-        "--port",
-        "vhf",
-        "--client",
-        b_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "10",
-    ]);
+    let (_, stdout, stderr) = bins().place_call(
+        &["--from", "VK2DOT", "--server", b_client_socket, "--idle", "10", "vhf", "N7LEM"],
+        &["hello from the caller"],
+    );
     assert!(
-        stderr.contains("connected to N7LEM") && stderr.contains("over ax25"),
+        stderr.contains("connected to N7LEM") && stderr.contains("over AX.25"),
         "the call was not placed over AX.25:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -123,23 +112,12 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
         None,
     ));
 
-    let (_, stdout, stderr) = bins().place_call(&[
-        "N7LEM-4",
-        "--from",
-        "VK2DOT",
-        "--protocol",
-        "ax25",
-        "--port",
-        "vhf",
-        "--client",
-        b_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "10",
-    ]);
+    let (_, stdout, stderr) = bins().place_call(
+        &["--from", "VK2DOT", "--server", b_client_socket, "--idle", "10", "vhf", "N7LEM-4"],
+        &["hello from the caller"],
+    );
     assert!(
-        stderr.contains("connected to N7LEM-4") && stderr.contains("over ax25"),
+        stderr.contains("connected to N7LEM-4") && stderr.contains("over AX.25"),
         "the call to the service callsign was not answered:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -179,21 +157,10 @@ fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered
         (heard, String::from_utf8_lossy(&said).into_owned())
     });
 
-    let (_, stdout, stderr) = bins().place_call(&[
-        "N7LEM",
-        "--from",
-        "KZ2X",
-        "--protocol",
-        "ax25",
-        "--port",
-        "vhf",
-        "--client",
-        b_client_socket,
-        "--send",
-        "hello from the caller",
-        "--seconds",
-        "10",
-    ]);
+    let (_, stdout, stderr) = bins().place_call(
+        &["--from", "KZ2X", "--server", b_client_socket, "--idle", "10", "vhf", "N7LEM"],
+        &["hello from the caller"],
+    );
     assert!(
         stdout.contains("hello from N7LEM"),
         "the answer to the operator did not reach the caller:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",

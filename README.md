@@ -91,7 +91,7 @@ compares packetd with other implementations.
 | System | State |
 | --- | --- |
 | Linux | Everything.  This is where urf is developed and where KZ2X runs. |
-| FreeBSD 15.2, OpenBSD 8.0, NetBSD 11.1, DragonFly BSD 6.4, illumos (OmniOS r151060) | `packetd`, `packetctl`, `ipmodemd`, `call`, `ether`, `ipgated`, `aprsd` and `kissemud` run. |
+| FreeBSD 15.2, OpenBSD 8.0, NetBSD 11.1, DragonFly BSD 6.4, illumos (OmniOS r151060) | `packetd`, `packetctl`, `ipmodemd`, `ether`, `ipgated`, `aprsd` and `kissemud` run.  `call` has not been tried there. |
 | macOS | Not tried yet.  `ipgated` has code for it that has never run. |
 
 On the BSDs and illumos there is no node, BBS or chat yet.  `stationd` and
@@ -128,7 +128,7 @@ A station runs the programs of these packages:
 
 ```sh
 cargo build --release \
-    -p stationd -p ubbnode -p packetd -p timberwolf \
+    -p stationd -p ubbnode -p packetd -p urf-call -p timberwolf \
     -p userd -p messagesd -p chatd -p webd \
     -p urf-telnet -p urf-ssh -p urf-sftp -p urf-rf-term \
     -p urf-finger -p urf-smtp -p urf-pop3 -p urf-imap -p urf-nntp \
@@ -136,8 +136,8 @@ cargo build --release \
 ```
 
 A package named `urf-foo` builds the program `foo`, except that
-`urf-rf-term` builds `term`.  `packetd` builds `ipmodemd`, `call`,
-`packetctl` and `ether` as well as itself.  `aprsd`, `ipgated`,
+`urf-rf-term` builds `term`.  `packetd` builds `ipmodemd`, `packetctl`
+and `ether` as well as itself.  `aprsd`, `ipgated`,
 `kissemud` and `lsockemud` are built the same way by a station that
 wants them.
 
@@ -406,9 +406,10 @@ The workspace's crates, from the bottom:
   `timberwolf/audio`, `timberwolf/gpu`) and `timberwolf/testutil`.
 * `packetd`: the packet protocol stack, over its sans-IO protocol
   crate `packetd/protocol`.  Its binaries are `packetd`, `packetctl`,
-  `ipmodemd`, `call` (places a call through packetd) and `ether` (a
-  modem with no radio, for tests).  `testkit` is what the
-  live tests share.
+  `ipmodemd` and `ether` (a modem with no radio, for tests).
+  `testkit` is what the live tests share.
+* `call`: the terminal program that places a call through packetd, with
+  the conversation above and the line being typed below.
 * `interop`: the tests that start other programs, with a test binary for
   each peer.  `tools/interop.sh` runs them.
 * `stationd`: the station daemon: it listens on packetd and on TCP,

@@ -136,21 +136,11 @@ async fn a_telnet_caller_talks_to_the_operator_who_logged_in_over_ssh() {
 }
 
 fn ax25(bins: &Bins, from: &str, client_socket: &str, seconds: &str, send: Option<&str>) -> String {
-    let mut args = vec![
-        "N7LEM-4",
-        "--from",
-        from,
-        "--port",
-        "vhf",
-        "--client",
-        client_socket,
-        "--seconds",
-        seconds,
-    ];
-    args.extend(send.iter().flat_map(|line| ["--send", line]));
+    let args = ["--from", from, "--server", client_socket, "--idle", seconds, "vhf", "N7LEM-4"];
+    let input: Vec<&str> = send.into_iter().collect();
     let deadline = Instant::now() + WITHIN;
     loop {
-        let (ok, stdout, stderr) = bins.place_call(&args);
+        let (ok, stdout, stderr) = bins.place_call(&args, &input);
         if ok && !stdout.is_empty() {
             return stdout.replace('\r', "\n");
         }
