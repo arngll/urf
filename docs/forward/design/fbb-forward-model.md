@@ -1,6 +1,6 @@
 # FBB forwarding model
 
-[`docs/ubbnode/formal/fbb_forward.tla`](/docs/ubbnode/formal/fbb_forward.tla)
+[`docs/forward/formal/fbb_forward.tla`](/docs/forward/formal/fbb_forward.tla)
 is a TLA+ model that specifies the FBB forwarding exchange between two
 BBSes: the SID exchange, proposal batches, the `FS` answers, the bodies,
 the turns, `FF` and `FQ`, which side hangs up, and what happens when the

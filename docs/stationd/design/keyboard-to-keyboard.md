@@ -228,7 +228,7 @@ is blocked reading a line.  In JNOS this does not arise, because the
 console session and the ttylink session are separate.  The TTY does
 allow for it: `TtyWriter` is cloneable while `TtyReader` is uniquely
 owned, so output can reach a session while a read is pending
-([tty](tty.md)).  The offer could be written without disturbing the
+([tty](../../urf/design/tty.md)).  The offer could be written without disturbing the
 read, and the answer would be the next line typed.
 
 ## Line discipline
@@ -239,7 +239,7 @@ seconds, sending each character as it is typed would cost too much, and
 nothing in the path is built for it.
 
 On radio, the caller's own terminal echoes what they type.  On telnet
-and SSH, the TTY does ([tty](tty.md)).  Talk adds nothing to this.
+and SSH, the TTY does ([tty](../../urf/design/tty.md)).  Talk adds nothing to this.
 Lines from the far end interleave with the local operator's typing.
 
 NOS's split screen does not belong here, because it is a property of the

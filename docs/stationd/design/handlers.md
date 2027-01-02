@@ -142,7 +142,7 @@ that client leaves, `relay` waits until packetd has taken the last of the
 data and the disconnect before it exits, because its attachment ends with
 it.  It waits for a minute at most, so a called station that takes nothing
 does not hold it
-([session-wiring](session-wiring.md), "Joining a circuit to a connection").
+([session-wiring](../../urf/design/session-wiring.md), "Joining a circuit to a connection").
 A station without packetd still has the relay, and a gateway login is
 told that no packetd is attached.
 
@@ -437,7 +437,7 @@ The other programs that take something long from a client are `smtp` and
 message that `messagesd` takes.  When the message passes that size, what was
 read of it is dropped, and so is the rest as it arrives.  After the final
 `.`, `smtp` answers `552`
-([email-address](email-address.md), "The SMTP server") and `nntp` answers
+([email-address](../../mail/design/email-address.md), "The SMTP server") and `nntp` answers
 `441`, and the connection goes on.
 
 ### FTP's passive ports

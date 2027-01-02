@@ -2,7 +2,7 @@
 
 //! The configuration schema, and the audit that checks a file against it.
 //!
-//! Design: [config-schema](/docs/stationd/design/config-schema.md)
+//! Design: [config-schema](/docs/config/design/config-schema.md)
 //!
 //! Every section of the configuration file declares the keys it
 //! accepts and what each one takes — a value, a block, repeated

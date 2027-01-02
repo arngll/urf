@@ -322,7 +322,7 @@ rest:
 ## State Machine
 
 `urf_forward::session` models the FBB forwarding protocol as typestate
-phases.  [fbb-forward-model.md](../../ubbnode/design/fbb-forward-model.md) specifies the
+phases.  [fbb-forward-model.md](../../forward/design/fbb-forward-model.md) specifies the
 exchange between two BBSes in TLA+.
 
 ### Phases
@@ -897,7 +897,7 @@ session's `Ledger`, places the call, runs the FBB session or the ABTP
 one (`rfmsgsfwd/src/abtp.rs`), passes the result to `finish`, and closes
 the `Ledger`.  The protocol is `urf_forward::abtp::Outbound` over
 `urf_forward::abtp::AbtpSession`.  See
-[abtp-wiring.md](../../ubbnode/design/abtp-wiring.md).
+[abtp-wiring.md](../../forward/design/abtp-wiring.md).
 
 ## DIDADIT
 

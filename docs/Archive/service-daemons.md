@@ -52,7 +52,7 @@ path with each hop's repeated mark, the protocol, what the control
 field says, the PID, the length, the text, and the time.  The status
 beacon (callsign, uptime, version) goes with it.  Its configuration is
 a `mqtt` stanza in ukza's file; usrv's `services.mqtt` goes.  usrv's
-monitor rendering (`core/monitor.rs`, [monitor](/docs/stationd/design/monitor.md))
+monitor rendering (`core/monitor.rs`, [monitor](/docs/urf/design/monitor.md))
 stays for the terminal `MONITOR` command.
 
 ## utncemud

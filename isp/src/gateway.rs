@@ -5,7 +5,7 @@
 //! Drives the POP3/SMTP state machines over real TCP connections, bridging
 //! between internet email and the BBS message store.
 //!
-//! Design: [email-address](/docs/stationd/design/email-address.md)
+//! Design: [email-address](/docs/mail/design/email-address.md)
 
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;

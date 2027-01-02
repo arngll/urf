@@ -2,7 +2,7 @@
 
 //! Transport adapter: the interface between transport and session.
 //!
-//! Design: [session-wiring](/docs/stationd/design/session-wiring.md)
+//! Design: [session-wiring](/docs/urf/design/session-wiring.md)
 //!
 //! A [`Circuit`] is created by the transport (an in-memory pair, or
 //! packetd's gRPC stream).  The session owns it and calls `send`/`recv`

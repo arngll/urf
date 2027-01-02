@@ -1203,7 +1203,7 @@ fn userd_is_given_where_its_files_are_and_what_a_password_costs_to_hash() {
 
 // ── Strict parsing regressions ───────────────────────────────
 //
-// Design: [config-schema](/docs/stationd/design/config-schema.md).  Each
+// Design: [config-schema](/docs/config/design/config-schema.md).  Each
 // config below has a key that the parser reads only on some paths, or
 // looks for in more than one place.  The schema must accept every one,
 // and the parser must read what the schema accepts.  These tests go

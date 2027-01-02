@@ -3,7 +3,8 @@
 **Status: approved by the owner on 24 December 2026, and built.**  What it
 settles is now described in `control-socket.md` ("The station's
 addresses"), `docs/stationd/config.md`, `docs/packetd/packetctl.md` and
-`docs/lsockemud/design/linux-sockets.md`, so this file can go.
+`docs/lsockemud/design/linux-sockets.md`.  This file is the record of the
+decision.
 
 ## The problem
 

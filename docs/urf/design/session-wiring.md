@@ -19,7 +19,7 @@ SSH connection are each a transport, and each presents the same
 transport it uses.  The links and circuits themselves, with their
 windows, timers and digipeating, are in packetd behind `packet.v1`
 ([packet-api.md](../../packetd/design/packet-api.md)), and telnet and
-SSH are in the programs `telnet` and `ssh` ([handlers.md](handlers.md)).
+SSH are in the programs `telnet` and `ssh` ([handlers.md](../../stationd/design/handlers.md)).
 Nothing described here sees a frame.
 
 ### circuit::Circuit
@@ -376,11 +376,11 @@ none.  Answering the call makes the circuit, and `Ringing::answer`
 returns it with its number.  The router resolves the called address
 against the station's `Destinations` and decides who serves the call.  If
 ubbnode or another program does, the router hands over the ringing call,
-and that program answers ([session-manager.md](session-manager.md)
+and that program answers ([session-manager.md](../../stationd/design/session-manager.md)
 4.1.2).  Otherwise it answers the call and serves the circuit in stationd,
 which is what happens to a call for TTY-Link.  A caller who is turned
 away is answered, sent a line saying why, and disconnected
-([session-manager.md](session-manager.md) 4.1.2).  If the router cannot
+([session-manager.md](../../stationd/design/session-manager.md) 4.1.2).  If the router cannot
 name a caller, it rejects the call.  ubbnode places its calls with a
 packetd client of its own (session-manager.md 4.5).
 
@@ -481,7 +481,7 @@ This is what urf does with the circuits that packetd gives it.
   advertises the service's aliases as reaching it, each with its
   configured quality.  A service that advertises an alias without
   answering on a callsign is a configuration error
-  ([services-config.md](services-config.md)).
+  ([services-config.md](../../config/design/services-config.md)).
 * **packetd names the ports, and urf numbers them.**  urf numbers the
   ports in the order in which `Ports` reports them, which is the order
   in packetd's configuration, and shows those numbers to operators as a

@@ -516,7 +516,7 @@ same as BPQ32's:
 - If the password contains `$` it is parsed as `password$port$call`, and
   the relay connects out to that call through packetd and copies bytes
   in both directions with `urf::circuit::relay`
-  ([session-wiring](../../stationd/design/session-wiring.md), "Joining a
+  ([session-wiring](../../urf/design/session-wiring.md), "Joining a
   circuit to a connection").
 
 ## Cooked and raw mode
@@ -529,7 +529,7 @@ the mode complete lines.  The modes do not implement any of it
 themselves.
 
 A command of more than 4096 bytes is not taken
-([tty](../../stationd/design/tty.md), "A Line That Is Too Long").  The
+([tty](../../urf/design/tty.md), "A Line That Is Too Long").  The
 mode tells the user so in one line and goes on as it was, and a call stays
 up.  The subject of a message has the same limit.  A line of a message's
 body does not, because the text of a message is not a command.  Only the
@@ -546,7 +546,7 @@ A called station may be a Unix system with a command running that the user
 wants to stop, and Ctrl-C is of no use there if it waits for the end of a
 line.  The gateway therefore reads with `read_line_or_key`, with which
 Ctrl-C, Ctrl-D, Ctrl-Z and Ctrl-\ end the read at once
-([tty](../../stationd/design/tty.md), "Keys That End a Read").  It sends what
+([tty](../../urf/design/tty.md), "Keys That End a Read").  It sends what
 was typed on the line before the key, and then the key, and adds no CR.  This
 is not a line, so `/B` followed by Ctrl-C goes to the far station and does
 not hang up.  A user who ends a message to a BBS with Ctrl-Z and Enter sends

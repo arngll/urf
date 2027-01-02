@@ -730,9 +730,12 @@ program that has the code it governs.  Today:
 | `docs/messagesd/design` (6) | **messagesd:** `messages.md`, `mail-routing.md`, `mail-filters.md`, `r-lines.md`, `sequences.md`, `forward-session.md` |
 | `docs/userd/design` (3) | **userd:** `users.md`, `sessions.md`, `white-pages.md` |
 | `docs/webd/design` (2) | **webd:** `webd.md`, `http-terminal.md` |
-| `docs/ubbnode/design` (7) | **ubbnode:** `bbs-mvc.md`, `command-definitions.md`, `composable-commands.md`, `rf-calls.md`, `session-modes.md`.  **`urf-forward` and the programs that use it:** `fbb-forward-model.md`, `abtp-wiring.md` |
-| `docs/ubbnode/formal` (14) | **`urf-forward` and messagesd:** the `fbb_forward` models |
-| `docs/stationd/design` (12) | **`urf` and `urf-term`:** `tty.md`, `monitor.md`, `email-address.md`.  **`urf-config`:** `config-schema.md`, `config-isomorphism.md`, `services-config.md`.  **stationd:** `session-manager.md`, `session-wiring.md`, `handlers.md`, `supervision.md`, `keyboard-to-keyboard.md`, `scope.md` |
+| `docs/ubbnode/design` (6) | **ubbnode:** `bbs-mvc.md`, `command-definitions.md`, `composable-commands.md`, `connect-commands.md`, `rf-calls.md`, `session-modes.md` |
+| `docs/forward/design` (2), `docs/forward/formal` (14) | **`urf-forward` and the programs that use it:** `fbb-forward-model.md`, `abtp-wiring.md` and the `fbb_forward` models |
+| `docs/stationd/design` (6) | **stationd:** `session-manager.md`, `handlers.md`, `supervision.md`, `install-layout.md`, `keyboard-to-keyboard.md`, `scope.md` |
+| `docs/urf/design` (3) | **`urf` and `urf-term`:** `tty.md`, `monitor.md`, `session-wiring.md` |
+| `docs/config/design` (3) | **`urf-config`:** `config-schema.md`, `config-isomorphism.md`, `services-config.md` |
+| `docs/mail/design` (1) | **`urf-mail`:** `email-address.md` |
 | `docs/timberwolf/design` (15) | Four of them describe scripts in `tools/` as they apply to the modem (`metrics-check.md`, `decode-check.md`, `coverage-check.md`, `fuzz-check.md`) |
 | `docs/design` (8) | `layering.md`, `code-organization.md`, `bbs-controller.md`, `message-areas.md`, `tools.md`, `quality-gates.md`, `quality-sweeps.md`, `linux-ax25-errata.md` |
 | `docs/lsockemud/design` (2) | lsockemud and librax25 together |
@@ -749,7 +752,9 @@ names), `session-daemon.md` (which says of itself that it is a record),
 and `onair-audit.md`.  `maker-decomposition.md`, from
 `docs/ubbnode/design`, is a finished plan, and `docs/timberwolf/design`
 had two more (`audio-crate.md`, a design that was not built, and
-`dcd-streaming-plan.md`).  All ten are now in `docs/Archive/`.
+`dcd-streaming-plan.md`).  All ten are now in `docs/Archive/`, with
+`reserved-addresses.md`, the record of how the station came to hold
+addresses for other programs.
 
 ### Things that disagree with the tree
 

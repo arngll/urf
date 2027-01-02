@@ -2,7 +2,7 @@
 
 //! Service types for the station configuration.
 //!
-//! Design: [services-config](/docs/stationd/design/services-config.md)
+//! Design: [services-config](/docs/config/design/services-config.md)
 //!
 //! Every service declares where it is reachable.  Internet services
 //! (telnet, ssh, http, etc.) hold [`TcpBinding`] entries directly.

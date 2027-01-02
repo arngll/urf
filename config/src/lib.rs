@@ -7,7 +7,7 @@
 //!
 //! The [`services`] submodule contains the address and service types.
 //!
-//! Design: [services-config](/docs/stationd/design/services-config.md)
+//! Design: [services-config](/docs/config/design/services-config.md)
 
 pub mod destinations;
 mod kdl_parse;

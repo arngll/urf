@@ -614,7 +614,7 @@ they are in the same session, with a password, an SSH key, a one-time
 password or SRP.  A caller over the air may send to one without proving
 anything, for the reason given above for transmission.  Mail at the BBS
 name that the gateway carries (`isp.remote_email`) goes to the Internet too
-([email-address](../../stationd/design/email-address.md)), so the same rule
+([email-address](../../mail/design/email-address.md)), so the same rule
 holds for it.  Anybody may send to a station or to a bulletin category at any
 other BBS.
 

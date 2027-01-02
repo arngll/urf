@@ -42,7 +42,7 @@ as in any other session.  stationd has no part in it after it has passed
 the connection to `webd`.
 
 Between the WebSocket and the program is `urf-term`, the line
-discipline ([tty](../../stationd/design/tty.md)).  It starts in cooked
+discipline ([tty](../../urf/design/tty.md)).  It starts in cooked
 mode and echoes characters as they are typed, and it ends a line with
 LF, which is what the page shows as a new line.
 
@@ -56,7 +56,7 @@ second half of a CR LF pair, which the client did not send, and an empty
 line would be lost.  The LF is therefore passed on as CR, as is each LF
 that comes straight after it, whether in the same message or in the next.
 `telnet` has the same rule for an LF after a pair
-([tty](../../stationd/design/tty.md), "Telnet Considerations").  A binary
+([tty](../../urf/design/tty.md), "Telnet Considerations").  A binary
 message is passed on as it is, with nothing added, so it can carry a key that
 is not part of a line.  The page sends Ctrl-C in this way.  Output goes to
 the browser as binary messages, which have the octets that the session wrote,
@@ -65,7 +65,7 @@ because what a session shows may be mail in any character set
 message is written to the connection before the next output is taken from the
 session's circuit, so when the program's flush succeeds, its text has been
 written to the browser's connection
-([session-wiring](../../stationd/design/session-wiring.md),
+([session-wiring](../../urf/design/session-wiring.md),
 "Flushing a circuit").  The two directions are carried separately, so output
 still reaches a browser whose input the program is not reading.
 
@@ -77,7 +77,7 @@ frame, and the page says that it is disconnected.
 A browser may go while the program is not reading and the circuit is full of
 what was typed.  `webd` watches the connection for this, and the program has a
 minute to take what is left
-([session-wiring](../../stationd/design/session-wiring.md), "Joining a circuit
+([session-wiring](../../urf/design/session-wiring.md), "Joining a circuit
 to a connection").  Over HTTP/2 the browser can close the WebSocket and keep
 the connection for its other requests, and the watch then sees nothing.  The
 end of the WebSocket waits behind the text that `webd` has not read, but

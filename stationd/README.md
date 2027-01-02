@@ -59,28 +59,29 @@ before changing what they govern.
 * `docs/stationd/design/session-manager.md`: stationd as the session
   manager, ubbnode as the per-session program, and the station socket
   between them.
-* `docs/stationd/design/session-wiring.md` and
+* `docs/urf/design/session-wiring.md` and
   `docs/packetd/design/packet-api.md`: how a circuit reaches a session,
   and how a session reaches packetd.
-* `docs/ubbnode/design/session-modes.md`, `docs/stationd/design/tty.md`,
+* `docs/ubbnode/design/session-modes.md`, `docs/urf/design/tty.md`,
   `docs/ubbnode/design/command-definitions.md` and
   `composable-commands.md`: what a session is, its terminal, and
   its command language.
-* `docs/ubbnode/design/bbs-mvc.md` and `abtp-wiring.md`: the BBS, and
-  the forwarding of its mail by ABTP.
+* `docs/ubbnode/design/bbs-mvc.md` and
+  `docs/forward/design/abtp-wiring.md`: the BBS, and the forwarding of
+  its mail by ABTP.
 * `docs/messagesd/design/messages.md`, `mail-routing.md`,
   `mail-filters.md`, `r-lines.md` and `forward-session.md`: the
   messages, the rules about them, and the forwarding sessions that carry
   them.
 * `docs/userd/design/users.md` and `white-pages.md`: identities, roles
   and the ways to log in, and the White Pages.
-* `docs/stationd/design/services-config.md`, `config-schema.md` and
+* `docs/config/design/services-config.md`, `config-schema.md` and
   `config-isomorphism.md`: the configuration model.
 * `docs/stationd/design/keyboard-to-keyboard.md`: ttylink.
 * `docs/Archive/service-daemons.md`: why APRS and the TNC
   emulator are daemons of their own, and why MQTT monitoring is in
   packetd.
-* `docs/stationd/design/monitor.md`, `docs/chatd/design/convers.md`
+* `docs/urf/design/monitor.md`, `docs/chatd/design/convers.md`
   and `chat-link-tasks.md`: the monitor, CONVERS and chat.
 * `docs/webd/design/webd.md` and `http-terminal.md`: the web server,
   which stationd starts and passes connections to, and the web terminal.

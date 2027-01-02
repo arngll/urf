@@ -7,7 +7,7 @@
 //! packetd, which owns the routing tables and the live circuits.  The node
 //! only reads those, so the sysop has no ROUTES SET, LOCK or CLEAR here.
 //!
-//! Design: [session-wiring](/docs/stationd/design/session-wiring.md),
+//! Design: [session-wiring](/docs/urf/design/session-wiring.md),
 //! [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use crate::definitions::Binding;

@@ -111,7 +111,7 @@ is held as looping, with a notice to the sysop saying so, as LinBPQ does
 (`BBSUtilities.c` 6255-6356).  A single R: line naming this BBS is not
 treated as a loop.  A message that this BBS forwarded and is then offered
 back is refused by its BID before it is received (see
-[fbb-forward-model](../../ubbnode/design/fbb-forward-model.md)).
+[fbb-forward-model](../../forward/design/fbb-forward-model.md)).
 
 ## Dates
 

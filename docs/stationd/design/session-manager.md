@@ -323,7 +323,7 @@ lasts exactly as long as the session.  Its operations take `urf-term`'s
 | `SetMode(Cooked \| Raw)` | `ICANON` on or off | cooked: line editing, echo as set, output line-ending conversion; raw: bytes pass both ways untouched, with no echo |
 | `SetEcho(None \| Character \| Line)` | `ECHO` | `None` while a password is typed |
 | `SetCharset(Ascii \| Utf8)` | `IUTF8` | how erase counts a character |
-| `SetKeys(None \| Unix)` | `VEOL` | `Unix`: Ctrl-C, Ctrl-D, Ctrl-Z and Ctrl-\ end a cooked read at once ([tty](tty.md), "Keys That End a Read") |
+| `SetKeys(None \| Unix)` | `VEOL` | `Unix`: Ctrl-C, Ctrl-D, Ctrl-Z and Ctrl-\ end a cooked read at once ([tty](../../urf/design/tty.md), "Keys That End a Read") |
 | `Drain` | `tcdrain` | returns when every byte the child has written has been written to the caller's connection, and fails when that connection ends first |
 
 The line ending is fixed by the origin, and `Get` reports it.
@@ -865,7 +865,7 @@ Once the stream to stationd, which holds about a megabyte, and the program's
 own queue are full, the program reads no more from the party either.  It
 still sees the party hang up, and gives stationd a minute to make room for
 the rest of the typing before it ends its stream
-([session-wiring](session-wiring.md), "Joining a circuit to a connection").
+([session-wiring](../../urf/design/session-wiring.md), "Joining a circuit to a connection").
 The slot is then free about three minutes after the hangup.
 
 Whoever can open the socket is believed about who the party is.  The

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [email-address](/docs/stationd/design/email-address.md)
+//! Design: [email-address](/docs/mail/design/email-address.md)
 
 use std::fmt;
 

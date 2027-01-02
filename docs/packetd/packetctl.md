@@ -116,7 +116,7 @@ An entry gives the time in UTC, whether the frame was received or sent,
 the port, the path and the type of the frame.  What the frame carries is
 indented under it.  The node's `LISTEN` command and the web server's
 monitor page show the same text, which
-[monitor.md](../stationd/design/monitor.md) describes in full.  A frame
+[monitor.md](../urf/design/monitor.md) describes in full.  A frame
 that packetd cannot decode is shown as its length and its first octets
 in hexadecimal.
 

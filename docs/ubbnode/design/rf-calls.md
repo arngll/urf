@@ -66,7 +66,7 @@ come to treat a caller differently.
 For any other session, `ubbnode` reads standard input and writes standard
 output.  The program that started it, `telnet`, `ssh` or `webd`, has the
 session's circuit, runs the discipline, and changes it when `ubbnode`
-asks on descriptor 3 ([tty](../../stationd/design/tty.md)).
+asks on descriptor 3 ([tty](../../urf/design/tty.md)).
 
 The discipline starts in cooked mode for every service.  An ABTP session
 switches to raw mode when it first reads.  Input is processed only when
@@ -107,7 +107,7 @@ in use.  The station's own addresses are the station's, the node's on
 AX.25 and NET/ROM, and every address that a service answers at.
 
 The caller's SSID flipped is tried first
-([session-wiring](../../stationd/design/session-wiring.md), "Calls in
+([session-wiring](../../urf/design/session-wiring.md), "Calls in
 and out").  If that address is not free, the other SSIDs are tried from
 15 down to 0.  At a station whose callsign is KZ2X and whose BBS answers
 at KZ2X-3, a caller KZ2X-12 therefore calls from KZ2X-15.  If no SSID is

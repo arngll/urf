@@ -981,7 +981,7 @@ reached the station.  When the call ends, the caller is at the node.
 stationd runs the gateway to an Internet mail provider if this block is
 present, and only stationd uses its keys.  ubbnode uses only whether the
 block is present: without it, `SEND` at the BBS refuses a message to an
-email address ([email-address](design/email-address.md)).
+email address ([email-address](../mail/design/email-address.md)).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

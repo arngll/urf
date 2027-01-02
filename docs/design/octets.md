@@ -147,7 +147,7 @@ and the like stay strings.  (`api/messages`, `api/chat`, `api/user` and
   not UTF-8 goes with U+FFFD in its place.  The owner accepted that for
   this envelope on 2026-12-26.  The BID is the exception, because it is
   compared: it goes with one character for each octet, and reads back as
-  the octets it was ([abtp-wiring](../ubbnode/design/abtp-wiring.md)).
+  the octets it was ([abtp-wiring](../forward/design/abtp-wiring.md)).
   The body and the files are octets and go as they are.
 - **A terminal line.**  A line that a caller types is octets from the
   line discipline to the command that reads it.  A command's name and

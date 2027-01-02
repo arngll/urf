@@ -2,7 +2,7 @@
 
 //! ABTP session mode.
 //!
-//! Design: [abtp-wiring](/docs/ubbnode/design/abtp-wiring.md)
+//! Design: [abtp-wiring](/docs/forward/design/abtp-wiring.md)
 //!
 //! Handles inbound ABTP connections, which carry COBS-framed binary with
 //! HMAC-SHA256 authenticated frames.  The sans-IO

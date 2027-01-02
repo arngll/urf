@@ -152,7 +152,7 @@ still running five seconds later is sent `SIGTERM`, and five seconds after
 that it is killed.  `term` exits when the program is gone.  It does the same
 when the circuit was reset or lost data, which ends the session because the
 program would otherwise read a stream with a gap in it
-([session-wiring](../../stationd/design/session-wiring.md)).
+([session-wiring](../../urf/design/session-wiring.md)).
 
 ## What the program is told
 

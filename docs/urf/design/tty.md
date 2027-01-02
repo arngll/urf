@@ -5,7 +5,7 @@ session's circuit.  For a call over the air that ubbnode serves, that is
 ubbnode ([rf-calls](../../ubbnode/design/rf-calls.md)).  For any other
 `tty` session it is `telnet`, `ssh` or `webd`, and the program that one of
 these spawns for the session controls it through station.v1 `Tty` on
-descriptor 3 ([session-manager.md](session-manager.md) 4.1.1).  For a
+descriptor 3 ([session-manager.md](../../stationd/design/session-manager.md) 4.1.1).  For a
 party on TTY-Link it is stationd.  In the spawned program,
 `urf_term::remote::spawn` gives the session the same `Tty` interface, a
 `TtyReader` and a `TtyWriter`, over its standard input and output.  It
@@ -700,7 +700,7 @@ with the DM octet sent as TCP urgent data.  TCP delivers an urgent octet
 apart from the others unless the program asks for it in line, and `telnet`
 would then read the IAC together with whatever was typed next, and lose it.
 The connection is therefore set to keep urgent data in line
-([handlers](handlers.md)), so `telnet` reads IAC DM whole.  The mark goes no
+([handlers](../../stationd/design/handlers.md)), so `telnet` reads IAC DM whole.  The mark goes no
 further than `telnet`.
 
 RFC 854 has the receiver of a Synch discard the data that comes before the

@@ -70,7 +70,7 @@ has `*` would otherwise be sent a message that also goes out by email.
 The gateway's queue is one queue among the partners' in the store, under
 the name `SMTP`.  Nothing calls the gateway: it lists its queue at each
 poll, sends what is there and confirms it
-([email-address](../../stationd/design/email-address.md)).  At a station
+([email-address](../../mail/design/email-address.md)).  At a station
 without a gateway, a message to an email address goes nowhere, and one
 `@` that BBS name is routed as any other is.
 
