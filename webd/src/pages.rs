@@ -375,6 +375,7 @@ mod tests {
     use std::sync::LazyLock;
 
     use super::*;
+    use bstr::BString;
     use urf::geo::Position;
     use urf::station::Id;
     use urf::station::testing::{id, who};
@@ -408,15 +409,15 @@ mod tests {
         )
     }
 
-    fn aprs_station(id: &str, pos: Option<Position>, comment: &str) -> Station {
+    fn aprs_station(id: &str, pos: Option<Position>, comment: impl Into<BString>) -> Station {
         Station {
             id: id.to_string(),
             pos,
             symbol: None,
             course_speed: None,
             altitude: None,
-            last_comment: comment.to_string(),
-            status: String::new(),
+            last_comment: comment.into(),
+            status: BString::default(),
             last_heard: 1_700_000_000,
             packet_count: 15,
             last_port: Some("udp0".parse::<urf::port::Name>().unwrap()),
@@ -583,7 +584,7 @@ mod tests {
 
     #[test]
     fn aprs_overview_empty() {
-        let body = page_aprs_overview(&id("N7LEM"), &[]).into_string();
+        let body = page_aprs_overview(&id("N7LEM"), &Charset::default(), &[]).into_string();
         assert!(body.contains("(no stations)"));
     }
 
@@ -712,7 +713,7 @@ mod tests {
             aprs_station("W1AW-9", Some(Position::new(41.7148, -72.7274)), "Digipeater"),
             aprs_station("N0POS", None, ""),
         ];
-        let body = page_aprs_overview(&id("N7LEM"), &stations).into_string();
+        let body = page_aprs_overview(&id("N7LEM"), &Charset::default(), &stations).into_string();
         assert!(body.contains("2 stations tracked"), "{body}");
         assert!(
             body.contains("<tr><td><a href=\"/aprs/station/W1AW-9\">W1AW-9</a></td><td>41.7148, -72.7274</td><td>15</td><td>udp0</td><td>Digipeater</td></tr>"),
@@ -722,6 +723,13 @@ mod tests {
             body.contains("<tr><td><a href=\"/aprs/station/N0POS\">N0POS</a></td><td>n/a</td><td>15</td><td>udp0</td><td></td></tr>"),
             "{body}"
         );
+    }
+
+    #[test]
+    fn an_aprs_overview_shows_a_comment_that_is_not_utf_8_in_the_stations_character_set() {
+        let stations = [aprs_station("W1AW-9", None, b"caf\xE9")];
+        let body = page_aprs_overview(&id("N7LEM"), &Charset::default(), &stations).into_string();
+        assert!(body.contains("<td>udp0</td><td>caf\u{e9}</td></tr>"), "{body}");
     }
 
     #[test]

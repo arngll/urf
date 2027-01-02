@@ -978,7 +978,7 @@ mod tests {
     fn test_handle_query_aprs() {
         let config = test_config();
         let igate = Igate::new(config);
-        let actions = igate.handle_query("APRS?", 1000);
+        let actions = igate.handle_query(b"APRS?", 1000);
         assert!(
             actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })),
             "Expected position beacon response",
@@ -989,7 +989,7 @@ mod tests {
     fn test_handle_query_igate() {
         let config = test_config();
         let igate = Igate::new(config);
-        let actions = igate.handle_query("IGATE?", 1000);
+        let actions = igate.handle_query(b"IGATE?", 1000);
         assert!(!actions.is_empty());
         if let Action::TransmitRf { info, .. } = &actions[0] {
             let s = String::from_utf8_lossy(info);
@@ -1002,7 +1002,7 @@ mod tests {
     fn test_handle_query_wx_no_report() {
         let config = test_config();
         let igate = Igate::new(config);
-        let actions = igate.handle_query("WX?", 1000);
+        let actions = igate.handle_query(b"WX?", 1000);
         // No weather server is configured, so there are no actions.
         assert!(actions.is_empty());
     }
@@ -1011,7 +1011,7 @@ mod tests {
     fn test_handle_query_rx_only() {
         let config = AprsConfig { id: "N0CALL".to_string(), rx_only: true, ..Default::default() };
         let igate = Igate::new(config);
-        let actions = igate.handle_query("APRS?", 1000);
+        let actions = igate.handle_query(b"APRS?", 1000);
         assert!(actions.is_empty(), "RX-only igate should not respond to queries");
     }
 
@@ -1056,9 +1056,9 @@ mod tests {
             igate.process_rf_frame(source, "APRS", &Path::default(), info, &port("vhf0"), at);
         }
         igate.process_is_packet(b"W3XX>APRS,TCPIP*:>hello", 1003);
-        assert_eq!(said(igate.handle_query("IGATE?", 1003)), ["vhf0: <IGATE,MSG_CNT=0,LOC_CNT=2"]);
+        assert_eq!(said(igate.handle_query(b"IGATE?", 1003)), ["vhf0: <IGATE,MSG_CNT=0,LOC_CNT=2"]);
         assert_eq!(
-            said(igate.handle_query("IGATE?", 1001 + GATE_TIME_LIMIT)),
+            said(igate.handle_query(b"IGATE?", 1001 + GATE_TIME_LIMIT)),
             ["vhf0: <IGATE,MSG_CNT=0,LOC_CNT=1"]
         );
     }

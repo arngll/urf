@@ -186,6 +186,14 @@ mod tests {
     }
 
     #[test]
+    fn the_status_is_the_octets_that_were_sent() {
+        let (.., status) = decode_mic_e(b"S32UVT", b"(_fn\"Oj/ caf\xE9 \r").unwrap();
+        assert_eq!(status, b" caf\xE9 \r");
+        let full = decode_mic_e_full(b"S32UVT", b"(_fn\"Oj/caf\xE9/A=001234").unwrap();
+        assert_eq!((full.status, full.altitude), (b"caf\xE9/A=001234".into(), Some(1234.0)));
+    }
+
+    #[test]
     fn a_phoenix_packet_decodes_to_its_position_course_and_speed() {
         let (pos, symbol, moving, status) = decode_mic_e(b"S32UVT", b"(_fn\"Oj/").unwrap();
         assert_eq!((pos.lat * 1e5).round() / 1e5, 33.42733);
@@ -271,10 +279,10 @@ mod tests {
 
     #[test]
     fn test_extract_altitude() {
-        assert_eq!(extract_altitude("/A=001234"), Some(1234.0));
-        assert_eq!(extract_altitude("status text/A=000100more"), Some(100.0));
-        assert_eq!(extract_altitude("no altitude here"), None);
-        assert_eq!(extract_altitude("/A="), None);
+        assert_eq!(extract_altitude(b"/A=001234"), Some(1234.0));
+        assert_eq!(extract_altitude(b"status text/A=000100more"), Some(100.0));
+        assert_eq!(extract_altitude(b"no altitude here"), None);
+        assert_eq!(extract_altitude(b"/A="), None);
     }
 
     #[test]

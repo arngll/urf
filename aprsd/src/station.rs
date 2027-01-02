@@ -153,7 +153,7 @@ mod tests {
             symbol: Symbol::try_from(*b"/k").unwrap(),
             course_speed: None,
             extension: None,
-            comment: "test".to_string(),
+            comment: "test".into(),
             messaging: false,
         })
     }
@@ -192,14 +192,14 @@ mod tests {
             state: crate::types::ObjState::Live,
             pos: Position::new(47.6, -122.3),
             symbol: Symbol::try_from(*b"/E").unwrap(),
-            comment: "Hamfest".to_string(),
+            comment: "Hamfest".into(),
         };
         db.process_packet("W1AW", &Payload::Object(object.clone()), Some(&vhf0()), 1001);
         db.process_packet("W1AW", &Payload::Item(object), Some(&vhf0()), 1002);
         let mut expected = Station::new("W1AW", 1002);
         expected.pos = Some(Position::new(41.71, -72.73));
         expected.symbol = Some(Symbol::try_from(*b"/k").unwrap());
-        expected.last_comment = "test".to_string();
+        expected.last_comment = "test".into();
         expected.packet_count = 3;
         expected.last_port = Some(vhf0());
         expected.position_history.push_back((1000, Position::new(41.71, -72.73)));
@@ -245,10 +245,24 @@ mod tests {
     #[test]
     fn test_status_update() {
         let mut db = db();
-        let status = Payload::Status { text: "Online".to_string() };
+        let status = Payload::Status { text: "Online".into() };
         db.process_packet("W1AW", &status, Some(&vhf0()), 1000);
         let st = db.get("W1AW").unwrap();
         assert_eq!(st.status, "Online");
+    }
+
+    #[test]
+    fn a_stations_status_and_comment_are_the_octets_that_were_sent() {
+        let mut db = db();
+        for info in [&b">caf\xE9 "[..], b"!4903.50N/07201.75W-Tr\xE8s bien"] {
+            let payload = crate::parse::parse_aprs_payload(b"APRS", info).unwrap();
+            db.process_packet("W1AW", &payload, Some(&vhf0()), 1000);
+        }
+        let st = db.get("W1AW").unwrap();
+        assert_eq!(
+            (&st.status[..], &st.last_comment[..]),
+            (&b"caf\xE9 "[..], &b"Tr\xE8s bien"[..])
+        );
     }
 
     #[test]
@@ -259,7 +273,7 @@ mod tests {
             symbol: Symbol::try_from(*b"/>").unwrap(),
             course_speed: Some(CourseSpeed { course: Course::try_from(180).unwrap(), speed: 45.0 }),
             extension: None,
-            comment: "En Route".to_string(),
+            comment: "En Route".into(),
             messaging: false,
         });
         db.process_packet("W1AW", &mic_e, Some(&vhf0()), 1000);

@@ -26,12 +26,13 @@ proptest! {
     #[test]
     fn a_mic_e_report_gives_its_symbol_motion_status_and_altitude(
         symbol in crate::strategy::symbol(), course in 0u16..=360, speed in 0u16..800,
-        altitude in prop::option::of(0u32..=999999),
+        altitude in prop::option::of(0u32..=999999), said in crate::strategy::text_without(b'/'),
     ) {
-        let status = altitude.map_or_else(String::new, |feet| format!("/A={feet:06}"));
+        let feet = altitude.map_or_else(String::new, |feet| format!("/A={feet:06}"));
+        let status = BString::from([&said[..], feet.as_bytes()].concat());
         let mut packet = vec![b'(', b'_', b'f', 28 + (speed / 10) as u8,
             28 + (speed % 10 * 10 + course / 100) as u8, 28 + (course % 100) as u8, symbol.code(), symbol.table()];
-        packet.extend_from_slice(status.as_bytes());
+        packet.extend_from_slice(&status);
         let (pos, icon, motion, text) = decode_mic_e(b"S32UVT", &packet).unwrap();
         prop_assert_eq!((icon, text), (symbol, status));
         prop_assert_eq!((motion.course.degrees(), motion.speed), (course, f64::from(speed)));

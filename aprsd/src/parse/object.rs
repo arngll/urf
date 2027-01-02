@@ -143,6 +143,20 @@ mod tests {
     }
 
     #[test]
+    fn the_comment_of_an_object_or_item_is_the_octets_that_were_sent() {
+        let object = parse_object(b"TestObj  *4903.50N/07201.75W-caf\xE9 ").unwrap();
+        let item = parse_item(b"Aid#5!4903.50N/07201.75W-caf\xE9 ").unwrap();
+        for payload in [object, item] {
+            let (Payload::Object(Object { comment, .. }) | Payload::Item(Object { comment, .. })) =
+                payload
+            else {
+                panic!("expected an object or an item")
+            };
+            assert_eq!(comment, b"caf\xE9 ");
+        }
+    }
+
+    #[test]
     fn the_spaces_before_an_object_name_are_part_of_it() {
         assert_eq!(
             parse_object(b" NET 75  *150800z4736.00N/12218.00WENet").ok(),

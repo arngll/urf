@@ -13,16 +13,16 @@ proptest! {
 
     #[test]
     fn a_message_keeps_its_number_and_reply(
-        addressee in "[A-Z0-9-]{1,9}", text in "[ -z]{0,67}", number in "[a-zA-Z0-9]{1,5}",
+        addressee in "[A-Z0-9-]{1,9}", text in crate::strategy::text_without(b'{'), number in "[a-zA-Z0-9]{1,5}",
         reply in prop::option::of("[a-zA-Z0-9]{0,5}"),
     ) {
         let identifier = match &reply {
             Some(answer) => format!("{number}}}{answer}"),
             None => number,
         };
-        let wire = format!("{addressee:<9}:{text}{{{identifier}");
-        let expected = Message { addressee, text: text.into(), identifier: Some(identifier), reply_ack: reply.filter(|s| !s.is_empty()) };
-        prop_assert_eq!(parse_message(wire.as_bytes()).ok(), Some(Payload::Message(expected)));
+        let wire = [format!("{addressee:<9}:").as_bytes(), &text[..], b"{", identifier.as_bytes()].concat();
+        let expected = Message { addressee, text, identifier: Some(identifier), reply_ack: reply.filter(|s| !s.is_empty()) };
+        prop_assert_eq!(parse_message(&wire).ok(), Some(Payload::Message(expected)));
     }
 
     #[test]

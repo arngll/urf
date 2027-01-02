@@ -3,6 +3,7 @@
 use super::*;
 use crate::{beacon::format_position_beacon, config::AprsBeacon, strategy};
 use aprsd_client::{Course, CourseSpeed};
+use bstr::BString;
 use proptest::prelude::*;
 
 proptest! {
@@ -40,32 +41,33 @@ proptest! {
     }
 
     #[test]
-    fn a_position_report_keeps_the_messaging_flag_and_comment(messaging in any::<bool>(), text in "(?s:.*)") {
-        let prefix = if messaging { '=' } else { '!' };
-        let wire = format!("{prefix}4900.00N/07200.00W- {text}");
+    fn a_position_report_keeps_the_messaging_flag_and_comment(messaging in any::<bool>(), text in strategy::text()) {
+        let prefix = if messaging { b"=" } else { b"!" };
+        let comment = BString::from([b" ", &text[..]].concat());
+        let wire = [prefix, &b"4900.00N/07200.00W-"[..], &comment].concat();
         let expected = Payload::Position(Located {
             pos: urf::geo::Position::new(49.0, -72.0), symbol: aprsd_client::Symbol::try_from(*b"/-").unwrap(),
-            course_speed: None, extension: None, comment: format!(" {text}"), messaging,
+            course_speed: None, extension: None, comment, messaging,
         });
-        prop_assert_eq!(parse_aprs_payload(b"APRS", wire.as_bytes()).ok(), Some(expected));
+        prop_assert_eq!(parse_aprs_payload(b"APRS", &wire).ok(), Some(expected));
     }
 
     #[test]
     fn telemetry_keeps_the_sequence_and_each_field(
-        sequence in "[^,]*", values in prop::collection::vec("[^,]*", 0..10),
+        sequence in strategy::text_without(b','), values in prop::collection::vec(strategy::text_without(b','), 0..10),
     ) {
-        let mut wire = format!("#{sequence}");
+        let mut wire = [b"#", &sequence[..]].concat();
         for value in &values {
-            wire.push(',');
-            wire.push_str(value);
+            wire.push(b',');
+            wire.extend_from_slice(value);
         }
-        prop_assert_eq!(parse_telemetry(wire.as_bytes()), Payload::Telemetry { sequence, values });
+        prop_assert_eq!(parse_telemetry(&wire), Payload::Telemetry { sequence, values });
     }
 
     #[test]
-    fn a_third_party_status_keeps_the_packet_and_the_text(text in "(?s:.*)") {
-        let text = format!("{text}.");
-        let packet = Tnc2 { src: "W1AW".into(), dst: "APRS".into(), path: Default::default(), info: format!(">{text}").into() };
+    fn a_third_party_status_keeps_the_packet_and_the_text(text in strategy::text()) {
+        let text = BString::from([&text[..], b"."].concat());
+        let packet = Tnc2 { src: "W1AW".into(), dst: "APRS".into(), path: Default::default(), info: [b">", &text[..]].concat().into() };
         let line = packet.to_bytes();
         let expected = Payload::ThirdParty { packet, inner: Box::new(Payload::Status { text }) };
         prop_assert_eq!(parse_third_party(&line).ok(), Some(expected));

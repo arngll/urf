@@ -311,6 +311,34 @@ mod tests {
         assert!(parse_aprs_payload(b"APRS  ", b"").is_err());
     }
 
+    fn read(info: &[u8]) -> Payload {
+        parse_aprs_payload(b"APRS", info).unwrap()
+    }
+
+    #[test]
+    fn what_a_station_says_is_the_octets_that_were_sent() {
+        assert_eq!(read(b"> caf\xE9 \r"), Payload::Status { text: b" caf\xE9 \r".into() });
+        assert_eq!(read(b"? caf\xE9 "), Payload::Query { query_type: b" caf\xE9 ".into() });
+        assert_eq!(read(b"{caf\xE9"), Payload::UserDefined { raw: b"caf\xE9".into() });
+        assert_eq!(read(b"caf\xE9"), Payload::UserDefined { raw: b"caf\xE9".into() });
+        assert_eq!(read(b"Tcaf\xE9"), Payload::UserDefined { raw: b"Tcaf\xE9".into() });
+        assert_eq!(
+            read(b"T#\xE9,1\xE8,2"),
+            Payload::Telemetry {
+                sequence: b"\xE9".into(),
+                values: vec![b"1\xE8".into(), b"2".into()],
+            }
+        );
+    }
+
+    #[test]
+    fn the_comment_of_a_position_report_is_the_octets_that_were_sent() {
+        for report in [&b"!4903.50N/07201.75W-caf\xE9 "[..], b"!/5L!!<*e7>7P[caf\xE9 "] {
+            let Payload::Position(located) = read(report) else { panic!("expected a position") };
+            assert_eq!(located.comment, b"caf\xE9 ");
+        }
+    }
+
     #[test]
     fn third_party_traffic_within_third_party_traffic_is_kept_unparsed() {
         let nested = b"}KZ2X>APRS,TCPIP*:>hello";
@@ -318,9 +346,7 @@ mod tests {
             parse_aprs_payload(b"APRS", &[b"}W1AW>APRS:", &nested[..]].concat()).ok(),
             Some(Payload::ThirdParty {
                 packet: Tnc2::try_from(&[b"W1AW>APRS:", &nested[..]].concat()[..]).unwrap(),
-                inner: Box::new(Payload::UserDefined {
-                    raw: "}KZ2X>APRS,TCPIP*:>hello".to_owned()
-                }),
+                inner: Box::new(Payload::UserDefined { raw: "}KZ2X>APRS,TCPIP*:>hello".into() }),
             })
         );
     }

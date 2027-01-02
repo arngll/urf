@@ -177,17 +177,18 @@ pub(crate) fn page_aprs_track(station: &Station, node_id: &station::Id) -> Html 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bstr::BString;
     use urf::station::testing::id;
 
-    fn station(id: &str, pos: Option<Position>, comment: &str) -> Station {
+    fn station(id: &str, pos: Option<Position>, comment: impl Into<BString>) -> Station {
         Station {
             id: id.to_string(),
             pos,
             symbol: None,
             course_speed: None,
             altitude: None,
-            last_comment: comment.to_string(),
-            status: String::new(),
+            last_comment: comment.into(),
+            status: BString::default(),
             last_heard: 1_000,
             packet_count: 42,
             last_port: Some("vhf0".parse::<urf::port::Name>().unwrap()),
@@ -198,7 +199,7 @@ mod tests {
     #[test]
     fn station_page_with_position() {
         let st = station("W1AW", Some(Position::new(41.7147, -72.7272)), "ARRL HQ");
-        let html = page_aprs_station(&st, 1_300, &id("N7LEM")).into_string();
+        let html = page_aprs_station(&st, 1_300, &id("N7LEM"), &Charset::default()).into_string();
         assert!(html.contains("<h2>APRS Station: W1AW</h2>"), "{html}");
         assert!(html.contains("<td>41.7147N 72.7272W</td>"), "{html}");
         assert!(
@@ -227,7 +228,7 @@ mod tests {
     #[test]
     fn station_page_no_position() {
         let st = station("N0POS", None, "");
-        let html = page_aprs_station(&st, 4_600, &id("N7LEM")).into_string();
+        let html = page_aprs_station(&st, 4_600, &id("N7LEM"), &Charset::default()).into_string();
         assert!(html.contains("N0POS"));
         assert!(
             html.contains("<tr><td><strong>Position</strong></td><td>Unknown</td></tr>"),
@@ -243,10 +244,37 @@ mod tests {
     #[test]
     fn station_page_html_escaping() {
         let st = station("CALL<>", None, "<script>xss</script>");
-        let html = page_aprs_station(&st, 1_000, &id("N7LEM")).into_string();
+        let html = page_aprs_station(&st, 1_000, &id("N7LEM"), &Charset::default()).into_string();
         assert!(html.contains("CALL&lt;&gt;"));
         assert!(html.contains("&lt;script&gt;"));
         assert!(!html.contains("<script>xss</script>"));
+    }
+
+    #[test]
+    fn a_comment_that_is_not_utf_8_is_shown_in_the_stations_character_set() {
+        let st = station("W1AW", None, b"caf\xE9");
+        let charset = Charset::default();
+        let page = page_aprs_station(&st, 1_000, &id("N7LEM"), &charset).into_string();
+        assert!(page.contains("<td><strong>Comment</strong></td><td>caf\u{e9}</td>"), "{page}");
+        let list = page_aprs_stations(&[&st], None, 1_000, &id("N7LEM"), &charset).into_string();
+        assert!(list.contains("<td>42</td><td>caf\u{e9}</td></tr>"), "{list}");
+    }
+
+    #[test]
+    fn a_text_export_has_a_line_for_each_station_with_a_position() {
+        let stations = [
+            station("W1AW", Some(Position::new(41.5, -72.5)), b"caf\xE9\r\n73"),
+            station("N0POS", None, "here"),
+        ];
+        let charset = Charset::default();
+        assert_eq!(
+            aprsdata(&stations, &charset),
+            "W1AW|41.500000|-72.500000|0|0|0|caf\u{e9}  73\n"
+        );
+        assert_eq!(
+            aisdata(&stations, &charset),
+            "W1AW|W1AW|41.500000|-72.500000|0|0|AIS|caf\u{e9}  73\n"
+        );
     }
 
     #[test]
@@ -257,8 +285,14 @@ mod tests {
         n0pos.packet_count = 1;
         n0pos.last_heard = 0;
         let here = Position::new(41.6, -72.6);
-        let html =
-            page_aprs_stations(&[&w1aw, &n0pos], Some(here), 1_300, &id("N7LEM")).into_string();
+        let html = page_aprs_stations(
+            &[&w1aw, &n0pos],
+            Some(here),
+            1_300,
+            &id("N7LEM"),
+            &Charset::default(),
+        )
+        .into_string();
         assert!(html.contains("APRS Stations (2)"));
         assert!(
             html.contains("<td><a href=\"/aprs/station/W1AW\">W1AW</a></td><td><span class=\"aprs-icon\" style=\"background-position: -273px 0px\" title=\"House QTH\"></span>House QTH</td><td>41.7100N 72.7300W</td><td>16.3 km at 319\u{b0}</td><td>5m ago</td><td>42</td><td>ARRL HQ</td>"),
