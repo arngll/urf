@@ -542,6 +542,27 @@ written to the terminal as it arrives, also while the circuit has no room
 for the user's last line.  The next line, and so a `/B`, is read once the
 circuit has taken that one.
 
+*Proposed on 2 January 2027 at the owner's request, and neither approved
+nor built:* an escape character.  A caller who connects from one urf node
+to a second, and from there to a third station, cannot end the second call
+alone.  The first node takes the `/B` for itself and ends the first call,
+and the second node never reads it.
+
+The `node` block of `services` may name one character, as in
+`escape "\\"`.  A line that begins with that character is sent on
+without it, and the gateway looks at nothing else in the line.  With `\`
+as the escape, `\/B` reaches the next station as `/B`, and ends the call
+that station placed.  Each gateway on the way removes one, so `\\/B`
+passes two of them.  A line that is to reach the far station with the
+escape character at its start is typed with two.
+
+The character is a printable ASCII character that is neither a letter, a
+digit, a space nor `/`, so that no command of the node can begin with it.
+Without the setting there is no escape, as now, and every line that
+begins with that character is sent on whole.  Only the
+gateway reads it: the chat, CONVERS and the BBS take their own `/B` and
+send nothing on.
+
 A called station may be a Unix system with a command running that the user
 wants to stop, and Ctrl-C is of no use there if it waits for the end of a
 line.  The gateway therefore reads with `read_line_or_key`, with which

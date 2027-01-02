@@ -364,13 +364,54 @@ receiver hears, and a frame is lost by what the far station's receiver
 hears, which on a channel with hidden stations is not the same thing.
 The link's own history measures the outcome on the path that matters.
 
-The size is therefore set from the links' history alone, and the
-occupancy is only shown beside each port's measured loss.  The proposal
-is that the occupancy becomes the starting estimate for a link with no
-history once what KZ2X records shows how well it predicts.  This is the
-first open point.
+The size is therefore set from the links' history alone today, and the
+occupancy is only shown beside each port's measured loss.
 
-packetd keeps no copy of the occupancy.  When a client asks for the
+*Proposed on 2 January 2027 at the owner's request, and neither approved
+nor built:* the occupancy also holds the size down.  A station sends in
+the time that the others leave free, and on a busy channel there is less
+of it.  A long frame there keeps more stations waiting, and is exposed for
+longer to a station that does not hear this one.  On a quiet channel
+neither matters, and a long frame spreads its overhead over more data.
+
+Each port therefore has a second size, which the occupancy alone gives.
+It lies as far above the floor as the channel is free:
+
+    floor + (paclen − floor) · (1 − occupancy)
+
+rounded down to a step and held between the floor and the paclen, as the
+other size is.  The effective size of a link is the smaller of the two.
+With `paclen 64 236`:
+
+| The channel is busy | Size from the occupancy |
+|---|---|
+| never | 236 |
+| a quarter of the time | 192 |
+| half of the time | 128 |
+| three quarters of the time | 96 |
+| nine tenths of the time | 64 |
+
+The two sizes answer different questions and neither replaces the other.
+The occupancy is known before anything is lost, and it is the only one of
+the two that a link with no history has.  The link's losses are the only
+one that sees what the far station's receiver hears.  A link on a quiet
+channel that still loses frames is held down by its history, and a link
+that loses nothing on a busy channel is held down by the occupancy, for the
+sake of the other stations.
+
+The occupancy is the share of the time in which the modem's receiver hears
+a signal.  The receiver is muted while the station itself transmits, so
+what the station sends does not count, and sending a great deal does not
+shorten the station's own frames.
+
+packetd asks each port's modem for the statistics of its channel every ten
+seconds and keeps the last answer.  A port whose modem keeps no
+statistics, or whose last answer is more than thirty seconds old, has no
+size from the occupancy, and its links' histories alone set the size, as
+now.  A port without a radio is such a port.  The size applies to frames
+cut from then on, and a frame that has been sent keeps its size.
+
+Today packetd keeps no copy of the occupancy.  When a client asks for the
 ports, packetd asks each port's modem for the statistics of the port's
 channel (`GetChannelStats`) and puts the occupancy in the answer.
 It asks for all the ports at once and waits at most a second, so a modem
@@ -581,8 +622,9 @@ channel.  The fourth adds the gain on a bad one.
 ## Open points
 
 1. **Occupancy.**  The modem's occupancy is shown beside the measured
-   loss and does not set the size, as proposed.  Whether it later becomes
-   the starting estimate for a link with no history is open.
+   loss and does not set the size.  "The modem's view of the channel"
+   proposes that it holds the size down on a busy channel, and that
+   proposal waits for the owner.
 2. **Steps and code blocks.**  Steps of 32 octets are proposed.  On an
    FX.25 or IL2P port a frame fills a code block of a fixed size, and
    the better step may be the sizes that fill a block exactly.
