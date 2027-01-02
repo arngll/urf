@@ -59,6 +59,25 @@ enum StartingOver {
     AtAGap,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct PollsWithoutProgress(u8);
+
+impl PollsWithoutProgress {
+    fn run_out(&mut self, n2: u8) -> bool {
+        if self.0 < n2 {
+            self.0 += 1;
+            return false;
+        }
+        true
+    }
+}
+
+struct Departed {
+    by: Writer,
+    number: Number,
+    polls_without_progress: PollsWithoutProgress,
+}
+
 struct User {
     number: Number,
     end: session::Attachment,
@@ -69,7 +88,7 @@ struct User {
     resets: u64,
     starting_over: StartingOver,
     paclen: Option<NonZeroU16>,
-    polls_without_progress: u8,
+    polls_without_progress: PollsWithoutProgress,
     leaving: bool,
     /// What the session reads next that it had no room for, in
     /// order: text put together from segments or decompressed, what
@@ -90,7 +109,7 @@ impl User {
             resets: 0,
             starting_over: StartingOver::No,
             paclen,
-            polls_without_progress: 0,
+            polls_without_progress: PollsWithoutProgress::default(),
             leaving: false,
             unread: VecDeque::new(),
         }
@@ -107,15 +126,6 @@ impl User {
 
     fn holds_a_stream(&self) -> bool {
         self.stream.as_ref().is_some_and(|stream| stream.held() > 0)
-    }
-
-    fn returns_by(&mut self, end: session::Attachment) {
-        std::mem::replace(&mut self.end, end).send_closed(session::Closed::Local);
-        self.told_up = false;
-        self.starting_over = StartingOver::No;
-        self.leaving = false;
-        self.polls_without_progress = 0;
-        self.unread.clear();
     }
 
     fn tell_up(&mut self, up: session::Established) -> Result<bool, session::Gone> {
@@ -177,6 +187,7 @@ pub(crate) struct LinkThread {
     switch: switch::Handle,
     timing: Timing,
     users: BTreeMap<Writer, User>,
+    departed: Vec<Departed>,
     joined: u64,
     awaits_its_user: bool,
     let_go: bool,
@@ -341,6 +352,11 @@ struct Written {
 }
 
 impl Written {
+    fn cut_from_a_stream(by: Writer, user: Number, frame: stream::Frame, size: NonZeroU16) -> Self {
+        let stream::Frame { data, writes } = frame;
+        Self { by, user, pid: by.pid(), data, writes, paclen: Some(size), _slot: None }
+    }
+
     fn joins(&self, first: &Self) -> bool {
         (self.user, self.pid, self.paclen) == (first.user, first.pid, first.paclen)
     }
@@ -410,6 +426,11 @@ impl Queued {
     fn waiting_from(&self, user: Number) -> impl Iterator<Item = &Written> {
         let held = self.held.iter().flat_map(|held| held.batch.iter());
         held.chain(&self.waiting).filter(move |written| written.user == user)
+    }
+
+    fn holds_of_one_before(&self, by: Writer, user: Number) -> bool {
+        let held = self.held.iter().flat_map(|held| held.batch.iter());
+        held.chain(&self.waiting).any(|written| written.by == by && written.user != user)
     }
 
     fn took_one(&mut self) {
@@ -546,6 +567,7 @@ impl LinkThread {
                 channel,
             },
             users: BTreeMap::new(),
+            departed: Vec::new(),
             joined: 0,
             awaits_its_user: true,
             let_go: false,
@@ -628,6 +650,7 @@ impl LinkThread {
     /// must never have to infer the connection from the first byte.
     /// A link still coming up tells the session when it does.
     pub(crate) fn attach(&mut self, session: session::Attachment, paclen: Option<NonZeroU16>) {
+        self.hear_out(Writer::Text);
         self.join(Writer::Text, session, paclen);
         self.drain_to_session();
     }
@@ -636,19 +659,47 @@ impl LinkThread {
         if !by.is_client() || !self.admitted_for_layer3() {
             self.awaits_its_user = false;
         }
-        if let Some(user) = self.users.get_mut(&by) {
-            user.returns_by(end);
-        } else {
-            self.joined += 1;
-            let is_stream = end.carries().is_stream();
-            self.users.insert(by, User::new(Number(self.joined), end, paclen));
-            if is_stream {
-                self.becomes_a_stream(by);
-            }
-        }
+        self.take_the_place(by, end, paclen);
         if self.is_up() {
             self.timing.last_data = Some(self.timing.now);
             self.tell_up();
+        }
+    }
+
+    fn take_the_place(&mut self, by: Writer, end: session::Attachment, paclen: Option<NonZeroU16>) {
+        if self.has(by) {
+            self.give_figures();
+            self.stops_reading(by);
+        }
+        self.joined += 1;
+        let is_stream = end.carries().is_stream();
+        let before = self.users.insert(by, User::new(Number(self.joined), end, paclen));
+        if is_stream {
+            self.becomes_a_stream(by);
+        }
+        if let Some(before) = before {
+            self.departs(by, before);
+        }
+    }
+
+    fn departs(&mut self, by: Writer, mut user: User) {
+        self.queue_the_rest_of_a_stream(by, &mut user);
+        let User { number, polls_without_progress, .. } = user;
+        if self.queued.any_from(number) {
+            self.departed.push(Departed { by, number, polls_without_progress });
+        }
+        user.close(self.ended_here(session::Closed::Local));
+    }
+
+    fn queue_the_rest_of_a_stream(&mut self, by: Writer, user: &mut User) {
+        let size = self.stream_size(user.paclen);
+        let Some(stream) = &mut user.stream else {
+            return;
+        };
+        stream.end();
+        while let Some(frame) = stream.cut(self.timing.now, size.into(), stream::Link::Open) {
+            let written = Written::cut_from_a_stream(by, user.number, frame, size);
+            self.queued.waiting.push_back(written);
         }
     }
 
@@ -732,6 +783,16 @@ impl LinkThread {
 
     fn with_number(&mut self, number: Number) -> Option<&mut User> {
         self.users.values_mut().find(|user| user.number == number)
+    }
+
+    fn polls_without_progress_of(&mut self, number: Number) -> Option<&mut PollsWithoutProgress> {
+        let users =
+            self.users.values_mut().map(|user| (user.number, &mut user.polls_without_progress));
+        let departed = self
+            .departed
+            .iter_mut()
+            .map(|departed| (departed.number, &mut departed.polls_without_progress));
+        users.chain(departed).find(|&(of, _)| of == number).map(|(_, polls)| polls)
     }
 
     fn hear_out(&mut self, by: Writer) {
@@ -1608,6 +1669,7 @@ impl LinkThread {
                 self.drop_user(by, session::Closed::Local);
             }
         }
+        self.departed.retain(|departed| self.queued.any_from(departed.number));
     }
 
     fn takes_the_link_down(&self, by: Writer) -> bool {
@@ -1627,8 +1689,7 @@ impl LinkThread {
             let Some(user) = self.users.get_mut(&by) else {
                 continue;
             };
-            if user.polls_without_progress < n2 {
-                user.polls_without_progress += 1;
+            if !user.polls_without_progress.run_out(n2) {
                 continue;
             }
             info!(
@@ -1636,6 +1697,25 @@ impl LinkThread {
                 ?by, "the peer has acknowledged nothing of a user that is leaving; closing it"
             );
             self.drop_user(by, session::Closed::Timeout);
+        }
+        self.give_up_on_the_departed(n2);
+    }
+
+    fn give_up_on_the_departed(&mut self, n2: u8) {
+        let given_up =
+            self.departed.extract_if(.., |departed| departed.polls_without_progress.run_out(n2));
+        for Departed { by, number, .. } in given_up {
+            info!(
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+                ?by, "the peer has acknowledged nothing of a user that has gone; dropping the rest"
+            );
+            self.queued.drop_from(number);
+        }
+    }
+
+    fn drop_departed(&mut self, by: Writer) {
+        for departed in self.departed.extract_if(.., |departed| departed.by == by) {
+            self.queued.drop_from(departed.number);
         }
     }
 
@@ -1667,8 +1747,8 @@ impl LinkThread {
     fn forget_acknowledged(&mut self) {
         if self.is_up() {
             for user in self.queued.take_acknowledged(self.link.outstanding().into()) {
-                if let Some(user) = self.with_number(user) {
-                    user.polls_without_progress = 0;
+                if let Some(polls) = self.polls_without_progress_of(user) {
+                    *polls = PollsWithoutProgress::default();
                 }
             }
             while let Some(batch) = self.queued.acknowledged() {
@@ -1682,16 +1762,20 @@ impl LinkThread {
     fn drop_user(&mut self, by: Writer, why: session::Closed) {
         self.give_figures();
         let why = self.ended_here(why);
+        self.stops_reading(by);
+        if let Some(user) = self.users.remove(&by) {
+            self.queued.drop_from(user.number);
+            self.leave_if_finished();
+            user.close(why);
+        }
+    }
+
+    fn stops_reading(&mut self, by: Writer) {
         if by == Writer::Text {
             self.take_the_window();
             self.cut_text_short();
         } else {
             self.leaves_a_unit_under_way(by);
-        }
-        if let Some(user) = self.users.remove(&by) {
-            self.queued.drop_from(user.number);
-            self.leave_if_finished();
-            user.close(why);
         }
     }
 
@@ -1709,12 +1793,10 @@ impl LinkThread {
             port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             ?by, "aborted"
         );
-        if let Some(user) = self.users.get(&by) {
-            self.queued.drop_from(user.number);
-        }
+        self.drop_what_waits(by);
         self.goes(by);
         self.forget_acknowledged();
-        let starts_over = by.aborts_the_link() && self.users.len() > 1 && self.is_up();
+        let starts_over = by.aborts_the_link() && self.is_shared() && self.is_up();
         if !starts_over && self.unused() && !self.others_wait_for_the_peer(by) {
             self.handle_event(Event::DisconnectRequest);
         }
@@ -1724,8 +1806,26 @@ impl LinkThread {
         }
     }
 
+    fn drop_what_waits(&mut self, by: Writer) {
+        if let Some(user) = self.users.get(&by) {
+            self.queued.drop_from(user.number);
+        }
+        if by.aborts_the_link() {
+            self.drop_departed(by);
+        }
+    }
+
+    fn is_shared(&self) -> bool {
+        self.users.len() > 1 || self.owes_data_of_the_departed()
+    }
+
     fn others_wait_for_the_peer(&self, by: Writer) -> bool {
-        self.users().any(|(other, user)| other != by && self.owes_data_of(user))
+        let mut others = self.users().filter(|&(other, _)| other != by);
+        others.any(|(_, user)| self.owes_data_of(user)) || self.owes_data_of_the_departed()
+    }
+
+    fn owes_data_of_the_departed(&self) -> bool {
+        self.departed.iter().any(|departed| self.queued.any_from(departed.number))
     }
 
     fn owes_data_of(&self, user: &User) -> bool {
@@ -1755,8 +1855,9 @@ impl LinkThread {
 
     fn next_turn(&self, when: When) -> Option<Turn> {
         let link = self.link_for_streams(when);
-        let is_due = |user| self.next_cut_of(user, link).is_some_and(|due| due <= self.timing.now);
-        let streams = self.users().filter(|&(_, user)| is_due(user));
+        let is_due =
+            |by, user| self.next_cut_of(by, user, link).is_some_and(|due| due <= self.timing.now);
+        let streams = self.users().filter(|&(by, user)| is_due(by, user));
         let packets = (!self.queued.is_empty()).then_some(Turn::Packets);
         let ready: Vec<Turn> =
             packets.into_iter().chain(streams.map(|(by, _)| Turn::Stream(by))).collect();
@@ -1796,10 +1897,13 @@ impl LinkThread {
 
     fn next_cut(&self) -> Option<Instant> {
         let link = self.link_for_streams(When::AsItComes);
-        self.users.values().filter_map(|user| self.next_cut_of(user, link)).min()
+        self.users().filter_map(|(by, user)| self.next_cut_of(by, user, link)).min()
     }
 
-    fn next_cut_of(&self, user: &User, link: stream::Link) -> Option<Instant> {
+    fn next_cut_of(&self, by: Writer, user: &User, link: stream::Link) -> Option<Instant> {
+        if self.queued.holds_of_one_before(by, user.number) {
+            return None;
+        }
         user.stream.as_ref()?.due_at(self.stream_size(user.paclen).into(), link)
     }
 
@@ -1829,15 +1933,14 @@ impl LinkThread {
         let (now, link) = (self.timing.now, self.link_for_streams(when));
         let size = self.stream_size(self.users.get(&by)?.paclen);
         let user = self.users.get_mut(&by)?;
-        let stream::Frame { data, writes } = user.stream.as_mut()?.cut(now, size.into(), link)?;
-        let (user, pid) = (user.number, by.pid());
-        Some(Written { by, user, pid, data, writes, paclen: Some(size), _slot: None })
+        let frame = user.stream.as_mut()?.cut(now, size.into(), link)?;
+        Some(Written::cut_from_a_stream(by, user.number, frame, size))
     }
 
     fn take_back_streams(&mut self) {
         let again = std::mem::take(&mut self.queued.waiting);
         for written in again.into_iter().rev() {
-            let user = self.users.get_mut(&written.by);
+            let user = self.users.get_mut(&written.by).filter(|user| user.number == written.user);
             match user.and_then(|user| user.stream.as_mut()) {
                 Some(stream) => {
                     let Written { data, writes, .. } = written;
@@ -2299,6 +2402,9 @@ impl LinkThread {
                 sent_again_for.push(user.number);
             }
         }
+        let goes_again = |departed: &&Departed| !departed.by.loses_what_is_on_the_air(let_go);
+        let departed = self.departed.iter().filter(goes_again);
+        sent_again_for.extend(departed.map(|departed| departed.number));
         self.queued.for_a_new_link(&sent_again_for);
         self.take_back_streams();
         self.report_figures();
@@ -2320,6 +2426,7 @@ impl LinkThread {
     }
 
     fn give_rose_a_new_end(&mut self) -> Option<switch::StartedOver> {
+        self.drop_departed(Writer::Layer3(Owner::Rose));
         let user = self.users.get_mut(&Writer::Layer3(Owner::Rose))?;
         self.queued.drop_from(user.number);
         self.joined += 1;
@@ -2890,6 +2997,7 @@ impl LinkThread {
         }
         // Nothing left to send it to.
         self.queued.drop_all();
+        self.departed.clear();
     }
 }
 

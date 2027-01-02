@@ -7467,7 +7467,9 @@ every circuit that is leaving.  An acknowledgment of anything a circuit
 wrote starts that circuit's count over, and an acknowledgment of what
 another wrote does not.  After N2 polls the next one closes the circuit
 as a timeout: what it still had queued is dropped, and the link stays up
-for the others.  A frame of the circuit's that is already in the window
+for the others.  If another user takes the circuit's place before that, the
+count goes on for what the circuit had written (`Departed`, "The users of a
+link", below).  A frame of the circuit's that is already in the window
 cannot be withdrawn, and goes on being sent until it is acknowledged.
 The text circuit has the same count, and beside others it closes once
 its own data is acknowledged, whatever the peer still owes them
@@ -8936,10 +8938,20 @@ in one function for all of them:
 - **It joins.**  `Served` says the place, the end and the paclen.  A place
   that is taken is refused with `AlreadyLinked`, and a text circuit where a
   network layer has its end is refused with `InternodeLink`.  The user is
-  told that the link is up, now or when it comes up.  A network layer that
-  has asked to leave and is still waiting for its last acknowledgment is not
-  refused: it is the same user with a new end, and what it wrote by the old
-  one goes first.
+  told that the link is up, now or when it comes up.  In two cases the place
+  may be taken and the new user is not refused.  One is a network layer whose
+  last end has asked to leave and still waits for an acknowledgment, and the
+  other is a call from the peer that is accepted here as a text circuit.
+- **Another takes its place.**  The new user has a number, a paclen and
+  counts of its own.  The one that was there is closed at once, and reads
+  what had arrived for it.  What it wrote is still owed to the peer and goes
+  before anything that the new user writes.  If it was a stream, what it had
+  not yet sent is cut into frames and queued at that moment.  The link keeps
+  only its place, its number and its count of polls (`Departed`), until the
+  peer has acknowledged its writes or has taken none of them for N2 polls.
+  When the link starts over, its writes are lost or go again by the rule for
+  its place.  They are dropped when a network layer in the same place gives
+  the link up, and when ROSE is given a new end.
 - **It writes.**  The queue holds each write with the number of the user
   that wrote it, and not only its place.  A frame on the air cannot be
   taken back, so writes of a user that has gone may still be acknowledged
@@ -8976,11 +8988,11 @@ in one function for all of them:
   layer has used it.  If the peer takes nothing of its writes for N2 polls it
   is given up as a timeout.  A client that aborts its circuit is closed at
   once.  That says nothing of the link, so others on it notice nothing, and
-  with nobody left the link is disconnected.  Whatever closes a user, what it
-  had waiting leaves the queue with it.  Segments that were arriving for a
-  circuit under a PID go on being put together after it has been told of
-  them, because the rest of them would otherwise be taken for a loss of the
-  text circuit's.
+  with nobody left the link is disconnected.  Unless another user takes its
+  place, what a user that is closed had waiting leaves the queue with it.
+  Segments that were arriving for a circuit under a PID go on being put
+  together after it has been told of them, because the rest of them would
+  otherwise be taken for a loss of the text circuit's.
 - **A network layer gives the link up.**  To close is to leave the link.
   To abort, for a network layer, is to say that the link no longer works:
   the neighbor answers no RTT message, or does not take what it is sent.
@@ -9042,7 +9054,9 @@ every write is counted once and for its own user, that whoever loses
 something is told, that no link stays as it was once a network layer has
 given it up, that nothing waits for a user that has gone, that a user
 that asks to leave is closed whoever stays, and that a link that has had
-the user it is for, and that nobody is left on, comes down.
+the user it is for, and that nobody is left on, comes down.  In the model a
+network layer that comes back is the same user, so the model does not cover
+what is still owed for a user whose place another has taken.
 
 ### PID Multiplexing and Head-of-Line Blocking
 
