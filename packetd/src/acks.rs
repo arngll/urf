@@ -8,7 +8,8 @@
 //! acknowledgment frames).  The sender registers what it awaits here
 //! before transmitting and waits on the receiver it gets; the switch
 //! hands every ARNGLL Ack heard on that port here, and it goes to
-//! whoever awaits that Ack, and to nobody when it names another station.
+//! whoever has awaited that Ack longest, and to nobody when it names
+//! another station.
 //! A sender that stops waiting takes its entry with it.  How long it
 //! waits is measured by a [`Timer`].
 //!
@@ -31,8 +32,8 @@ struct Waiting {
     heard: mpsc::UnboundedSender<Ack>,
 }
 
-/// Who is waiting for which acknowledgment on which port.  Two
-/// senders waiting on one Ack are both told.
+/// Who is waiting for which acknowledgment on which port.  Of two
+/// senders waiting on one Ack the first is told.
 pub(crate) struct Awaited {
     waiting: Mutex<Vec<Waiting>>,
     room: Semaphore,
@@ -56,13 +57,12 @@ impl Awaited {
     }
 
     pub(crate) fn heard(&self, port: port::Num, ack: Ack) {
-        self.lock().retain(|waiting| {
-            let awaited = (waiting.port, waiting.ack) == (port, ack);
-            if awaited {
-                let _ = waiting.heard.send(ack);
+        let mut waiting = self.lock();
+        while let Some(longest) = waiting.iter().position(|w| (w.port, w.ack) == (port, ack)) {
+            if waiting.remove(longest).heard.send(ack).is_ok() {
+                return;
             }
-            !awaited
-        });
+        }
     }
 
     /// What was given up on is forgotten, so the table does not grow

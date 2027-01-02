@@ -7686,7 +7686,8 @@ When the wait ends with no Ack, the source sends the frame again.  A relay that
 is still trying the same octets, because its settings are longer, does not
 begin again with them, since the tries under way serve both.  Two packets of
 the same content that go through it at the same time are therefore sent on as
-one, on a port without security.  With security every try of the source's is a
+one, on a port without security, and a source that hears only one Ack for them
+sends the second again.  With security every try of the source's is a
 frame of its own, which the relay cannot tell from a new one.  A frame that
 comes to a relay that has finished is sent on as a new one, and the packet may
 then arrive twice.
@@ -7718,6 +7719,19 @@ have, `acks::Awaited` holds what every sender awaits on every port, and the
 switch shows it each Ack that is heard.  `arngll::send` makes the tries for a
 client and for a relay alike.  The switch cannot wait, so it hands a frame that
 is to be sent on until it is acknowledged to the task `arngll::relay`.
+
+An Ack names a frame only by the checksum of its octets.  On a port without
+security, two clients that send the same octets to one station at the same time
+therefore await the same Ack.  The other station sends one for each frame that
+it hears, so each Ack that is heard ends the wait of one sender and no other
+(`acks::Awaited::heard`), and no more senders are told of an acknowledgment
+than Acks were heard.  The one told is the one whose try has waited longest,
+since the station acknowledges frames in the order in which they came.  That is
+a guess where a frame was lost: if only the second of the two was heard, its Ack
+is taken for the first's, and it is the second that goes again.  A sender is
+also told too much if the Ack it is given answers another sender's retry.  The
+specification has nothing in an Ack that would tell the two apart.  On a secured
+port every frame has a counter of its own, and the question does not arise.
 
 At most 64 frames may be waiting for an Ack, a client's and a relay's alike and
 on all ports together (`acks::Awaited::hold`).  A frame beyond that goes once,
