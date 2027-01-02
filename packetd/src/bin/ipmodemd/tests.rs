@@ -403,11 +403,16 @@ fn on_link(payload: &[u8]) -> modem::TransmitRequest {
         framing: 0,
         payload: Bytes::copy_from_slice(payload),
         skip_persistence: false,
+        longest_wait_ns: None,
     }
 }
 
 async fn transmitted(ipmodemd: &Ipmodemd, payload: &[u8]) -> modem::TransmitResponse {
-    ipmodemd.transmit_frame(on_link(payload)).await
+    answered(ipmodemd, on_link(payload)).await
+}
+
+async fn answered(ipmodemd: &Ipmodemd, request: modem::TransmitRequest) -> modem::TransmitResponse {
+    answer(ipmodemd.transmit_frame(request).await).await
 }
 
 async fn hearing(ipmodemd: &Arc<Ipmodemd>) -> <Service as Modem>::ReceiveFramesStream {
@@ -482,7 +487,7 @@ async fn arngll_frames_and_acknowledgments_cross_between_the_channels_of_two_mod
     let data = asking(ham("N7LEM"), "KZ2X", None);
     let answer = transmitted(&a, &data).await;
     let error = "no route names ARNGLL station N7LEM and it has not been heard".to_owned();
-    assert_eq!(answer, modem::TransmitResponse { accepted: false, error, no_route: true });
+    assert_eq!(answer, modem::TransmitResponse { no_route: true, ..refused(error) });
 
     let to_everyone = arngll(HamAddr::BROADCAST, "N7LEM", None);
     assert_eq!(transmitted(&b, &to_everyone).await, accepted());
@@ -513,7 +518,7 @@ async fn an_arngll_acknowledgment_needs_no_word_and_goes_only_where_the_frame_ca
     let mut heard = hearing(&ipmodemd).await;
     let acknowledgment = ack("KZ2X", 0x8515);
     let error = "no frame has been heard that asks for the ARNGLL acknowledgment 8515".to_owned();
-    let unasked = modem::TransmitResponse { accepted: false, error, no_route: true };
+    let unasked = modem::TransmitResponse { no_route: true, ..refused(error) };
     assert_eq!(transmitted(&ipmodemd, &acknowledgment).await, unasked);
 
     let asks = asking(ham("KZ2X"), "N7LEM", None);
@@ -586,6 +591,63 @@ async fn the_frames_of_a_stream_are_answered_in_order_and_a_refused_one_does_not
     assert_eq!(received(&peer).await, with_trailer(&last));
 }
 
+#[tokio::test]
+async fn a_frame_that_may_not_wait_at_all_is_sent_to_no_peer_and_is_answered_too_late() {
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let ipmodemd = started(&over_udp("127.0.0.1", port_of(&peer)), no_names()).await;
+    let waiting = |longest_wait_ns, info| modem::TransmitRequest {
+        longest_wait_ns,
+        ..on_link(&to_n7lem(info))
+    };
+    assert_eq!(answered(&ipmodemd, waiting(Some(0), b"late")).await, too_late());
+    assert_eq!(answered(&ipmodemd, waiting(Some(60_000_000_000), b"timely")).await, accepted());
+    assert_eq!(received(&peer).await, with_trailer(&to_n7lem(b"timely")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_frame_queued_for_a_tcp_peer_past_its_deadline_is_not_written_and_is_answered_too_late() {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut stream = Vec::new();
+
+    let (timely, taken) = Outgoing::new(b"timely".to_vec(), Some(deadline));
+    tokio::time::advance(Duration::from_secs(59)).await;
+    timely.write_to(&mut stream).await.unwrap();
+    assert_eq!(answer(Ok(taken)).await, accepted());
+
+    let (late, taken) = Outgoing::new(b"late".to_vec(), Some(deadline));
+    tokio::time::advance(Duration::from_secs(1)).await;
+    late.write_to(&mut stream).await.unwrap();
+    assert_eq!(answer(Ok(taken)).await, too_late());
+
+    let (unhurried, taken) = Outgoing::new(b" and unhurried".to_vec(), None);
+    assert_eq!(answer(Ok(taken)).await, accepted());
+    unhurried.write_to(&mut stream).await.unwrap();
+    assert_eq!(stream, b"timely and unhurried");
+}
+
+#[tokio::test]
+async fn a_frame_with_a_deadline_is_refused_if_the_connection_ends_before_it_is_written() {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let (queued, taken) = Outgoing::new(b"never written".to_vec(), Some(deadline));
+    drop(queued);
+    let why = "the TCP connection ended before the frame was written";
+    assert_eq!(answer(Ok(taken)).await, refused(why.to_owned()));
+}
+
+#[tokio::test]
+async fn a_frame_with_a_deadline_crosses_to_a_tcp_peer_that_is_connected() {
+    let slave = started(&listening_over_tcp(), no_names()).await;
+    let stream_at = slave.listeners.at("socket.tcp0").expect("it listens for its peer");
+    let master = started(&connecting_over_tcp("127.0.0.1", stream_at.port()), no_names()).await;
+    both_connected(&slave, &master).await;
+    let mut at_slave = hearing(&slave).await;
+    let frame = to_n7lem(b"timely");
+    let request =
+        modem::TransmitRequest { longest_wait_ns: Some(60_000_000_000), ..on_link(&frame) };
+    assert_eq!(answered(&master, request).await, accepted());
+    assert_eq!(next(&mut at_slave).await.payload, frame);
+}
+
 fn port_of(socket: &UdpSocket) -> u16 {
     socket.local_addr().unwrap().port()
 }
@@ -656,13 +718,12 @@ channel "lost" {{ route "n7lem" udp "udp" "n3hym.example.net" {port}; }}
     let ipmodemd = started(&config, Arc::clone(&names)).await;
     let found = to_n7lem(b"found");
     let on_lost = || {
-        ipmodemd
-            .transmit_frame(modem::TransmitRequest { channel: "lost".into(), ..on_link(&found) })
+        answered(&ipmodemd, modem::TransmitRequest { channel: "lost".into(), ..on_link(&found) })
     };
 
     let refused = on_lost().await;
     let error = "the peer's address is not known".to_owned();
-    assert_eq!(refused, modem::TransmitResponse { accepted: false, error, no_route: false });
+    assert_eq!(refused, modem::TransmitResponse { error, ..Default::default() });
     assert!(transmitted(&ipmodemd, &to_n7lem(b"a frame")).await.accepted);
     assert_eq!(received(&peer).await, with_trailer(&to_n7lem(b"a frame")));
 
@@ -1039,11 +1100,11 @@ channel "link" {{
     for frame in unknown.map(|rest| frame("1RNHUB", "KZ2X-15", &[], rest)) {
         let answer = transmitted(&ipmodemd, &frame).await;
         let error = "no route names 1RNHUB and it has not been heard".to_owned();
-        assert_eq!(answer, modem::TransmitResponse { accepted: false, error, no_route: true });
+        assert_eq!(answer, modem::TransmitResponse { no_route: true, ..refused(error) });
     }
     let answer = transmitted(&ipmodemd, &frame("NODES", "KZ2X-15", &[], SABME)).await;
     let error = "no route names NODES and it has not been heard".to_owned();
-    assert_eq!(answer, modem::TransmitResponse { accepted: false, error, no_route: true });
+    assert_eq!(answer, modem::TransmitResponse { no_route: true, ..refused(error) });
 
     let qst = ui("QST", "KZ2X", &[]);
     assert!(transmitted(&ipmodemd, &qst).await.accepted);

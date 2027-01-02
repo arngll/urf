@@ -41,28 +41,52 @@ impl crate::ptt::Ptt for Radio {
     }
 }
 
+struct Requested {
+    framing: config::Framing,
+    skip_persistence: bool,
+    deadline: Option<Duration>,
+}
+
+fn hdlc_by(deadline: Option<Duration>) -> Requested {
+    Requested { framing: config::Framing::Hdlc, skip_persistence: false, deadline }
+}
+
+struct Heard {
+    keyed_at: Vec<Duration>,
+    answers: Vec<TxResult>,
+}
+
 fn keyed_at(
     requested: &[(config::Framing, bool)],
     carrier_at_first: bool,
     wins_from: Duration,
 ) -> Vec<Duration> {
+    let requested: Vec<Requested> = requested
+        .iter()
+        .map(|&(framing, skip_persistence)| Requested { framing, skip_persistence, deadline: None })
+        .collect();
+    transmit(&requested, carrier_at_first, wins_from).keyed_at
+}
+
+fn transmit(requested: &[Requested], carrier_at_first: bool, wins_from: Duration) -> Heard {
+    let start = Instant::now();
     let elapsed = Arc::new(Mutex::new(Duration::ZERO));
     let keyed_at = Arc::new(Mutex::new(Vec::new()));
     let (output, _input) = twaudio::backend::loopback_pair(1 << 21);
     let mut transmitter = on_a_clear_channel(output);
     transmitter.dcd.store(carrier_at_first, Ordering::Relaxed);
-    transmitter.clock = Box::new(Clock {
-        start: Instant::now(),
-        elapsed: elapsed.clone(),
-        dcd: transmitter.dcd.clone(),
-    });
+    transmitter.clock =
+        Box::new(Clock { start, elapsed: elapsed.clone(), dcd: transmitter.dcd.clone() });
     let drawn_at = elapsed.clone();
     transmitter.draw =
         Box::new(move || if *drawn_at.lock().unwrap() < wins_from { 64 } else { 63 });
     transmitter.ptt = Box::new(Radio { elapsed, keyed_at: keyed_at.clone() });
 
     let (requests, receiver) = std::sync::mpsc::channel();
-    for &(framing, skip_persistence) in requested {
+    let mut responses = Vec::new();
+    for &Requested { framing, skip_persistence, deadline } in requested {
+        let (reply, response) = tokio::sync::oneshot::channel();
+        responses.push(response);
         requests
             .send(TxRequest {
                 payload: bytes::Bytes::from_static(
@@ -71,7 +95,8 @@ fn keyed_at(
                 framing,
                 modulation: Modulation::Afsk1200,
                 skip_persistence,
-                reply: tokio::sync::oneshot::channel().0,
+                deadline: deadline.map(|deadline| start + deadline),
+                reply,
             })
             .unwrap();
     }
@@ -86,8 +111,9 @@ fn keyed_at(
     };
     run_tx(&channel, transmitter, &receiver);
 
-    let keyed_at = keyed_at.lock().unwrap();
-    keyed_at.clone()
+    let answers = responses.iter_mut().map(|response| response.try_recv().unwrap()).collect();
+    let keyed_at = keyed_at.lock().unwrap().clone();
+    Heard { keyed_at, answers }
 }
 
 const NEVER: Duration = Duration::MAX;
@@ -124,4 +150,47 @@ fn each_burst_waits_as_its_first_frame_asks() {
         keyed_at(&requested, true, Duration::from_millis(900)),
         [Duration::from_millis(500), Duration::from_millis(900)]
     );
+}
+
+fn over_a_carrier_until_500_ms(deadlines: &[Option<u64>]) -> Heard {
+    let requested: Vec<Requested> =
+        deadlines.iter().map(|deadline| hdlc_by(deadline.map(Duration::from_millis))).collect();
+    transmit(&requested, true, Duration::ZERO)
+}
+
+#[test]
+fn a_frame_whose_deadline_passes_while_the_channel_is_busy_is_not_sent_and_is_answered_too_late() {
+    for deadline in [0, 400, 500] {
+        let heard = over_a_carrier_until_500_ms(&[Some(deadline)]);
+        assert_eq!(heard.keyed_at, [], "{deadline} ms");
+        assert_eq!(heard.answers, [TxResult::TooLate], "{deadline} ms");
+    }
+}
+
+#[test]
+fn a_frame_whose_channel_clears_before_its_deadline_is_sent() {
+    let heard = over_a_carrier_until_500_ms(&[Some(501)]);
+    assert_eq!(heard.keyed_at, [Duration::from_millis(500)]);
+    assert_eq!(heard.answers, [TxResult::Accepted]);
+}
+
+#[test]
+fn a_frame_with_no_deadline_waits_until_the_channel_is_clear() {
+    let heard = over_a_carrier_until_500_ms(&[None]);
+    assert_eq!(heard.keyed_at, [Duration::from_millis(500)]);
+    assert_eq!(heard.answers, [TxResult::Accepted]);
+}
+
+#[test]
+fn a_frame_behind_one_that_is_too_late_is_sent_when_the_channel_clears() {
+    let heard = over_a_carrier_until_500_ms(&[Some(200), None]);
+    assert_eq!(heard.keyed_at, [Duration::from_millis(500)]);
+    assert_eq!(heard.answers, [TxResult::TooLate, TxResult::Accepted]);
+}
+
+#[test]
+fn a_frame_whose_deadline_passed_behind_another_does_not_join_its_burst() {
+    let heard = over_a_carrier_until_500_ms(&[None, Some(400), Some(501)]);
+    assert_eq!(heard.keyed_at, [Duration::from_millis(500)]);
+    assert_eq!(heard.answers, [TxResult::Accepted, TxResult::TooLate, TxResult::Accepted]);
 }

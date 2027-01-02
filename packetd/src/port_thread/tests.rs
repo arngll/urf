@@ -709,7 +709,7 @@ fn a_hello_is_given_to_the_modem_with_where_to_say_that_it_went_out() {
     let leaving = Leaving { waits, ..leaving(b"hello") };
     port.transmit_to_modem(Departure { leaving, skip_persistence: false });
     assert!(!went_out.is_told());
-    ch._out_rx.try_recv().unwrap().went_out.unwrap().tell();
+    ch._out_rx.try_recv().unwrap().waits.tell_went_out();
     assert!(went_out.is_told());
 }
 

@@ -6,6 +6,7 @@ use bytes::Bytes;
 
 use super::*;
 use crate::neighbor::tests::logged;
+use crate::port::WentOut;
 
 #[test]
 fn a_modem_came_back_only_after_it_was_seen_down() {
@@ -142,7 +143,7 @@ fn transmit_request_fields() {
         payload: bytes::Bytes::from_static(&[0xDE, 0xAD]),
         skip_persistence: false,
         link: None,
-        went_out: None,
+        waits: Waits::AsLongAsItTakes,
     };
     assert_eq!(req.modulation, modem_api::Modulation::Afsk1200);
     assert_eq!(req.framing, modem_api::Framing::Fx25);
@@ -532,7 +533,7 @@ fn a_frame_with_no_modem_to_send_it_is_a_warning_for_each_attempt_and_the_last_s
         payload: Bytes::from_static(b"for nobody"),
         skip_persistence: false,
         link: None,
-        went_out: None,
+        waits: Waits::AsLongAsItTakes,
     };
     let warnings = warnings_while(no_modem_for(Duration::from_secs(4), Some(request)));
     let transmit: Vec<_> =
@@ -674,13 +675,19 @@ impl Transmission {
 
     fn answer(&self, accepted: bool, error: &str) {
         let error = error.to_owned();
-        let result = modem_api::TransmitResponse { accepted, error, no_route: false };
+        let result = modem_api::TransmitResponse { accepted, error, ..Default::default() };
         self.results.send(Ok(result)).unwrap();
     }
 
     fn answer_no_route(&self) {
         let error = "no route names N7LEM and it has not been heard".to_owned();
-        let result = modem_api::TransmitResponse { accepted: false, error, no_route: true };
+        let result = modem_api::TransmitResponse { error, no_route: true, ..Default::default() };
+        self.results.send(Ok(result)).unwrap();
+    }
+
+    fn answer_too_late(&self) {
+        let error = "the channel was not clear before the frame's deadline".to_owned();
+        let result = modem_api::TransmitResponse { error, too_late: true, ..Default::default() };
         self.results.send(Ok(result)).unwrap();
     }
 }
@@ -692,7 +699,7 @@ fn in_fx25(payload: &'static [u8]) -> TransmitRequest {
         payload: Bytes::from_static(payload),
         skip_persistence: false,
         link: None,
-        went_out: None,
+        waits: Waits::AsLongAsItTakes,
     }
 }
 
@@ -703,6 +710,7 @@ fn on_2m(payload: &'static [u8]) -> modem_api::TransmitRequest {
         framing: modem_api::Framing::Fx25.into(),
         payload: Bytes::from_static(payload),
         skip_persistence: false,
+        longest_wait_ns: None,
     }
 }
 
@@ -860,25 +868,57 @@ async fn a_frame_for_a_modem_that_is_not_there_does_not_make_the_port_sending() 
 }
 
 #[tokio::test]
-async fn a_hello_has_gone_out_when_the_modem_accepts_it_and_not_when_it_refuses_it() {
+async fn a_hello_has_gone_out_when_the_modem_accepts_it_and_not_when_it_refuses_or_drops_it() {
     let mut transmitting = Transmitting::start().await;
     let refused = WentOut::default();
+    let too_late = WentOut::default();
     let accepted = WentOut::default();
-    for went_out in [&refused, &accepted] {
-        let hello = TransmitRequest { went_out: Some(went_out.clone()), ..in_fx25(b"hello") };
+    let until = Instant::now() + Duration::from_secs(60);
+    for went_out in [&refused, &too_late, &accepted] {
+        let waits = Waits::HelloUntil { until, went_out: went_out.clone() };
+        let hello = TransmitRequest { waits, ..in_fx25(b"hello") };
         transmitting.port.try_send(hello).unwrap();
     }
     let mut modem = transmitting.opened().await;
-    modem.frame().await;
-    modem.frame().await;
+    for _ in 0..3 {
+        modem.frame().await;
+    }
     assert!(!accepted.is_told());
     modem.answer(false, "no such channel");
+    modem.answer_too_late();
     modem.answer(true, "");
     let told = tokio::time::timeout(PATIENCE, async {
         while !accepted.is_told() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     });
-    told.await.expect("the modem accepted the second hello");
+    told.await.expect("the modem accepted the last hello");
     assert!(!refused.is_told());
+    assert!(!too_late.is_told());
+}
+
+#[test]
+fn a_frame_is_handed_over_with_what_is_left_of_its_wait_and_any_other_with_no_limit() {
+    let now = Instant::now();
+    let until = now + Duration::from_secs(45);
+    let past = now.checked_sub(Duration::from_secs(1)).unwrap();
+    for (waits, longest_wait_ns) in [
+        (Waits::SentOnUntil(until), Some(45_000_000_000)),
+        (Waits::HelloUntil { until, went_out: WentOut::default() }, Some(45_000_000_000)),
+        (Waits::SentOnUntil(past), Some(0)),
+        (Waits::AsLongAsItTakes, None),
+    ] {
+        let (request, _) = TransmitRequest { waits, ..in_fx25(b"frame") }.on_channel("2m", now);
+        assert_eq!(request, modem_api::TransmitRequest { longest_wait_ns, ..on_2m(b"frame") });
+    }
+}
+
+#[test]
+fn a_frame_the_modem_dropped_at_its_deadline_is_counted_apart_from_one_it_refused() {
+    let answer = modem_api::TransmitResponse::default();
+    let accepted = modem_api::TransmitResponse { accepted: true, ..answer.clone() };
+    let too_late = modem_api::TransmitResponse { too_late: true, ..answer.clone() };
+    assert_eq!(dropped_for(&accepted), None);
+    assert_eq!(dropped_for(&answer), Some("transmit_rejected"));
+    assert_eq!(dropped_for(&too_late), Some("modem_too_late"));
 }

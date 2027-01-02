@@ -77,6 +77,7 @@ impl Peer {
             framing: Framing::Hdlc.into(),
             payload: frame.encode(),
             skip_persistence: false,
+            longest_wait_ns: None,
         };
         self.transmitting.send(request).await.expect("the modem takes the frame");
         let answer = self.results.message().await.expect("the modem answers the frame");

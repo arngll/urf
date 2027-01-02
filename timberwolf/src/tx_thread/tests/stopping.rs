@@ -72,6 +72,7 @@ fn queue(
             framing,
             modulation: Modulation::Afsk1200,
             skip_persistence: false,
+            deadline: None,
             reply,
         })
         .unwrap();

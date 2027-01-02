@@ -36,6 +36,7 @@ fn sent_in_stereo(modulation: Modulation) -> Vec<[f32; 2]> {
             framing: HDLC,
             modulation,
             skip_persistence: false,
+            deadline: None,
             reply,
         })
         .unwrap();

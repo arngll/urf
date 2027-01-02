@@ -142,6 +142,7 @@ fn request(
         framing: config::Framing::Hdlc,
         modulation,
         skip_persistence: false,
+        deadline: None,
         reply,
     };
     (request, answer)
@@ -246,7 +247,7 @@ fn a_transmitter_deferring_to_a_carrier_keys_once_it_drops() {
         let result = {
             let dcd = Arc::clone(&dcd);
             loom::thread::spawn(move || {
-                transmitter.wait_for_clear_channel("loom", transmitter.access.persistence);
+                transmitter.wait_for_clear_channel("loom", transmitter.access.persistence, None);
                 assert!(!dcd.load(Ordering::Relaxed), "keyed over a carrier");
                 transmitter.play(&[0.0; 4], "loom")
             })

@@ -76,7 +76,22 @@ fn on(channel: &str, byte: u8) -> modem::TransmitRequest {
         framing: 0,
         payload: Bytes::from(vec![byte]),
         skip_persistence: false,
+        longest_wait_ns: None,
     }
+}
+
+#[tokio::test]
+async fn a_frame_that_may_not_wait_at_all_is_not_delivered_and_is_answered_too_late() {
+    let names = ["2m".to_owned()];
+    let channels = Channels::new(&names, &[], &[], &[], &[], Duration::ZERO).unwrap();
+    let ether = Ether::new(channels, 1);
+    let mut heard = ether.channels.named("2m").unwrap().listeners.subscribe();
+    let waiting =
+        |longest_wait_ns, byte| modem::TransmitRequest { longest_wait_ns, ..on("2m", byte) };
+    let from = Connection::from(1);
+    assert_eq!(ether.transmit_from(from, waiting(Some(0), 1)), too_late());
+    assert_eq!(ether.transmit_from(from, waiting(Some(1), 2)), accepted());
+    assert_eq!(heard.try_recv().unwrap().frame.payload, vec![2]);
 }
 
 #[tokio::test]

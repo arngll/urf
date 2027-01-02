@@ -383,15 +383,48 @@ pub(crate) mod tests {
             framing: modem_api::Framing::Hdlc as i32,
             payload: bytes::Bytes::from_static(payload),
             skip_persistence: false,
+            longest_wait_ns: None,
         }
     }
 
     pub(crate) fn accepted() -> modem_api::TransmitResponse {
-        modem_api::TransmitResponse { accepted: true, error: String::new(), no_route: false }
+        modem_api::TransmitResponse { accepted: true, ..Default::default() }
     }
 
     fn refused(error: &str) -> modem_api::TransmitResponse {
-        modem_api::TransmitResponse { accepted: false, error: error.into(), no_route: false }
+        modem_api::TransmitResponse { error: error.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_frames_deadline_is_its_longest_wait_from_when_the_request_is_taken() {
+        let (tx_sender, requests) = std::sync::mpsc::channel::<TxRequest>();
+        let (svc, _, _) = service_with(vec![], tx_sender);
+        let taken_at = Instant::now();
+        let waits_45_s = modem_api::TransmitRequest {
+            longest_wait_ns: Some(45_000_000_000),
+            ..on("test-ch", b"")
+        };
+        for request in [waits_45_s, on("test-ch", b"")] {
+            queue(&svc.channels, request, taken_at).unwrap();
+        }
+        let deadlines: Vec<_> = requests.try_iter().map(|request| request.deadline).collect();
+        assert_eq!(deadlines, [Some(taken_at + Duration::from_secs(45)), None]);
+    }
+
+    #[tokio::test]
+    async fn a_frame_dropped_at_its_deadline_is_answered_too_late() {
+        let (tx_sender, requests) = std::sync::mpsc::channel::<TxRequest>();
+        let (svc, _, _) = service_with(vec![], tx_sender);
+        let mut answers = svc.answers(tokio_stream::iter([Ok(on("test-ch", b"late"))]));
+        assert!(answers.next().now_or_never().is_none());
+        requests.try_recv().unwrap().reply.send(TxResult::TooLate).unwrap();
+        let too_late = modem_api::TransmitResponse {
+            accepted: false,
+            error: "the channel was not clear before the frame's deadline".into(),
+            no_route: false,
+            too_late: true,
+        };
+        assert_eq!(answers.next().await.unwrap().unwrap(), too_late);
     }
 
     #[tokio::test]

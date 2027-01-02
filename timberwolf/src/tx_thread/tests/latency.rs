@@ -90,6 +90,7 @@ fn a_full_burst_plays_to_its_end_on_a_card_that_buffers() {
                 framing: config::Framing::Hdlc,
                 modulation: Modulation::Afsk1200,
                 skip_persistence: false,
+                deadline: None,
                 reply,
             })
             .unwrap();

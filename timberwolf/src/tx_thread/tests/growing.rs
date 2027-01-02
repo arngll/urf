@@ -158,6 +158,7 @@ fn transmit_on(channel: &Transmitting, arrivals: &[Arrival], crawling: bool) -> 
                     framing: arrival.framing,
                     modulation,
                     skip_persistence: false,
+                    deadline: None,
                     reply,
                 },
             )
