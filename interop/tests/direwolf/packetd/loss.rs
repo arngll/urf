@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use crate::packetd::frames::{information, rejects};
 use crate::packetd::lossy::Lost;
 use crate::packetd::station::{DIREWOLF, PACKETD, Setup};
+use interop::frames::{information, rejects};
 
 const LINES: [&str; 4] = ["line 0\r", "line 1\r", "line 2\r", "line 3\r"];
 

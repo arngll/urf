@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use crate::packetd::frames::{information, moduli, unnumbered, xids};
 use crate::packetd::station::{DIREWOLF, PACKETD, Setup};
+use interop::frames::{information, moduli, unnumbered, xids};
 
 const PACKETD_ANSWER: [&str; 6] = [
     "classes 2100",

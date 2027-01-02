@@ -309,7 +309,7 @@ station started from the last
 ## Crates beside the programs
 
 `interop` is the package of every test that starts another program:
-LinBPQ, JNOS2, Direwolf, rax25, the Linux guest, a libax25 program,
+LinBPQ, JNOS2, Direwolf, OpenTNC, rax25, the Linux guest, a libax25 program,
 FPAC, FluxNet or a daemon of ours.  It is an ordinary member of the workspace, so an ordinary
 build compiles it.  The default nextest profile leaves its tests out,
 and `tools/interop.sh` runs them with a profile of their own.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use crate::packetd::frames::information;
 use crate::packetd::station::{DIREWOLF, PACKETD, Setup};
+use interop::frames::information;
 
 fn message(sender: &str) -> String {
     let line = format!("{sender:<39}\r");

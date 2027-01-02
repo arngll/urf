@@ -91,7 +91,7 @@ a baseline behind, the check stays blocked until it is recorded again.
 | `metrics.sh` | No function's complexity and no crate's count of exact clones rises above its baseline, and a new function is within the limits on complexity and length. |
 | `tla.sh` | Every model's configurations have a current result from TLC, and it is the one that `manifest.json` expects.  `--run` runs TLC.  With `--traces`, the traces that the paired AX.25 tests take of the code match `ax25_connected.tla`. |
 | `tla-traces.sh` | Runs `tla.sh --traces`, so that the daily run has it as a check of its own. |
-| `interop.sh` | The tests of the package `interop` pass: against LinBPQ, JNOS2, Direwolf, rax25 and the Linux kernel's AX.25, NET/ROM and ROSE, with the programs of ax25-apps, ax25-tools and FPAC on lsockemud, and between the workspace's daemons.  So do the ignored unit tests that make network devices or start packetd. |
+| `interop.sh` | The tests of the package `interop` pass: against LinBPQ, JNOS2, Direwolf, OpenTNC, rax25 and the Linux kernel's AX.25, NET/ROM and ROSE, with the programs of ax25-apps, ax25-tools and FPAC on lsockemud, and between the workspace's daemons.  So do the ignored unit tests that make network devices or start packetd. |
 | `linux-vm.sh` | Reports whether the QEMU guest that the live tests against the Linux kernel run on is up, starts it, and stops it. |
 | `fuzz.sh` | Every fuzz target runs the number of executions that `fuzz.json` gives it, within its time limit and without a finding. |
 | `kani.sh` | The Kani proofs listed in `kani.json` hold. |
@@ -273,6 +273,49 @@ under `tests.missing_dependency` with the tests of `interop::linux`.
 A `DIREWOLF_BIN` without the correction makes the tests fail, because
 Direwolf refuses the callsign they register.  If the copy in the cache
 lacks the correction, the script builds it again.
+
+`interop.sh` builds OpenTNC for a PC, which is Zephyr's `native_sim`
+board, with cmake from `OPENTNC_SRC`, `/home/cross/reference/opentnc` by
+default, whose two submodules must be checked out.  The build needs
+Zephyr 4.5.1, and the script does not fetch it.  `ZEPHYR_BASE` names
+Zephyr's tree, which is `zephyr-interop-4.5.1/zephyr` in the cache by
+default, and if there is a `venv/bin` beside the tree, the script puts it
+first in the path, for the Python modules that Zephyr's build uses.  The
+script builds in a copy of the source under `opentnc-interop-build` in its
+cache, and leaves the build's output in `opentnc-interop-build.log` beside
+it.  `OPENTNC_BIN`, if set, names a built `zephyr.exe` to use instead.
+When there is no source, its submodules are missing, there is no Zephyr,
+or the build fails, the tests of `interop::opentnc` are listed as
+Direwolf's are.
+
+Those tests also need the Linux guest.  OpenTNC is tested as a station on
+the air, with its own modem and its own AX.25, and not as a KISS TNC.  It
+runs in the guest beside timberwolf, and the two hear each other on the
+loopback sound card.  The PC build reads the audio it receives from one
+file and writes what it sends to another, and
+`interop/src/guest/files/opentnc.py` carries both between those files
+and the card.  The same program serves OpenTNC's console on a TCP port,
+which is how a test types its commands.
+
+The tests run against a corrected OpenTNC.  Every correction is in
+`board_posix.c`, which only the PC build has, and none is in its modem or
+its AX.25:
+
+- The PC build gives what arrives on its serial port to the KISS decoder
+  and sends only what the KISS encoder has, so its console cannot be
+  reached.  The copy starts out of KISS mode, and while it is out of KISS
+  mode it passes the octets to and from the console.  It takes an octet
+  from the port only when the console has room for it, so that a text
+  typed faster than the link carries it is not lost.
+- The thread that reads the received audio never gives way while audio
+  keeps arriving, and nothing else runs.  The copy has it sleep for five
+  milliseconds after each block.
+- The PC build works out the step through its sine table in whole cycles
+  of a clock of 1 MHz, and the tone meant to be 2200 Hz comes out near
+  3.9 kHz.  The copy counts the phase exactly.
+
+The build also sets Zephyr's clock to 1000 ticks a second.  If the copy
+in the cache lacks the corrections, the script builds it again.
 
 ### Real-time measurement conditions
 

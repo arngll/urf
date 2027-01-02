@@ -6,18 +6,18 @@
 # module among them, and a twgpu and a
 # twmodem psk_clean whose ignored tests fail if anything runs them.
 # The fixture's tests check that PACKETD_BIN holds the built packetd and
-# that LINBPQ_BIN, JNOS2_BIN, DIREWOLF_BIN and RAX25_BIN name what they
-# should, and one writes a file where PACKETD_TEST_LOGS says.  LinBPQ,
-# JNOS2, Direwolf and rax25 are stubs: found in the cache, built from a
-# stub LINBPQ_SRC, DIREWOLF_SRC or RAX25_SRC, named by LINBPQ_BIN,
-# JNOS2_BIN and DIREWOLF_BIN, or missing.  No LinBPQ, JNOS2, Direwolf,
-# rax25 or packetd is started.
+# that LINBPQ_BIN, JNOS2_BIN, DIREWOLF_BIN, OPENTNC_BIN and RAX25_BIN name
+# what they should, and one writes a file where PACKETD_TEST_LOGS says.
+# LinBPQ, JNOS2, Direwolf, OpenTNC and rax25 are stubs: found in the cache,
+# built from a stub LINBPQ_SRC, DIREWOLF_SRC, OPENTNC_SRC or RAX25_SRC, named
+# by LINBPQ_BIN, JNOS2_BIN, DIREWOLF_BIN and OPENTNC_BIN, or missing.  No
+# LinBPQ, JNOS2, Direwolf, OpenTNC, rax25 or packetd is started.
 # Emits JSON; exit 0 = every case holds, exit 2 = blocked, 1 = this
 # script failed.
 cd "$(dirname "$0")/.." || exit 1
 
 unset GIT_DIR GIT_WORK_TREE LINBPQ_BIN LINBPQ_SRC JNOS2_BIN JNOS2_SRC DIREWOLF_BIN DIREWOLF_SRC \
-  RAX25_BIN RAX25_SRC \
+  OPENTNC_BIN OPENTNC_SRC ZEPHYR_BASE RAX25_BIN RAX25_SRC \
   LINUX_VM FIXTURE_VM PACKETD_TEST_LOGS FIXTURE_FAILS_WITH
 fixture=$(mktemp -d) || exit 1
 trap 'rm -rf "$fixture"' EXIT HUP INT TERM
@@ -36,7 +36,8 @@ printf '#define FIXTURE 1\n' >"$f/librax25/include/netax25/axlib.h"
 printf '#!/bin/sh\nexit 1\n' >"$f/stubs/linbpq/linbpq"
 printf '#!/bin/sh\nexit 1\n' >"$f/stubs/jnos"
 printf '#!/bin/sh\nexit 1\n' >"$f/stubs/direwolf"
-chmod +x "$f/stubs/linbpq/linbpq" "$f/stubs/jnos" "$f/stubs/direwolf"
+printf '#!/bin/sh\nexit 1\n' >"$f/stubs/opentnc"
+chmod +x "$f/stubs/linbpq/linbpq" "$f/stubs/jnos" "$f/stubs/direwolf" "$f/stubs/opentnc"
 # LinBPQ's build links the binary, then sets its capabilities through sudo.
 printf 'linbpq:\n\tprintf "#!/bin/sh\\n" >linbpq && chmod +x linbpq\n\tsudo setcap "CAP_NET_RAW=ep" linbpq\n' \
   >"$f/stubs/linbpq-src/makefile"
@@ -55,6 +56,50 @@ direwolf_source() {
     "$4" "$5" "$6" >"$3/tq.c"
 }
 direwolf_source '>= MAX_RADIO_CHANS' '== MEDIUM_RADIO' "$f/stubs/direwolf-src/src" '' '' ''
+mkdir -p "$f/stubs/opentnc-src/src" "$f/stubs/opentnc-src/libcorrect" "$f/stubs/opentnc-src/zlib" \
+  "$f/stubs/opentnc-bare/src" "$f/stubs/zephyr" "$f/opentnc-want" || exit 1
+cat >"$f/stubs/opentnc-src/CMakeLists.txt" <<'EOF'
+cmake_minimum_required(VERSION 3.16)
+project(opentnc NONE)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/zephyr)
+add_custom_target(zephyr ALL COMMAND cp /bin/true ${CMAKE_BINARY_DIR}/zephyr/zephyr.exe)
+EOF
+: >"$f/stubs/opentnc-src/libcorrect/CMakeLists.txt"
+: >"$f/stubs/opentnc-src/zlib/CMakeLists.txt"
+cat >"$f/stubs/opentnc-src/src/board_posix.c" <<'EOF'
+void board_set_tx_freq(uint32_t hz) {
+  cycles_per_sine_step = sys_clock_hw_cycles_per_sec() / hz / sinetable_count;
+}
+    while (uart_poll_in(uart, &rx_buffer) == 0) {
+      kiss_decode_bytes_from_host(&rx_buffer, 1);
+    }
+    int tx_avail = kiss_encode_bytes_to_host(tx_buffer, sizeof(tx_buffer));
+  tnc_state.kiss_mode = true;
+    LOG_DBG("Feeding samples");
+    uint32_t cycle_delta =
+        sys_clock_hw_cycles_per_sec() / (1200 * 8 * OVERSAMPLING);
+    uint32_t steps_to_increment = cycle_delta / cycles_per_sine_step;
+    offset = (offset + steps_to_increment) % sinetable_count;
+    int16_t sample = sinetable[offset];
+EOF
+cp "$f/stubs/opentnc-src/CMakeLists.txt" "$f/stubs/opentnc-bare/" &&
+  cp "$f/stubs/opentnc-src/src/board_posix.c" "$f/stubs/opentnc-bare/src/" || exit 1
+cat >"$f/opentnc-want/board_posix.c" <<'EOF'
+void board_set_tx_freq(uint32_t hz) {
+  cycles_per_sine_step = hz;
+}
+    while ((tnc_state.kiss_mode || ring_buf_space_get(&host_inputbuffer) > 0) && uart_poll_in(uart, &rx_buffer) == 0) {
+      if (tnc_state.kiss_mode) kiss_decode_bytes_from_host(&rx_buffer, 1); else ring_buf_put(&host_inputbuffer, &rx_buffer, 1);
+    }
+    int tx_avail = kiss_encode_bytes_to_host(tx_buffer, sizeof(tx_buffer));
+    if (tx_avail <= 0) tx_avail = ring_buf_get(&host_outputbuffer, tx_buffer, sizeof(tx_buffer));
+  tnc_state.kiss_mode = false;
+    LOG_DBG("Feeding samples");
+    k_sleep(K_MSEC(5));
+    const int sample_rate = BAUDRATE * 8 * OVERSAMPLING;
+    offset = (offset + cycles_per_sine_step * sinetable_count) % (sinetable_count * sample_rate);
+    int16_t sample = sinetable[offset / sample_rate];
+EOF
 printf '#!/bin/sh\n: >"%s/sudo-ran"\n' "$f" >"$f/stubs/path/sudo"
 chmod +x "$f/stubs/path/sudo"
 mkdir -p "$f/vm" "$f/default-vm" && : >"$f/vm/ssh_config" && : >"$f/default-vm/ssh_config" || exit 1
@@ -177,6 +222,18 @@ mod packetd {
     }
 }
 EOF
+cat >"$f/interop/tests/opentnc.rs" <<'EOF'
+mod packetd {
+    mod audio {
+        #[test]
+        fn stands_opentnc_up() {
+            assert!(std::path::Path::new(&std::env::var("OPENTNC_BIN").unwrap()).is_file());
+            let dir = std::env::var("LINUX_VM").unwrap();
+            assert!(std::path::Path::new(&dir).join("ssh_config").is_file());
+        }
+    }
+}
+EOF
 cat >"$f/interop/tests/rax25.rs" <<'EOF'
 mod packetd {
     #[test]
@@ -295,7 +352,7 @@ run() {
   shift
   mkdir -p "$tmp"
   got=$(cd "$f" && env PATH="$f/stubs/path:$PATH" TMPDIR="$tmp" CARGO_TARGET_DIR="$f/target" \
-    DIREWOLF_BIN="$f/stubs/direwolf" "$@" tools/interop.sh $peers 2>/dev/null)
+    DIREWOLF_BIN="$f/stubs/direwolf" OPENTNC_BIN="$f/stubs/opentnc" "$@" tools/interop.sh $peers 2>/dev/null)
   jq -nc --argjson status "$?" --arg got "$got" \
     '{status: $status, report: ($got | fromjson? // {error: $got})}'
 }
@@ -508,6 +565,31 @@ dw_unbuilt=$(direwolf dw-unbuilt DIREWOLF_BIN="$f/stubs/empty/direwolf")
 dw_want=$(direwolf_text "$f/direwolf-want")
 dw_built_source=$(direwolf_text "$f/tmp-dw-built/direwolf-interop-build/src")
 dw_stale_source=$(direwolf_text "$f/tmp-dw-stale/direwolf-interop-build/src")
+opentnc() {
+  name=$1
+  shift
+  stub_libraries "$name"
+  run "$name" LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos" OPENTNC_BIN= \
+    ZEPHYR_BASE="$f/stubs/zephyr" "$@"
+}
+mkdir -p "$f/tmp-ot-cached/opentnc-interop-build/src" \
+  "$f/tmp-ot-cached/opentnc-interop-build/build/zephyr" \
+  "$f/tmp-ot-stale/opentnc-interop-build/build/zephyr" || exit 1
+cp "$f/opentnc-want/board_posix.c" "$f/tmp-ot-cached/opentnc-interop-build/src/"
+cp -r "$f/stubs/opentnc-src/src" "$f/tmp-ot-stale/opentnc-interop-build/"
+for c in ot-cached ot-stale; do
+  cp "$f/stubs/opentnc" "$f/tmp-$c/opentnc-interop-build/build/zephyr/zephyr.exe"
+done
+ot_cached=$(opentnc ot-cached OPENTNC_SRC=/nonexistent)
+ot_built=$(opentnc ot-built OPENTNC_SRC="$f/stubs/opentnc-src")
+ot_stale=$(opentnc ot-stale OPENTNC_SRC="$f/stubs/opentnc-src")
+ot_absent=$(opentnc ot-absent OPENTNC_SRC="$f/nonexistent")
+ot_bare=$(opentnc ot-bare OPENTNC_SRC="$f/stubs/opentnc-bare")
+ot_no_zephyr=$(opentnc ot-no-zephyr OPENTNC_SRC="$f/stubs/opentnc-src" ZEPHYR_BASE="$f/nonexistent")
+ot_unbuilt=$(opentnc ot-unbuilt OPENTNC_BIN="$f/stubs/empty/opentnc")
+ot_want=$(cat "$f/opentnc-want/board_posix.c")
+ot_built_source=$(cat "$f/tmp-ot-built/opentnc-interop-build/src/board_posix.c")
+ot_stale_source=$(cat "$f/tmp-ot-stale/opentnc-interop-build/src/board_posix.c")
 for c in two-peers fpac-only; do stub_libraries "$c"; done
 peers='linbpq jnos2'
 two_peers=$(run two-peers LINBPQ_BIN="$f/stubs/linbpq" JNOS2_BIN="$f/stubs/jnos")
@@ -528,6 +610,11 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   --argjson dw_cached "$dw_cached" --argjson dw_built "$dw_built" --argjson dw_stale "$dw_stale" \
   --argjson dw_absent "$dw_absent" --argjson dw_unbuilt "$dw_unbuilt" --arg dw_want "$dw_want" \
   --arg dw_built_source "$dw_built_source" --arg dw_stale_source "$dw_stale_source" \
+  --argjson ot_cached "$ot_cached" --argjson ot_built "$ot_built" --argjson ot_stale "$ot_stale" \
+  --argjson ot_absent "$ot_absent" --argjson ot_bare "$ot_bare" \
+  --argjson ot_no_zephyr "$ot_no_zephyr" --argjson ot_unbuilt "$ot_unbuilt" \
+  --arg ot_want "$ot_want" --arg ot_built_source "$ot_built_source" \
+  --arg ot_stale_source "$ot_stale_source" \
   --argjson ax_stale "$ax_stale" --argjson ax_no_listen "$ax_no_listen" \
   --argjson ax_no_axctl "$ax_no_axctl" --argjson ax_other "$ax_other" \
   --argjson ax_librax25 "$ax_librax25" --argjson ax_no_librax25 "$ax_no_librax25" \
@@ -559,6 +646,9 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
   def direwolf: {status, passed: .report.tests.passed, failed: .report.tests.failed,
                  direwolf: .report.direwolf, missing: .report.missing.direwolf,
                  missing_dependency: [.report.tests.missing_dependency[]? | select(.needs == "direwolf")]};
+  def opentnc: {status, passed: .report.tests.passed, failed: .report.tests.failed,
+                opentnc: .report.opentnc, missing: .report.missing.opentnc,
+                missing_dependency: [.report.tests.missing_dependency[]? | select(.needs == "opentnc")]};
   def rax25: {status, passed: .report.tests.passed, failed: .report.tests.failed,
               rax25: .report.rax25, missing: .report.missing,
               missing_dependency: .report.tests.missing_dependency};
@@ -578,14 +668,18 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
               "sbin/kissparms", "sbin/mheardd", "sbin/netrom_call", "sbin/netromd",
               "sbin/nrattach", "sbin/nrparms", "sbin/rose_call", "sbin/rsattach",
               "sbin/rsdwnlnk", "sbin/rsparms", "sbin/rxecho", "sbin/ttylinkd"];
-  def direwolf_runs($bin): {status: 0, passed: 43, failed: 0, direwolf: $bin, missing: null,
+  def direwolf_runs($bin): {status: 0, passed: 44, failed: 0, direwolf: $bin, missing: null,
                             missing_dependency: []};
-  def direwolf_waits($why): {status: 2, passed: 42, failed: 0, direwolf: null, missing: $why,
+  def direwolf_waits($why): {status: 2, passed: 43, failed: 0, direwolf: null, missing: $why,
                              missing_dependency: [needs("interop::direwolf"; "packetd::stands_direwolf_up"; "direwolf")]};
+  def opentnc_runs($bin): {status: 0, passed: 44, failed: 0, opentnc: $bin, missing: null,
+                           missing_dependency: []};
+  def opentnc_waits($why): {status: 2, passed: 43, failed: 0, opentnc: null, missing: $why,
+                            missing_dependency: [needs("interop::opentnc"; "packetd::audio::stands_opentnc_up"; "opentnc")]};
   [
     {name: "every test of interop and every ignored test runs but the skipped, which are named",
      got: ($cached | counts + {skipped: .report.tests.skipped}),
-     want: {status: 0, blocked: false, passed: 43, failed: 0, nextest: 0,
+     want: {status: 0, blocked: false, passed: 44, failed: 0, nextest: 0,
             skipped: skipped}},
     {name: "of the ignored tests, those that ran are not counted as ignored",
      got: ($cached | {ignored: .report.tests.ignored, not_run: .report.tests.not_run}),
@@ -607,29 +701,29 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
      want: {source: $corrected, sudo: false}},
     {name: "a LinBPQ cached without the correction is built again with it",
      got: {source: $stale_source, linbpq: $stale.report.linbpq, passed: $stale.report.tests.passed},
-     want: {source: $corrected, linbpq: "\($f)/tmp-stale/linbpq-interop-build", passed: 43}},
+     want: {source: $corrected, linbpq: "\($f)/tmp-stale/linbpq-interop-build", passed: 44}},
     {name: "LinBPQ is built from LINBPQ_SRC into the cache",
      got: ($built | counts + found),
-     want: {status: 0, blocked: false, passed: 43, failed: 0, nextest: 0,
+     want: {status: 0, blocked: false, passed: 44, failed: 0, nextest: 0,
             packetd: "\($f)/target/debug",
             linbpq: "\($f)/tmp-built/linbpq-interop-build",
             jnos2: "\($f)/stubs/jnos", missing: {}, missing_dependency: []}},
     {name: "no LinBPQ source blocks its tests as a missing dependency, and the rest run",
      got: ($no_linbpq | counts + found),
-     want: {status: 2, blocked: true, passed: 39, failed: 0, nextest: 0,
+     want: {status: 2, blocked: true, passed: 40, failed: 0, nextest: 0,
             packetd: "\($f)/target/debug", linbpq: null, jnos2: "\($f)/stubs/jnos",
             missing: {linbpq: "no LinBPQ source at \($f)/nonexistent (set LINBPQ_SRC or LINBPQ_BIN)"},
             missing_dependency: linbpq_tests}},
     {name: "a LINBPQ_BIN with nothing built and no JNOS2 source block both",
      got: ($neither | counts + found),
-     want: {status: 2, blocked: true, passed: 36, failed: 0, nextest: 0,
+     want: {status: 2, blocked: true, passed: 37, failed: 0, nextest: 0,
             packetd: "\($f)/target/debug", linbpq: null, jnos2: null,
             missing: {linbpq: "LINBPQ_BIN=\($f)/stubs/empty holds no built linbpq",
                       jnos2: "no JNOS2 source at \($f)/nonexistent (set JNOS2_SRC or JNOS2_BIN)"},
             missing_dependency: (linbpq_tests + jnos2_tests)}},
     {name: "a nextest killed partway blocks with its status",
      got: ($killed | counts),
-     want: {status: 2, blocked: true, passed: 42, failed: 0, nextest: 137}},
+     want: {status: 2, blocked: true, passed: 43, failed: 0, nextest: 137}},
     {name: "a nextest config nextest rejects blocks and says why",
      got: ($rejected | counts
            + {why: (.report.nextest.stderr // "" | split("\n")
@@ -642,15 +736,16 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
             missing: "no Linux VM at \($f)/no-vm (set LINUX_VM)",
             missing_dependency: [needs("interop::direwolf"; "packetd::audio::stands_the_linux_vm_up"; "linux_vm"),
                                  needs("interop::fluxnet"; "packetd::stands_the_linux_vm_up"; "linux_vm"),
-                                 needs("interop::linux"; "packetd::stands_the_linux_vm_up"; "linux_vm")],
+                                 needs("interop::linux"; "packetd::stands_the_linux_vm_up"; "linux_vm"),
+                                 needs("interop::opentnc"; "packetd::audio::stands_opentnc_up"; "linux_vm")],
             calls: ["start"]}},
     {name: "a Linux VM interop.sh starts is named to its tests and stopped at the end",
      got: ($vm_cold | vm),
-     want: {status: 0, passed: 43, failed: 0, linux_vm: "\($f)/vm", missing: null,
+     want: {status: 0, passed: 44, failed: 0, linux_vm: "\($f)/vm", missing: null,
             missing_dependency: [], calls: ["start", "stop"]}},
     {name: "a Linux VM that was already running is named to its tests and left running",
      got: ($vm_warm | vm),
-     want: {status: 0, passed: 43, failed: 0, linux_vm: "\($f)/vm", missing: null,
+     want: {status: 0, passed: 44, failed: 0, linux_vm: "\($f)/vm", missing: null,
             missing_dependency: [], calls: ["start"]}},
     {name: "ax25-apps and ax25-tools cached without one of their programs are built again with them all",
      got: ($ax_stale | ax25),
@@ -698,19 +793,19 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
                       fpac_librax25: "FPAC needs librax25, which is missing"}}},
     {name: "the tests of ax25-apps, ax25-tools and FPAC run twice, built with libax25 and built with librax25, and each run is reported apart",
      got: ($both_builds | two_passes),
-     want: {status: 0, blocked: false, missing: {}, passed: 43, failed: 0,
+     want: {status: 0, blocked: false, missing: {}, passed: 44, failed: 0,
             built_with_libax25: {passed: 25, failed: 0, failures: []},
             built_with_librax25: {passed: 25, failed: 0, failures: [], nextest: 0}}},
     {name: "a program test that fails only when built with librax25 blocks, and leaves the first pass clean",
      got: ($librax25_fails | two_passes),
-     want: {status: 2, blocked: true, missing: {}, passed: 43, failed: 0,
+     want: {status: 2, blocked: true, missing: {}, passed: 44, failed: 0,
             built_with_libax25: {passed: 25, failed: 0, failures: []},
             built_with_librax25: {passed: 24, failed: 1, failures: ["interop::libax25$lsockemud::call::runs_a_program"], nextest: 100}}},
     {name: "with one of the packages not built with librax25, the second pass does not run",
      got: ($no_librax25_fpac | two_passes),
      want: {status: 2, blocked: true,
             missing: {fpac_librax25: "no FPAC v4.2.2 at \($f)/nonexistent (set FPAC_SRC)"},
-            passed: 43, failed: 0,
+            passed: 44, failed: 0,
             built_with_libax25: {passed: 25, failed: 0, failures: []},
             built_with_librax25: null}},
     {name: "the peers named are the only ones whose tests run, and with none of the programs among them there is no second pass",
@@ -725,15 +820,15 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
     {name: "a peer that is not one of them blocks and says which there are",
      got: $no_such_peer,
      want: {status: 2, report: {blocked: true,
-            error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, rax25, linux, fluxnet, libax25, fpac or ours"}}},
+            error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, opentnc, rax25, linux, fluxnet, libax25, fpac or ours"}}},
     {name: "the examples of rax25 are built from RAX25_SRC into the cache",
      got: ($rax25_built | rax25),
-     want: {status: 0, passed: 43, failed: 0,
+     want: {status: 0, passed: 44, failed: 0,
             rax25: "\($f)/tmp-rax25-built/rax25-interop-8e81f8f/target/debug/examples",
             missing: {}, missing_dependency: []}},
     {name: "no rax25 source leaves its tests unrun, listed with the reason",
      got: ($rax25_absent | rax25),
-     want: {status: 2, passed: 42, failed: 0, rax25: null,
+     want: {status: 2, passed: 43, failed: 0, rax25: null,
             missing: {rax25: "no rax25 8e81f8f at \($f)/nonexistent (set RAX25_SRC)"},
             missing_dependency: [needs("interop::rax25"; "packetd::runs_the_examples_of_rax25"; "rax25")]}},
     {name: "a corrected Direwolf already in the cache is used",
@@ -752,7 +847,30 @@ report=$(jq -nc --arg f "$f" --argjson cached "$cached" --argjson built "$built"
      want: direwolf_waits("no Direwolf source at \($f)/nonexistent (set DIREWOLF_SRC or DIREWOLF_BIN)")},
     {name: "a DIREWOLF_BIN with nothing built leaves its tests unrun, listed with the reason",
      got: ($dw_unbuilt | direwolf),
-     want: direwolf_waits("DIREWOLF_BIN=\($f)/stubs/empty/direwolf is no built direwolf")}
+     want: direwolf_waits("DIREWOLF_BIN=\($f)/stubs/empty/direwolf is no built direwolf")},
+    {name: "a corrected OpenTNC already in the cache is used",
+     got: ($ot_cached | opentnc),
+     want: opentnc_runs("\($f)/tmp-ot-cached/opentnc-interop-build/build/zephyr/zephyr.exe")},
+    {name: "OpenTNC is built from OPENTNC_SRC, corrected to serve its console and to send its two tones",
+     got: ($ot_built | opentnc + {source: $ot_built_source}),
+     want: (opentnc_runs("\($f)/tmp-ot-built/opentnc-interop-build/build/zephyr/zephyr.exe")
+            + {source: $ot_want})},
+    {name: "an OpenTNC cached without the corrections is built again with them",
+     got: ($ot_stale | opentnc + {source: $ot_stale_source}),
+     want: (opentnc_runs("\($f)/tmp-ot-stale/opentnc-interop-build/build/zephyr/zephyr.exe")
+            + {source: $ot_want})},
+    {name: "no OpenTNC source leaves its tests unrun, listed with the reason",
+     got: ($ot_absent | opentnc),
+     want: opentnc_waits("no OpenTNC source at \($f)/nonexistent (set OPENTNC_SRC or OPENTNC_BIN)")},
+    {name: "an OpenTNC source without its submodules leaves its tests unrun, listed with the reason",
+     got: ($ot_bare | opentnc),
+     want: opentnc_waits("the submodules of OpenTNC are not checked out at \($f)/stubs/opentnc-bare")},
+    {name: "no Zephyr to build OpenTNC with leaves its tests unrun, listed with the reason",
+     got: ($ot_no_zephyr | opentnc),
+     want: opentnc_waits("no Zephyr at \($f)/nonexistent to build OpenTNC with (set ZEPHYR_BASE or OPENTNC_BIN)")},
+    {name: "an OPENTNC_BIN with nothing built leaves its tests unrun, listed with the reason",
+     got: ($ot_unbuilt | opentnc),
+     want: opentnc_waits("OPENTNC_BIN=\($f)/stubs/empty/opentnc is no built OpenTNC")}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,

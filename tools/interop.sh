@@ -1,16 +1,16 @@
 #!/bin/sh
 # interop.sh — the live tests: build the workspace's binaries, build or
-# find LinBPQ, JNOS2, Direwolf, rax25, libax25, ax25-apps, ax25-tools and FPAC,
-# then run every test of the package interop, which stands them up --
-# packetd against LinBPQ, JNOS2, Direwolf, rax25, and Linux and FluxNet in a
-# virtual machine, lsockemud against programs built with libax25, and
+# find LinBPQ, JNOS2, Direwolf, OpenTNC, rax25, libax25, ax25-apps, ax25-tools
+# and FPAC, then run every test of the package interop, which stands them up --
+# packetd against LinBPQ, JNOS2, Direwolf, rax25, and Linux, FluxNet and OpenTNC
+# in a virtual machine, lsockemud against programs built with libax25, and
 # the workspace's daemons (stationd, ubbnode, kissemud, aprsd, ipgated)
 # against a live packetd -- and the workspace's `#[ignore]`d unit tests.
 #
 #   tools/interop.sh [PEER]...
 #
 # PEER is one of interop's test binaries: linbpq, jnos2, direwolf,
-# rax25, linux, fluxnet, libax25, fpac or ours.  With any named, only their
+# opentnc, rax25, linux, fluxnet, libax25, fpac or ours.  With any named, only their
 # tests run.
 #
 # Emits the same JSON shape as test.sh, nextest's status included, with
@@ -54,7 +54,7 @@
 # terminal.
 #
 # Any of these programs that is not there -- no source, a
-# LINBPQ_BIN, JNOS2_BIN or DIREWOLF_BIN that names nothing built, or a
+# LINBPQ_BIN, JNOS2_BIN, DIREWOLF_BIN or OPENTNC_BIN that names nothing built, or a
 # build that fails -- is a missing dependency, not a failure: the tests
 # that need it ($needs_* below) are not run, the reason is under
 # `missing`, and the tests are listed under `tests.missing_dependency`
@@ -74,6 +74,7 @@ needs_linbpq='binary_id(interop::linbpq)'
 needs_jnos2='binary_id(interop::jnos2)'
 over_audio='(binary_id(interop::direwolf) & test(/^packetd::audio::/))'
 needs_direwolf="(binary_id(interop::direwolf) & not $over_audio)"
+needs_opentnc='binary_id(interop::opentnc)'
 needs_rax25='binary_id(interop::rax25)'
 built_with_libax25='(binary_id(interop::libax25) & test(/^lsockemud::built_with_libax25::/))'
 needs_libax25='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_libax25|built_with_librax25|libax25|answer|datagram)::/))'
@@ -82,16 +83,16 @@ needs_ax25tools='(binary_id(interop::libax25) & test(/^lsockemud::(built_with_li
 needs_fakeroot='(binary_id(interop::libax25) & test(/^lsockemud::(ax25d|user_access|axspawn|axwrapper|axgetput|ttylinkd)::/))'
 needs_fpac="(binary_id(interop::fpac) | $built_with_libax25)"
 needs_ax25apps_librax25='(binary_id(interop::libax25) & test(/^lsockemud::built_with_librax25::/))'
-needs_linux_vm="(binary_id(interop::linux) | binary_id(interop::fluxnet) | $over_audio)"
+needs_linux_vm="(binary_id(interop::linux) | binary_id(interop::fluxnet) | $needs_opentnc | $over_audio)"
 
 usage() {
-  jq -nc '{blocked: true, error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, rax25, linux, fluxnet, libax25, fpac or ours"}'
+  jq -nc '{blocked: true, error: "usage: tools/interop.sh [PEER]..., PEER being linbpq, jnos2, direwolf, opentnc, rax25, linux, fluxnet, libax25, fpac or ours"}'
   exit 2
 }
 selected=
 for peer in "$@"; do
   case $peer in
-    linbpq | jnos2 | direwolf | rax25 | linux | fluxnet | libax25 | fpac | ours)
+    linbpq | jnos2 | direwolf | opentnc | rax25 | linux | fluxnet | libax25 | fpac | ours)
       selected="${selected:+$selected | }binary_id(interop::$peer)" ;;
     *) usage ;;
   esac
@@ -211,6 +212,62 @@ else
     }
   fi
   [ -n "$direwolf_missing" ] || export DIREWOLF_BIN="$direwolf"
+fi
+
+opentnc_missing=
+if [ -n "$OPENTNC_BIN" ]; then
+  [ -x "$OPENTNC_BIN" ] || opentnc_missing="OPENTNC_BIN=$OPENTNC_BIN is no built OpenTNC"
+else
+  src=${OPENTNC_SRC:-/home/cross/reference/opentnc}
+  zephyr=${ZEPHYR_BASE:-$cache/zephyr-interop-4.5.1/zephyr}
+  build=$cache/opentnc-interop-build
+  opentnc=$build/build/zephyr/zephyr.exe
+  console='if (tnc_state.kiss_mode) kiss_decode_bytes_from_host(\&rx_buffer, 1); else ring_buf_put(\&host_inputbuffer, \&rx_buffer, 1);'
+  room='(tnc_state.kiss_mode || ring_buf_space_get(\&host_inputbuffer) > 0) \&\& uart_poll_in(uart, \&rx_buffer) == 0'
+  output='if (tx_avail <= 0) tx_avail = ring_buf_get(\&host_outputbuffer, tx_buffer, sizeof(tx_buffer));'
+  phase='offset = (offset + cycles_per_sine_step * sinetable_count) % (sinetable_count * sample_rate);'
+  if [ -x "$opentnc" ] && grep -qsF "$phase" "$build/src/board_posix.c"; then
+    :
+  elif [ ! -d "$src" ]; then
+    opentnc_missing="no OpenTNC source at $src (set OPENTNC_SRC or OPENTNC_BIN)"
+  elif [ ! -e "$src/libcorrect/CMakeLists.txt" ] || [ ! -e "$src/zlib/CMakeLists.txt" ]; then
+    opentnc_missing="the submodules of OpenTNC are not checked out at $src"
+  elif [ ! -d "$zephyr" ]; then
+    opentnc_missing="no Zephyr at $zephyr to build OpenTNC with (set ZEPHYR_BASE or OPENTNC_BIN)"
+  else
+    rm -rf "$build" && cp -r "$src" "$build" || exit 1
+    (
+      cd "$build" &&
+        sed -i -e "s/^\\( *\\)kiss_decode_bytes_from_host(&rx_buffer, 1);/\\1$console/" \
+          -e "s/^    while (uart_poll_in(uart, &rx_buffer) == 0) {/    while ($room) {/" \
+          -e "s/^\\( *\\)int tx_avail = kiss_encode_bytes_to_host(tx_buffer, sizeof(tx_buffer));/&\\n\\1$output/" \
+          -e 's/^  tnc_state.kiss_mode = true;/  tnc_state.kiss_mode = false;/' \
+          -e 's/^\( *\)LOG_DBG("Feeding samples");/&\n\1k_sleep(K_MSEC(5));/' \
+          -e 's|^  cycles_per_sine_step = sys_clock_hw_cycles_per_sec() / hz / sinetable_count;|  cycles_per_sine_step = hz;|' \
+          -e '/^    uint32_t cycle_delta =$/,/^        sys_clock_hw_cycles_per_sec/d' \
+          -e '/^    uint32_t steps_to_increment = cycle_delta/d' \
+          -e "s|^    offset = (offset + steps_to_increment) % sinetable_count;|    const int sample_rate = BAUDRATE * 8 * OVERSAMPLING;\\n    $phase|" \
+          -e 's|^    int16_t sample = sinetable\[offset\];|    int16_t sample = sinetable[offset / sample_rate];|' src/board_posix.c &&
+        grep -F 'else ring_buf_put(&host_inputbuffer, &rx_buffer, 1);' src/board_posix.c &&
+        grep -F 'ring_buf_space_get(&host_inputbuffer) > 0' src/board_posix.c &&
+        grep -F 'tx_avail = ring_buf_get(&host_outputbuffer' src/board_posix.c &&
+        grep -F 'tnc_state.kiss_mode = false;' src/board_posix.c &&
+        grep -F 'k_sleep(K_MSEC(5));' src/board_posix.c &&
+        grep -F 'cycles_per_sine_step = hz;' src/board_posix.c &&
+        grep -F "$phase" src/board_posix.c &&
+        grep -F 'sinetable[offset / sample_rate]' src/board_posix.c &&
+        ! grep -F 'steps_to_increment' src/board_posix.c &&
+        PATH=${zephyr%/*}/venv/bin:$PATH ZEPHYR_BASE=$zephyr ZEPHYR_TOOLCHAIN_VARIANT=host \
+          cmake -G Ninja -S . -B build -DBOARD=native_sim/native/64 \
+          -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCONFIG_SYS_CLOCK_TICKS_PER_SEC=1000 &&
+        cmake --build build
+    ) >"$build.log" 2>&1
+    [ -x "$opentnc" ] || {
+      opentnc_missing="OpenTNC did not build; see $build.log"
+      tail -n 20 "$build.log" >&2
+    }
+  fi
+  [ -n "$opentnc_missing" ] || export OPENTNC_BIN="$opentnc"
 fi
 
 target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory) || exit 1
@@ -472,6 +529,7 @@ trap '[ "$linux_vm_started" != true ] || LINUX_VM_FOR=$$ tools/linux-vm.sh stop 
 [ -z "$linbpq_missing" ] || unset LINBPQ_BIN
 [ -z "$jnos2_missing" ] || unset JNOS2_BIN
 [ -z "$direwolf_missing" ] || unset DIREWOLF_BIN
+[ -z "$opentnc_missing" ] || unset OPENTNC_BIN
 [ -z "$rax25_missing" ] || unset RAX25_BIN
 [ -z "$libax25_missing" ] || unset LIBAX25_PREFIX
 [ -z "$ax25apps_missing" ] || unset AX25APPS_PREFIX
@@ -489,6 +547,7 @@ waiting=
 [ -z "$linbpq_missing" ] || waiting=$needs_linbpq
 [ -z "$jnos2_missing" ] || waiting="${waiting:+$waiting | }$needs_jnos2"
 [ -z "$direwolf_missing" ] || waiting="${waiting:+$waiting | }$needs_direwolf"
+[ -z "$opentnc_missing" ] || waiting="${waiting:+$waiting | }$needs_opentnc"
 [ -z "$rax25_missing" ] || waiting="${waiting:+$waiting | }$needs_rax25"
 [ -z "$libax25_missing" ] || waiting="${waiting:+$waiting | }$needs_libax25"
 [ -z "$ax25apps_missing" ] || waiting="${waiting:+$waiting | }$needs_ax25apps"
@@ -579,6 +638,7 @@ unit_tests() {
   [ -z "$linbpq_missing" ] || list_live missing_dependency linbpq "$needs_linbpq"
   [ -z "$jnos2_missing" ] || list_live missing_dependency jnos2 "$needs_jnos2"
   [ -z "$direwolf_missing" ] || list_live missing_dependency direwolf "$needs_direwolf"
+  [ -z "$opentnc_missing" ] || list_live missing_dependency opentnc "$needs_opentnc"
   [ -z "$rax25_missing" ] || list_live missing_dependency rax25 "$needs_rax25"
   [ -z "$libax25_missing" ] || list_live missing_dependency libax25 "$needs_libax25"
   [ -z "$ax25apps_missing" ] || list_live missing_dependency ax25apps "$needs_ax25apps"
@@ -589,7 +649,7 @@ unit_tests() {
     list_live missing_dependency ax25apps_librax25 "$needs_ax25apps_librax25"
   [ -z "$linux_vm_missing" ] || list_live missing_dependency linux_vm "$needs_linux_vm"
 } | jq -s -L tools --arg linbpq "$linbpq_missing" --arg jnos2 "$jnos2_missing" \
-  --arg direwolf "$direwolf_missing" --arg rax25 "$rax25_missing" \
+  --arg direwolf "$direwolf_missing" --arg opentnc "$opentnc_missing" --arg rax25 "$rax25_missing" \
   --arg libax25 "$libax25_missing" --arg ax25apps "$ax25apps_missing" \
   --arg ax25tools "$ax25tools_missing" --arg fakeroot "$fakeroot_missing" \
   --arg fpac "$fpac_missing" --arg linux_vm "$linux_vm_missing" \
@@ -603,13 +663,13 @@ unit_tests() {
   | [.[] | select(.reason == "built_with_libax25") | .test | sub(" "; "$")] as $with_libax25
   | ([.[] | select(.reason == "build")] | first) as $build
   | {packetd: env.PACKETD_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
-     direwolf: env.DIREWOLF_BIN, rax25: env.RAX25_BIN,
+     direwolf: env.DIREWOLF_BIN, opentnc: env.OPENTNC_BIN, rax25: env.RAX25_BIN,
      libax25: env.LIBAX25_PREFIX, ax25apps: env.AX25APPS_PREFIX, ax25tools: env.AX25TOOLS_PREFIX,
      fpac: env.FPAC_PREFIX, linux_vm: env.LINUX_VM,
      librax25: env.LIBRAX25_PREFIX, ax25apps_librax25: env.AX25APPS_LIBRAX25_PREFIX,
      ax25tools_librax25: env.AX25TOOLS_LIBRAX25_PREFIX, fpac_librax25: env.FPAC_LIBRAX25_PREFIX,
      test_logs: env.PACKETD_TEST_LOGS,
-     missing: ({linbpq: $linbpq, jnos2: $jnos2, direwolf: $direwolf, rax25: $rax25,
+     missing: ({linbpq: $linbpq, jnos2: $jnos2, direwolf: $direwolf, opentnc: $opentnc, rax25: $rax25,
                 libax25: $libax25, ax25apps: $ax25apps,
                 ax25tools: $ax25tools, fakeroot: $fakeroot, fpac: $fpac, linux_vm: $linux_vm,
                 librax25: $librax25, ax25apps_librax25: $ax25apps_librax25,

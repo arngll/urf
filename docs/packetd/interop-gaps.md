@@ -12,7 +12,7 @@ is described here is in the
 ### Peers no live test covers
 
 `tools/interop.sh` runs packetd against LinBPQ, JNOS2, Direwolf's link
-layer, and the Linux kernel's AX.25, NET/ROM and ROSE.
+layer, OpenTNC, and the Linux kernel's AX.25, NET/ROM and ROSE.
 
 The kernel's protocols are the out-of-tree modules, which run in a QEMU
 guest linked to packetd over AXUDP (`interop/tests/linux/packetd`).
@@ -38,7 +38,27 @@ reach it over audio.  timberwolf is packetd's modem there, and both
 modems run in the Linux guest.  At 1200 bit/s with plain HDLC they place
 a call from each end and send a UI frame each way, and packetd also
 calls Direwolf in FX.25, in IL2P, and at 9600 bit/s with plain HDLC.
-They lose no frames, so recovery over audio has not been shown.
+They lose no frames; the tests against OpenTNC are the ones that lose
+frames over audio.
+
+OpenTNC (`interop/tests/opentnc/packetd`) is tested as a station on the
+air and not as a KISS TNC.  It has a modem and an AX.25 of its own, and
+packetd reaches it over audio through timberwolf, both in the Linux
+guest.  The tests run OpenTNC 8.4.1 built for a PC, which has 1200 bit/s
+AFSK only; [tools.md](../design/tools.md) says what is corrected in that
+build.  packetd calls it in plain HDLC, in FX.25 and in IL2P with the
+CRC, each time with an XID exchange and then a SABME.  OpenTNC answers
+the XID that comes before the link, and when it is told to use FX.25 it
+still sends that one answer in plain HDLC.  OpenTNC calls packetd with a
+SABM and with a SABME, and after a SABME it sends an XID of its own on
+the link, which packetd answers.
+
+Two of the tests lose frames.  In one OpenTNC discards a third of the
+frames it hears, and asks packetd for each of them with SREJ.  In the
+other it spoils the check sequence of a fifth of the frames it sends, and
+packetd asks for them again and delivers the whole text.  packetd asks
+with SREJ, and with REJ when more than half a window is missing at
+once.
 
 Direwolf does not answer an XID from a station with which it has no
 link.  A call from packetd therefore waits out two XIDs before it sends
@@ -58,8 +78,8 @@ bare SABME.  What happens to XID on such a link differs:
 
 LinBPQ exchanges XID and stays at modulo 8.  packetd's own way of
 calling is to exchange XID before the SABME and to settle on modulo 128
-in that exchange, and that sequence has run only between packetd
-stations.
+in that exchange.  Besides packetd itself, only OpenTNC answers that
+first XID.
 
 packetd offers SREJ, the multi-frame form of SREJ, and REJ in every XID
 command it sends.  The Direwolf tests lose I frames in each direction
@@ -184,4 +204,5 @@ with a note that users reported crashes.
 - PyHam AX.25: github.com/mfncooper/pyham_ax25
 - OpenBCM: github.com/oe5hpm/openBCM
 - Direwolf: github.com/wb2osz/direwolf
+- OpenTNC: gitlab.com/davidplatt/opentnc
 - QtSoundModem: github.com/g8bpq/QtSoundModem

@@ -3,8 +3,8 @@
 use interop::packetd::station;
 use urf::packet::link::{Framing, Mode, Modulation};
 
-use crate::packetd::frames::ui;
 use crate::packetd::station::{DIREWOLF, PACKETD, Setup};
+use interop::frames::ui;
 
 const AFSK1200_HDLC: Mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
 const AFSK1200_FX25: Mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Fx25 };

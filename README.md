@@ -57,12 +57,12 @@ programs from the same revision.
 
 | Part | State |
 | --- | --- |
-| AX.25 | Versions 2.0 and 2.2, modulo 8 and 128, REJ and SREJ, XID, UI frames and digipeating.  Tested against LinBPQ, JNOS2, Direwolf, rax25 and the Linux kernel. |
+| AX.25 | Versions 2.0 and 2.2, modulo 8 and 128, REJ and SREJ, XID, UI frames and digipeating.  Tested against LinBPQ, JNOS2, Direwolf, OpenTNC, rax25 and the Linux kernel. |
 | NET/ROM | Routing, circuits and INP3.  Tested against LinBPQ, JNOS2 and the Linux kernel. |
 | ROSE | Calls, routes and switching.  Tested against the Linux kernel and FPAC. |
 | FlexNet | Finding neighbors, destinations, and calls and UI frames through a node.  Tested against FluxNet. |
 | ARNGLL | Works between urf stations.  There is no other implementation to test against. |
-| timberwolf | 1200 bit/s AFSK and 9600 bit/s G3RUH, with HDLC, FX.25 or IL2P.  Tested over audio against Direwolf, and on the air at 1200 bit/s. |
+| timberwolf | 1200 bit/s AFSK and 9600 bit/s G3RUH, with HDLC, FX.25 or IL2P.  Tested over audio against Direwolf and OpenTNC, and on the air at 1200 bit/s. |
 | ipmodemd | AXUDP and AXTCP, over IPv4 and IPv6. |
 | Node, BBS, chat and CONVERS | For callers over the air and by telnet, SSH and the web.  Mail forwarding and linked chat are tested against LinBPQ. |
 | Internet mail and files | SMTP, POP3, IMAP, NNTP, FTP and SFTP, and a gateway to a mail provider. |

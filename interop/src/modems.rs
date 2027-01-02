@@ -23,10 +23,9 @@ pub struct Channel<'a> {
 
 pub struct Modems {
     guest: Guest,
-    _forwards: [ChildGuard; 2],
-    timberwolf: Program,
+    _forward: ChildGuard,
+    timberwolf: Timberwolf,
     direwolf: Program,
-    modem: Address,
     agw: SocketAddr,
 }
 
@@ -34,21 +33,11 @@ impl Modems {
     pub fn start(bins: &Bins, dir: &Path, channel: &Channel<'_>) -> Self {
         let guest = Guest::reset();
         guest.script("audio.sh", &[]);
-        let timberwolf = timberwolf(&guest, bins, channel);
+        let timberwolf = Timberwolf::start(&guest, bins, dir, channel.name, channel.mode);
         let direwolf = direwolf(&guest, channel);
 
-        let socket = socket_at(dir, "timberwolf.sock");
-        let to_timberwolf =
-            guest.forward_socket(TIMBERWOLF_SOCKET, &socket, &dir.join("timberwolf-ssh.log"));
         let (to_agw, agw) = guest.forward_port(AGW_PORT, &dir.join("agw-ssh.log"));
-        Self {
-            guest,
-            _forwards: [to_timberwolf, to_agw],
-            timberwolf,
-            direwolf,
-            modem: Address::Unix(socket),
-            agw,
-        }
+        Self { guest, _forward: to_agw, timberwolf, direwolf, agw }
     }
 
     pub fn guest(&self) -> &Guest {
@@ -64,7 +53,7 @@ impl Modems {
     }
 
     pub fn timberwolf_at(&self) -> &Address {
-        &self.modem
+        self.timberwolf.at()
     }
 
     pub fn agw_at(&self) -> SocketAddr {
@@ -84,11 +73,38 @@ impl Modems {
     }
 }
 
-fn timberwolf(guest: &Guest, bins: &Bins, channel: &Channel<'_>) -> Program {
-    let name = channel.name;
-    let modulation = channel.mode.modulation.to_string().to_lowercase();
-    let framing = channel.mode.framing.to_string().to_lowercase();
-    let fec_level_bit = match channel.mode.framing {
+pub struct Timberwolf {
+    program: Program,
+    _forward: ChildGuard,
+    at: Address,
+}
+
+impl Timberwolf {
+    pub fn start(guest: &Guest, bins: &Bins, dir: &Path, channel: &str, mode: Mode) -> Self {
+        let program = timberwolf(guest, bins, channel, mode);
+        let socket = socket_at(dir, "timberwolf.sock");
+        let forward =
+            guest.forward_socket(TIMBERWOLF_SOCKET, &socket, &dir.join("timberwolf-ssh.log"));
+        Self { program, _forward: forward, at: Address::Unix(socket) }
+    }
+
+    pub fn at(&self) -> &Address {
+        &self.at
+    }
+
+    pub fn output(&self) -> String {
+        self.program.output()
+    }
+
+    pub fn stop(&self) -> String {
+        self.program.stop()
+    }
+}
+
+fn timberwolf(guest: &Guest, bins: &Bins, name: &str, mode: Mode) -> Program {
+    let modulation = mode.modulation.to_string().to_lowercase();
+    let framing = mode.framing.to_string().to_lowercase();
+    let fec_level_bit = match mode.framing {
         Framing::Il2p | Framing::Il2pc => "    il2p_max_fec_bit #true\n",
         Framing::Hdlc | Framing::Fx25 | Framing::Ieee802154 => "",
     };

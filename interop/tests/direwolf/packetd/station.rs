@@ -12,9 +12,9 @@ use urf::packet::link::Mode;
 
 use crate::packetd::agw::Agw;
 use crate::packetd::direwolf::logged;
-use crate::packetd::frames::{modes, xids};
 use crate::packetd::lossy::Lost;
 use crate::packetd::media::{Joined, Medium, Programs};
+use interop::frames::{modes, xids};
 use interop::packetd::{
     LONG_TIMERS, LogDir, Packetd, Station, Taken, ax25_dial, ax25_frames, ax25_listen, ax25_ui,
     bins, client_at, connected, listening, log_dir, watch,
