@@ -36,6 +36,7 @@
 \*   NoneComing    a try is not given up while its frame is still to go out or
 \*                 its Ack is still to come.
 \*   Once          the other station's client is handed a send at most once.
+\*   OnePerAck     no more sends are reported delivered than Acks were heard.
 \*   Ends          every send is reported delivered or failed in the end.
 \*
 \* The specification asks for a retry mechanism and gives neither the number
@@ -56,15 +57,18 @@
 \*   ClockStops   the timeout does not run while the channel is busy or the
 \*                modem has a frame of the sender's (.531)
 \*   NamesFrame   an Ack ends only a send whose try has the Ack's checksum
+\*   OneSender    an Ack ends one send, the one whose try has awaited it
+\*                longest (.550)
 \*
 \* The others say what the channel does and what is sent.  With LosesAcks TRUE
 \* a frame is handed over twice (.543), with SameOctets TRUE and Sealed FALSE
-\* one send is taken for another (.550), and with CarrierEnds FALSE a send
-\* waits for ever.
+\* one send is taken for another, and with CarrierEnds FALSE a send waits for
+\* ever.  An Ack has nothing in it that tells two sends of the same octets
+\* apart, so OneSender only keeps one Ack from ending both.
 \*
 \* The numbers are those of issues under urf-knn.68.
 
-EXTENDS Integers, Sequences
+EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS
     MaxSends,
@@ -78,7 +82,8 @@ CONSTANTS
     LosesAcks,
     CarrierEnds,
     ClockStops,
-    NamesFrame
+    NamesFrame,
+    OneSender
 
 Sends == 1 .. MaxSends
 Tries == 1 .. MaxTries
@@ -86,7 +91,7 @@ Tries == 1 .. MaxTries
 ASSUME /\ {MaxSends, MaxTries, Timeout} \subseteq Nat \ {0}
        /\ {Delay, MaxCarriers} \subseteq Nat
        /\ {Sealed, SameOctets, LosesFrames, LosesAcks, CarrierEnds,
-           ClockStops, NamesFrame} \subseteq BOOLEAN
+           ClockStops, NamesFrame, OneSender} \subseteq BOOLEAN
 
 VARIABLES
     send,       \* "idle", "waiting", "delivered" or "failed"
@@ -99,9 +104,12 @@ VARIABLES
     waited,     \* ticks of clear channel that the first frame at each modem has
                 \* waited
     handed,     \* times the other station handed each send to its client
-    carriers
+    carriers,
+    awaiting,   \* the sends that wait, in the order their tries were handed over
+    heard       \* Acks the sender has heard
 
-vars == <<send, tries, clock, clear, out, answers, air, waited, handed, carriers>>
+vars == <<send, tries, clock, clear, out, answers, air, waited, handed, carriers,
+          awaiting, heard>>
 
 \* A frame is a send and the try it is.
 Frames == Sends \X Tries
@@ -127,6 +135,8 @@ TypeOK ==
     /\ waited \in [Modems -> 0 .. Delay]
     /\ handed \in [Sends -> 0 .. MaxTries]
     /\ carriers \in 0 .. MaxCarriers
+    /\ In(awaiting) \subseteq Sends
+    /\ heard \in 0 .. MaxSends * MaxTries
 
 Init ==
     /\ send = [s \in Sends |-> "idle"]
@@ -139,12 +149,18 @@ Init ==
     /\ waited = [m \in Modems |-> 0]
     /\ handed = [s \in Sends |-> 0]
     /\ carriers = 0
+    /\ awaiting = <<>>
+    /\ heard = 0
 
 ----
 \* The sender.
 
-\* A try is handed to the modem, and its time starts.
+Without(q, gone) == SelectSeq(q, LAMBDA s : s \notin gone)
+
+\* A try is handed to the modem, and its time starts.  The send waits behind
+\* every try that is still awaited.
 Transmits(s) ==
+    /\ awaiting' = Append(Without(awaiting, {s}), s)
     /\ tries' = [tries EXCEPT ![s] = @ + 1]
     /\ out' = Append(out, <<s, tries[s] + 1>>)
     /\ clock' = [clock EXCEPT ![s] = 0]
@@ -154,7 +170,7 @@ Begin(s) ==
     /\ send[s] = "idle"
     /\ send' = [send EXCEPT ![s] = "waiting"]
     /\ Transmits(s)
-    /\ UNCHANGED <<answers, air, waited, handed, carriers>>
+    /\ UNCHANGED <<answers, air, waited, handed, carriers, heard>>
 
 Expire(s) ==
     /\ send[s] = "waiting"
@@ -162,15 +178,22 @@ Expire(s) ==
     /\ IF tries[s] < MaxTries
        THEN Transmits(s) /\ UNCHANGED send
        ELSE /\ send' = [send EXCEPT ![s] = "failed"]
+            /\ awaiting' = Without(awaiting, {s})
             /\ UNCHANGED <<tries, clock, clear, out>>
-    /\ UNCHANGED <<answers, air, waited, handed, carriers>>
+    /\ UNCHANGED <<answers, air, waited, handed, carriers, heard>>
 
-\* An Ack ends every send that awaits it, as acks::Awaited has it.  An Ack of
-\* an earlier try of a secured send answers octets that nobody waits for any
-\* more, and ends nothing.
+\* An Ack of an earlier try of a secured send answers octets that nobody
+\* waits for any more, and ends nothing.
 Answers(ack, s) ==
     /\ send[s] = "waiting"
     /\ NamesFrame => ack = Octets(<<s, tries[s]>>)
+
+\* The sends that an Ack ends: of those that await it, the one whose try has
+\* waited longest, as acks::Awaited has it.
+Ended(ack) ==
+    LET those == SelectSeq(awaiting, LAMBDA s : Answers(ack, s))
+    IN  IF ~OneSender THEN In(those)
+        ELSE IF those = <<>> THEN {} ELSE {Head(those)}
 
 ----
 \* The channel.
@@ -180,21 +203,21 @@ StartFrame ==
     /\ out # <<>>
     /\ air' = "frame"
     /\ waited' = [waited EXCEPT !["sender"] = 0]
-    /\ UNCHANGED <<send, tries, clock, clear, out, answers, handed, carriers>>
+    /\ UNCHANGED <<send, tries, clock, clear, out, answers, handed, carriers, awaiting, heard>>
 
 StartAck ==
     /\ air = "none"
     /\ answers # <<>>
     /\ air' = "ack"
     /\ waited' = [waited EXCEPT !["station"] = 0]
-    /\ UNCHANGED <<send, tries, clock, clear, out, answers, handed, carriers>>
+    /\ UNCHANGED <<send, tries, clock, clear, out, answers, handed, carriers, awaiting, heard>>
 
 StartCarrier ==
     /\ air = "none"
     /\ carriers < MaxCarriers
     /\ air' = "carrier"
     /\ carriers' = carriers + 1
-    /\ UNCHANGED <<send, tries, clock, clear, out, answers, waited, handed>>
+    /\ UNCHANGED <<send, tries, clock, clear, out, answers, waited, handed, awaiting, heard>>
 
 \* The other station acknowledges a frame at once, and hands it to its client.
 FrameHeard ==
@@ -203,21 +226,23 @@ FrameHeard ==
     /\ out' = Tail(out)
     /\ handed' = [handed EXCEPT ![Head(out)[1]] = @ + 1]
     /\ answers' = Append(answers, Octets(Head(out)))
-    /\ UNCHANGED <<send, tries, clock, clear, waited, carriers>>
+    /\ UNCHANGED <<send, tries, clock, clear, waited, carriers, awaiting, heard>>
 
 FrameLost ==
     /\ LosesFrames
     /\ air = "frame"
     /\ air' = "none"
     /\ out' = Tail(out)
-    /\ UNCHANGED <<send, tries, clock, clear, answers, waited, handed, carriers>>
+    /\ UNCHANGED <<send, tries, clock, clear, answers, waited, handed, carriers, awaiting, heard>>
 
 AckHeard ==
     /\ air = "ack"
     /\ air' = "none"
     /\ answers' = Tail(answers)
     /\ send' = [s \in Sends |->
-                    IF Answers(Head(answers), s) THEN "delivered" ELSE send[s]]
+                    IF s \in Ended(Head(answers)) THEN "delivered" ELSE send[s]]
+    /\ awaiting' = Without(awaiting, Ended(Head(answers)))
+    /\ heard' = heard + 1
     /\ UNCHANGED <<tries, clock, clear, out, waited, handed, carriers>>
 
 AckLost ==
@@ -225,13 +250,13 @@ AckLost ==
     /\ air = "ack"
     /\ air' = "none"
     /\ answers' = Tail(answers)
-    /\ UNCHANGED <<send, tries, clock, clear, out, waited, handed, carriers>>
+    /\ UNCHANGED <<send, tries, clock, clear, out, waited, handed, carriers, awaiting, heard>>
 
 CarrierStops ==
     /\ CarrierEnds
     /\ air = "carrier"
     /\ air' = "none"
-    /\ UNCHANGED <<send, tries, clock, clear, out, answers, waited, handed, carriers>>
+    /\ UNCHANGED <<send, tries, clock, clear, out, answers, waited, handed, carriers, awaiting, heard>>
 
 ----
 \* Time.
@@ -256,7 +281,7 @@ Tick ==
     /\ waited' = [m \in Modems |-> IF m \in Waiting THEN waited[m] + 1 ELSE waited[m]]
     /\ clock' = Later(clock, ClockStops => ~Busy)
     /\ clear' = Later(clear, ~Busy)
-    /\ UNCHANGED <<send, tries, out, answers, air, handed, carriers>>
+    /\ UNCHANGED <<send, tries, out, answers, air, handed, carriers, awaiting, heard>>
 
 Next ==
     \/ \E s \in Sends : Begin(s) \/ Expire(s)
@@ -279,6 +304,8 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 Delivered == \A s \in Sends : send[s] = "delivered" => handed[s] > 0
 
 Once == \A s \in Sends : handed[s] <= 1
+
+OnePerAck == Cardinality({s \in Sends : send[s] = "delivered"}) <= heard
 
 GivesUp(s) ==
     /\ send[s] = "waiting"

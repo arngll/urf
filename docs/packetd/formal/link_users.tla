@@ -26,6 +26,12 @@
 \* again.  After an FRMR that found the peer busy the link is let go with
 \* DISC and asked for again, and then what everyone had on the air is lost.
 \*
+\* ROSE is the exception among the network layers.  On a link that starts
+\* over it is given a new end, and nothing written by the old one goes on
+\* the new link, whether it was on the air or still waiting.  With the
+\* neighbor's option calls_survive_link_reset (CallsSurvive) ROSE is treated
+\* as the other layers are, except on a link that was let go.
+\*
 \* To leave the link and to give it up are two things.  A user that leaves
 \* says nothing of the link, and neither does a client that aborts its
 \* circuit.  A network layer gives the link up because it no longer works:
@@ -44,6 +50,8 @@
 \*   Ends     a link that has had the user it is for, and that nobody is
 \*            left on, comes down in the end.
 \*   Renewed  no link stays as it was once a network layer has given it up.
+\*   NothingAgain  nothing waits to go for ROSE on a link that has just
+\*            started over.
 \*
 \* The code goes by itself, and not by AX.25, in all but the last: the
 \* standard has one user on a link.
@@ -72,6 +80,8 @@ CONSTANTS
     Text,           \* the place of the text circuit
     Pids,           \* the places of circuits under PIDs
     Layers,         \* the places of network layers
+    Rose,           \* those of them that are ROSE's
+    CallsSurvive,   \* ROSE's calls survive a link that starts over
     MaxWrite,       \* writes of each user
     MaxJoins,       \* users that have each place, one after another
     MaxRestarts,
@@ -86,8 +96,9 @@ Places == {Text} \cup Pids \cup Layers
 
 ASSUME /\ {MaxWrite, MaxJoins} \subseteq Nat \ {0}
        /\ MaxRestarts \in Nat
+       /\ Rose \subseteq Layers
        /\ {NamesUser, DropsQueued, TellsAll, ClosesAll,
-           RenewsShared, ForLayers} \subseteq BOOLEAN
+           RenewsShared, ForLayers, CallsSurvive} \subseteq BOOLEAN
 
 VARIABLES
     user,       \* "none", "on", or "leaving" once it has asked to leave
@@ -235,9 +246,11 @@ Acknowledge(p) ==
     /\ UNCHANGED <<user, joins, taken, waiting, lost, known, link, restarts, failed>>
 
 \* letGo: DISC was sent and the link asked for again.  gone: the users that
-\* go as it starts over.
+\* go as it starts over.  A place of ROSE's is as if a new user had it: the
+\* counts are its own, and nothing of the old one's is left.
 Restarts(letGo, gone) ==
     LET loses(p) == p = Text \/ letGo
+        fresh(p) == p \in Rose \ gone /\ (letGo \/ ~CallsSurvive)
         onAir(p) == IF p \in gone THEN 0 ELSE air[p]
         \* What another user of the place had on the air.
         again(p) == IF NamesUser THEN 0 ELSE stale[p]
@@ -250,13 +263,19 @@ Restarts(letGo, gone) ==
     /\ restarts' = restarts + 1
     /\ user' = [p \in Places |-> IF p \in gone THEN "none" ELSE user[p]]
     /\ waiting' = [p \in Places |->
-                    IF loses(p) THEN queued(p) ELSE queued(p) + onAir(p) + again(p)]
-    /\ lost' = lostNow
-    /\ known' = [p \in Places |-> IF loses(p) /\ hears(p) THEN lostNow[p] ELSE known[p]]
+                    IF fresh(p) THEN 0
+                    ELSE IF loses(p) THEN queued(p)
+                    ELSE queued(p) + onAir(p) + again(p)]
+    /\ lost' = [p \in Places |-> IF fresh(p) THEN 0 ELSE lostNow[p]]
+    /\ known' = [p \in Places |->
+                    IF fresh(p) THEN 0
+                    ELSE IF loses(p) /\ hears(p) THEN lostNow[p] ELSE known[p]]
+    /\ taken' = [p \in Places |-> IF fresh(p) THEN 0 ELSE taken[p]]
+    /\ acked' = [p \in Places |-> IF fresh(p) THEN 0 ELSE acked[p]]
     /\ air' = Zero
     /\ stale' = Zero
     /\ failed' = FALSE
-    /\ UNCHANGED <<joins, taken, acked, link>>
+    /\ UNCHANGED <<joins, link>>
 
 StartsOver(letGo) == Restarts(letGo, {})
 
@@ -333,6 +352,9 @@ Apart ==
 Leaves == \A p \in Places : user[p] = "leaving" ~> user[p] # "leaving"
 
 Renewed == ~failed
+
+NothingAgain ==
+    [][restarts' > restarts => \A p \in Rose : waiting'[p] = 0]_vars
 
 Ends == (link = "up" /\ Used /\ Users = {}) ~> (link # "up" \/ Users # {})
 
