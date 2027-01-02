@@ -3,7 +3,7 @@
 On a DAMA channel one station, the master, says who transmits.  It is
 how the user accesses of many European nodes work, FlexNet's among
 them.  packetd can be a DAMA slave, a station such a master serves, and
-cannot be a master.
+cannot be a master.  [dama-master.md](dama-master.md) proposes one.
 
 This document says what a master expects of a slave, what packetd's
 slave does, how the port is modeled, and where packetd and FlexNet/32
