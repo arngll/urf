@@ -184,6 +184,15 @@ mod tests {
     }
 
     #[test]
+    fn the_text_of_a_message_is_the_octets_that_were_sent() {
+        let Ok(Payload::Message(message)) = parse_message(b"W1AW     :caf\xe9 \xfcber{12") else {
+            panic!("expected a message");
+        };
+        assert_eq!(message.text.as_bytes(), b"caf\xe9 \xfcber");
+        assert_eq!(message.identifier.as_deref(), Some("12"));
+    }
+
+    #[test]
     fn text_that_only_starts_with_ack_or_rej_is_a_message() {
         assert_eq!(text(b"W1AW     :acknowledged").as_deref(), Some("acknowledged"));
         assert_eq!(text(b"W1AW     :rejoin the net").as_deref(), Some("rejoin the net"));

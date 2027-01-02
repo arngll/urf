@@ -7,11 +7,14 @@ use proptest::prelude::*;
 use crate::{strategy, types::ObjectName};
 
 fn message_text() -> impl Strategy<Value = MessageText> {
-    let printable =
-        any::<char>().prop_filter("printable message character", |c| *c != '{' && !c.is_control());
-    prop::collection::vec(printable, 0..=MessageText::LONGEST).prop_map(|chars| {
-        MessageText::try_from(BString::from(chars.into_iter().collect::<String>())).unwrap()
-    })
+    let octet = any::<u8>().prop_filter("a printable octet", |b| *b != b'{' && !b.is_ascii_control());
+    let octets = prop::collection::vec(octet, 0..=MessageText::LONGEST).prop_map(BString::from);
+    let character =
+        any::<char>().prop_filter("a printable character", |c| *c != '{' && !c.is_control());
+    let characters = prop::collection::vec(character, 0..=MessageText::LONGEST)
+        .prop_map(|characters| BString::from(characters.into_iter().collect::<String>()));
+    prop_oneof![octets, characters]
+        .prop_filter_map("text that a message can carry", |text| MessageText::try_from(text).ok())
 }
 
 proptest! {
