@@ -3,6 +3,8 @@ service {Service} {
   rpc Listen (ListenRequest) returns (stream ListenEvent);
 [calls]  rpc Connect (ConnectRequest) returns (stream ConnectEvent);
 [calls]  rpc Attach (stream AttachRequest) returns (stream AttachEvent);
+[asks]  rpc Test (TestRequest) returns (TestReply);
+[asks]  rpc Query (QueryRequest) returns (QueryReply);
 }
 
 message Endpoint { bytes descriptor = 1; }

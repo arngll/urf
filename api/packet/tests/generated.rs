@@ -22,7 +22,7 @@ const PROTOCOLS: [Protocol; 4] = [
         ending: "Ended",
         source: "Address",
         data: "Data",
-        parts: &["calls", "packets", "reset", "drops"],
+        parts: &["calls", "packets", "reset", "drops", "asks"],
     },
     Protocol {
         name: "netrom",
