@@ -99,7 +99,7 @@ async fn what_is_typed_and_what_is_heard_are_octets() {
     let french = Topic::Chat(chatd_client::chat::Topic::new(b"Fran\xE7ais"));
 
     mode.typed(b" Tr\xE8s bien\x85".into()).await.unwrap();
-    let text = b"Tr\xE8s bien\x85".into();
+    let text = b" Tr\xE8s bien\x85".into();
     let said_here = Asked::Say { topic: general(), kind: Kind::Line, text, to: None };
     assert_eq!(asked(&mut fake).await, said_here);
     assert_eq!(typed(&mut mode, b"/N Andr\xE9").await, b"Name set to: Andr\xE9\n");

@@ -648,7 +648,7 @@ mod tests {
             .uri("/chat/send")
             .header("authorization", "Basic VzFBVzpzZWNyZXQ=")
             .header("content-type", "application/x-www-form-urlencoded")
-            .body(axum::body::Body::from("topic=Fran%25E7ais&text=%C3%A0+toi"))
+            .body(axum::body::Body::from("topic=Fran%25E7ais&text=+%C3%A0+toi%C2%85"))
             .unwrap();
         let answer = app.clone().oneshot(post).await.unwrap();
         let page = "/chat/messages?topic=Fran%25E7ais";
@@ -657,7 +657,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(
             body.contains(
-                "<tr><td>22:13 KZ2X: Très bien</td></tr><tr><td>22:13 W1AW: à toi</td></tr>"
+                "<tr><td>22:13 KZ2X: Très bien</td></tr><tr><td>22:13 W1AW:  à toi\u{85}</td></tr>"
             ),
             "{body}"
         );
@@ -665,7 +665,7 @@ mod tests {
         let chatd_client::conference::Event::Said { text, .. } = &said[1].event else {
             panic!("a line: {said:?}")
         };
-        assert_eq!(text, "à toi");
+        assert_eq!(text, " à toi\u{85}");
         assert_eq!(get_from(&app, "/chat/messages?topic=%25").await.0, StatusCode::BAD_REQUEST);
     }
 

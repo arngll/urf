@@ -72,6 +72,14 @@ async fn a_partner_that_sends_text_is_answered_ok_and_its_message_keeps_its_send
 }
 
 #[tokio::test]
+async fn a_subject_that_a_partner_sends_as_text_keeps_the_spaces_around_it() {
+    let t = a_bbs_that_refuses_mail_to_spam();
+    let lines = vec!["SP VK2DOT @ N7LEM < K1ABC $7_W1AW", "  Rain ", "It will rain.", "/EX"];
+    answers(&t, Some(text_offer()), lines).await;
+    assert_eq!(stored(&t, 1).await.subject.as_bstr(), "  Rain ");
+}
+
+#[tokio::test]
 async fn a_partner_may_join_the_bbs_to_the_recipient() {
     let t = a_bbs_that_refuses_mail_to_spam();
     let lines = vec!["SB WX@NOAM < K1ABC $7_W1AW", "Rain", "It will rain.", "/EX"];

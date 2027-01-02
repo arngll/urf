@@ -32,6 +32,14 @@ async fn a_subject_typed_at_the_prompt_is_stored_listed_and_read_as_the_octets_t
 }
 
 #[tokio::test]
+async fn a_subject_keeps_the_spaces_that_were_typed_around_it() {
+    let t = TestBbs::new();
+    typed(&t, b"SP K1ABC\r  Tr\xE8s bien \rHi\r/EX\r/B\r").await;
+    let stored = t.stores.messages.get_header(message::Id(1)).unwrap().unwrap();
+    assert_eq!(stored.subject.as_bstr(), b"  Tr\xE8s bien ");
+}
+
+#[tokio::test]
 async fn an_addressee_and_a_bbs_that_are_typed_are_stored_and_listed_as_the_octets_typed() {
     let t = TestBbs::new();
     typed(&t, b"SB J\xD6RG @ M\xDCNCHEN\rHallo\rGr\xFC\xDFe\r/EX\r/B\r").await;
