@@ -500,6 +500,7 @@ async fn name_changes_the_name_in_the_profile() {
 async fn homebbs_changes_the_home_bbs_in_the_profile() {
     let profile = profile_after("HOMEBBS N7LEM.#WA.USA.NOAM").await;
     assert_eq!(profile.homebbs, message::At::new("N7LEM.#WA.USA.NOAM"));
+    assert_eq!(profile.hier, urf_mail::ha::Bbs::new("N7LEM.#WA.USA.NOAM"));
 }
 
 #[tokio::test]

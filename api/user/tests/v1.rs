@@ -139,6 +139,7 @@ fn a_profile_and_a_white_pages_record_keep_every_field() {
             last_connected: Some(SINCE),
             created: Some(SINCE),
             connects: 3,
+            hier: Some("N7LEM.#WWA.WA.USA.NOAM".into()),
         }),
     });
     round_trip(&v1::LookUpReply {
@@ -170,6 +171,7 @@ fn a_change_to_a_profile_tells_a_field_left_alone_from_a_field_set_to_nothing() 
         zip: Some("98101".into()),
         page_length: Some(24),
         expert: Some(true),
+        hier: Some("N7LEM.#WWA.WA.USA.NOAM".into()),
     });
     let alone = v1::ChangeProfileRequest { callsign: "KZ2X".into(), ..Default::default() };
     assert_eq!(alone.encode_to_vec(), [0x0a, 4, b'K', b'Z', b'2', b'X']);
@@ -182,10 +184,14 @@ fn a_change_to_a_profile_tells_a_field_left_alone_from_a_field_set_to_nothing() 
         zip: Some(Vec::new()),
         page_length: Some(0),
         expert: Some(false),
+        hier: Some(Vec::new()),
     };
     assert_eq!(
         emptied.encode_to_vec(),
-        [0x0a, 4, b'K', b'Z', b'2', b'X', 0x12, 0, 0x1a, 0, 0x22, 0, 0x2a, 0, 0x30, 0, 0x38, 0]
+        [
+            0x0a, 4, b'K', b'Z', b'2', b'X', 0x12, 0, 0x1a, 0, 0x22, 0, 0x2a, 0, 0x30, 0, 0x38, 0,
+            0x42, 0
+        ]
     );
     round_trip(&emptied);
 }
@@ -206,6 +212,7 @@ fn what_is_known_of_a_callsign_says_where_each_field_came_from() {
             homebbs: said(b"N7LEM.WA.USA.NOAM", v1::Source::WhitePages),
             qth: said(b"Seattle", v1::Source::Profile),
             zip: said(b"98101", v1::Source::WhitePages),
+            hier: Some("N7LEM.#WWA.WA.USA.NOAM".into()),
         }),
     });
     round_trip(&v1::FindKnownReply {

@@ -810,7 +810,10 @@ async fn a_profile_command_with_no_value_says_the_current_one() {
     let mut ui = make_text_ui();
     assert_eq!(say(&mut ui, "N").await, said("Name is not set\n"));
     assert_eq!(say(&mut ui, "Q").await, said("QTH is not set\n"));
-    assert_eq!(say(&mut ui, "HO").await, said("HomeBBS is not set\n"));
+    assert_eq!(
+        say(&mut ui, "HO").await,
+        said("HomeBBS is not set\nHierarchical address is not set\n")
+    );
     assert_eq!(say(&mut ui, "Z").await, said("ZIP is not set\n"));
     say(&mut ui, "N Dan Cross").await;
     say(&mut ui, "Q Sydney, NSW").await;
@@ -818,7 +821,10 @@ async fn a_profile_command_with_no_value_says_the_current_one() {
     say(&mut ui, "Z 2000").await;
     assert_eq!(say(&mut ui, "NAME").await, said("Name is Dan Cross\n"));
     assert_eq!(say(&mut ui, "QTH").await, said("QTH is Sydney, NSW\n"));
-    assert_eq!(say(&mut ui, "HOMEBBS").await, said("HomeBBS is VK2DOT\n"));
+    assert_eq!(
+        say(&mut ui, "HOMEBBS").await,
+        said("HomeBBS is VK2DOT\nHierarchical address is not set\n")
+    );
     assert_eq!(say(&mut ui, "ZIP").await, said("ZIP is 2000\n"));
 }
 
@@ -827,8 +833,10 @@ async fn the_profile_commands_store_what_they_are_given() {
     let mut ui = make_text_ui();
     assert_eq!(say(&mut ui, "NAME John Smith").await, said("Name updated.\n"));
     assert_eq!(say(&mut ui, "NA Test").await, said("Name updated.\n"));
-    assert_eq!(say(&mut ui, "HOMEBBS vk2rza.nsw.aus.oc").await, said("HomeBBS updated.\n"));
-    assert_eq!(say(&mut ui, "HO W1AW").await, said("HomeBBS updated.\n"));
+    assert_eq!(
+        say(&mut ui, "HO W1AW").await,
+        said("Profile updated.\nHomeBBS is W1AW\nHierarchical address is not set\n")
+    );
     assert_eq!(say(&mut ui, "QTH New York City").await, said("QTH updated.\n"));
     assert_eq!(say(&mut ui, "ZIP 10001").await, said("ZIP updated.\n"));
     for line in ["PR", "PROFILE"] {
@@ -848,11 +856,187 @@ async fn the_profile_commands_store_what_they_are_given() {
     assert!(shown.contains_str("10001"), "the zip it was given: {shown}");
 }
 
+const BOTH: &str = "HOMEBBS KZ2X.AMPR.ORG /HIER=KZ2X.#EMA.MA.USA.NOAM";
+
+#[tokio::test]
+async fn homebbs_takes_a_home_bbs_and_a_hierarchical_address_and_shows_both() {
+    let mut ui = make_text_ui();
+    assert_eq!(
+        say(&mut ui, BOTH).await,
+        said(
+            "Profile updated.\nHomeBBS is KZ2X.AMPR.ORG\n\
+             Hierarchical address is KZ2X.#EMA.MA.USA.NOAM\n"
+        )
+    );
+    assert_eq!(
+        say(&mut ui, "HOMEBBS").await,
+        said("HomeBBS is KZ2X.AMPR.ORG\nHierarchical address is KZ2X.#EMA.MA.USA.NOAM\n")
+    );
+}
+
+#[tokio::test]
+async fn homebbs_with_a_hierarchical_address_alone_leaves_the_home_bbs_as_it_is() {
+    let mut ui = make_text_ui();
+    say(&mut ui, "HOMEBBS KZ2X.AMPR.ORG").await;
+    assert_eq!(
+        say(&mut ui, "HOMEBBS /HIER=KZ2X.#EMA.MA.USA.NOAM").await,
+        said(
+            "Profile updated.\nHomeBBS is KZ2X.AMPR.ORG\n\
+             Hierarchical address is KZ2X.#EMA.MA.USA.NOAM\n"
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_home_bbs_that_is_a_hierarchical_address_is_taken_for_both() {
+    let mut ui = make_text_ui();
+    assert_eq!(
+        say(&mut ui, "HOMEBBS KZ2X.#EMA.MA.USA.NOAM").await,
+        said(
+            "Profile updated.\nHomeBBS is KZ2X.#EMA.MA.USA.NOAM\n\
+             Hierarchical address is KZ2X.#EMA.MA.USA.NOAM\n"
+        )
+    );
+    assert_eq!(
+        say(&mut ui, "HOMEBBS KZ2X.EU").await,
+        said("Profile updated.\nHomeBBS is KZ2X.EU\nHierarchical address is KZ2X.EU\n"),
+        "a hostname in the domain of a continent reads as an address"
+    );
+}
+
+#[tokio::test]
+async fn a_home_bbs_in_a_domain_that_is_no_area_is_not_taken_for_a_hierarchical_address() {
+    let mut ui = make_text_ui();
+    assert_eq!(
+        say(&mut ui, "HOMEBBS KZ2X.AMPR.ORG").await,
+        said("Profile updated.\nHomeBBS is KZ2X.AMPR.ORG\nHierarchical address is not set\n")
+    );
+}
+
+#[tokio::test]
+async fn the_qualifier_is_used_when_the_home_bbs_is_a_hierarchical_address_too() {
+    let mut ui = make_text_ui();
+    assert_eq!(
+        say(&mut ui, "HOMEBBS KZ2X.EU /HIER=KZ2X.#EMA.MA.USA.NOAM").await,
+        said(
+            "Profile updated.\nHomeBBS is KZ2X.EU\n\
+             Hierarchical address is KZ2X.#EMA.MA.USA.NOAM\n"
+        )
+    );
+    assert_eq!(
+        say(&mut ui, "HOMEBBS KZ2X.EU /HIER=").await,
+        said("Profile updated.\nHomeBBS is KZ2X.EU\nHierarchical address is not set\n")
+    );
+}
+
+#[tokio::test]
+async fn a_new_home_bbs_leaves_the_hierarchical_address_and_shows_it() {
+    let mut ui = make_text_ui();
+    say(&mut ui, BOTH).await;
+    assert_eq!(
+        say(&mut ui, "HOMEBBS W1AW.AMPR.ORG").await,
+        said(
+            "Profile updated.\nHomeBBS is W1AW.AMPR.ORG\n\
+             Hierarchical address is KZ2X.#EMA.MA.USA.NOAM\n"
+        )
+    );
+}
+
+#[tokio::test]
+async fn nothing_after_the_sign_removes_the_hierarchical_address() {
+    let mut ui = make_text_ui();
+    say(&mut ui, BOTH).await;
+    assert_eq!(
+        say(&mut ui, "HOMEBBS /HIER=").await,
+        said("Profile updated.\nHomeBBS is KZ2X.AMPR.ORG\nHierarchical address is not set\n")
+    );
+}
+
+#[tokio::test]
+async fn a_qualifier_that_is_no_hierarchical_address_is_refused_and_changes_nothing() {
+    let mut ui = make_text_ui();
+    say(&mut ui, BOTH).await;
+    assert_eq!(
+        say(&mut ui, "HOMEBBS W1AW /HIER=W1AW.AMPR.ORG").await,
+        said(
+            "*** HOMEBBS: /HIER takes a hierarchical address such as KZ2X.#EMA.MA.USA.NOAM, \
+             not \"W1AW.AMPR.ORG\"\n"
+        )
+    );
+    assert_eq!(
+        say(&mut ui, "HOMEBBS /HIER").await,
+        said("*** Usage: HO[MEBBS] [bbs] [/H[IER]=word]\n"),
+        "without the sign it does not remove the address"
+    );
+    assert_eq!(
+        say(&mut ui, "HOMEBBS").await,
+        said("HomeBBS is KZ2X.AMPR.ORG\nHierarchical address is KZ2X.#EMA.MA.USA.NOAM\n")
+    );
+}
+
+#[tokio::test]
+async fn a_home_bbs_that_was_changed_is_said_to_be_when_the_profile_cannot_be_read_back() {
+    let (users, mut asked) = userd::test_util::client_withholding(&["Get"]);
+    let mut ui = TestBbs::with(messagesd::test_util::served(), users).ui("N7LEM");
+    let reaches_userd = async {
+        assert_eq!(asked.recv().await.as_deref(), Some("Change"));
+        assert_eq!(asked.recv().await.as_deref(), Some("Get"));
+        tokio::time::pause();
+    };
+    let (responses, ()) = tokio::join!(say(&mut ui, "HOMEBBS KZ2X"), reaches_userd);
+    assert_eq!(
+        responses,
+        [
+            Response::Output("Profile updated.\n".into()),
+            Response::Output("*** BBS: system error, please try again\n".into()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn profile_and_info_show_the_home_bbs_and_the_hierarchical_address() {
+    let mut ui = make_text_ui();
+    say(&mut ui, "NAME Dan").await;
+    say(&mut ui, BOTH).await;
+    assert_eq!(
+        say(&mut ui, "PROFILE").await,
+        said(
+            "Call: N7LEM\nName: Dan\nHomeBBS: KZ2X.AMPR.ORG\nHier: KZ2X.#EMA.MA.USA.NOAM\n\
+             QTH: (not set)\nZIP: (not set)\n"
+        )
+    );
+    for line in ["INFO N7LEM", "I@ KZ2X", "I@ KZ2X.AMPR.ORG", "IH MA.USA.NOAM", "IH AMPR.ORG"] {
+        assert_eq!(
+            say(&mut ui, line).await,
+            said(concat!(
+                "Callsign   Name             Home BBS         QTH              Zip\n",
+                "N7LEM      Dan              KZ2X.AMPR.ORG    -                -\n",
+                "           Hier: KZ2X.#EMA.MA.USA.NOAM\n",
+            )),
+            "{line}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_message_to_a_user_is_sent_to_the_hierarchical_address_they_gave() {
+    let mut ui = make_text_ui();
+    say(&mut ui, BOTH).await;
+    assert_eq!(
+        say(&mut ui, "SP N7LEM").await,
+        said("Address @KZ2X.#EMA.MA.USA.NOAM added from HomeBBS\n")
+    );
+    assert_eq!(
+        left_to_compose(&mut ui).dst,
+        urf_mail::message::testing::station("N7LEM", "KZ2X.#EMA.MA.USA.NOAM")
+    );
+}
+
 #[tokio::test]
 async fn the_home_bbs_a_station_gave_answers_info_at() {
     let mut ui = make_text_ui();
     assert_eq!(say(&mut ui, "NAME Dan").await, said("Name updated.\n"));
-    assert_eq!(say(&mut ui, "HOMEBBS KZ2X").await, said("HomeBBS updated.\n"));
+    say(&mut ui, "HOMEBBS KZ2X").await;
     assert_eq!(
         say(&mut ui, "I@ KZ2X").await,
         said(

@@ -569,7 +569,9 @@ mod tests {
             .uri("/mail-admin/user/W1AW")
             .header("authorization", "Basic TjdMRU06c2VjcmV0")
             .header("content-type", "application/x-www-form-urlencoded")
-            .body(axum::body::Body::from("name=Hiram&homebbs=&qth=&zip=&page_len=20&ssh_keys="))
+            .body(axum::body::Body::from(
+                "name=Hiram&homebbs=&hier=&qth=&zip=&page_len=20&ssh_keys=",
+            ))
             .unwrap();
         assert_eq!(app_for(&ts).oneshot(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(
@@ -814,7 +816,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_sysops_form_sent_by_another_site_changes_nothing() {
-        const FORM: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20&sysop=on";
+        const FORM: &str = "name=Hiram&homebbs=&hier=&qth=&zip=&page_len=20&sysop=on";
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);
@@ -833,7 +835,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_sysop_gives_a_first_password_to_a_callsign_that_has_no_profile() {
-        const FORM: &str = "name=&homebbs=&qth=&zip=&page_len=20&password=hunter2";
+        const FORM: &str = "name=&homebbs=&hier=&qth=&zip=&page_len=20&password=hunter2";
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);
@@ -860,7 +862,7 @@ mod tests {
         withheld: &'static [&'static str],
     ) -> (StatusCode, String, Vec<String>) {
         const FORM: &str =
-            "name=Hiram&homebbs=&qth=&zip=&page_len=20&sysop=1&password=hunter2&key_only=1";
+            "name=Hiram&homebbs=&hier=&qth=&zip=&page_len=20&sysop=1&password=hunter2&key_only=1";
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         let (users, mut asked) = userd::test_util::client_withholding(withheld);
         let ts = testkit::messagesd::TestStation { users, ..ts };
@@ -949,11 +951,12 @@ mod tests {
     #[tokio::test]
     async fn a_home_bbs_that_is_not_one_is_refused_and_stays_in_the_form() {
         const PATH: &str = "/mail-admin/user/K1ABC";
-        const HOMED: &str = "name=Ann&homebbs=W1AW&qth=Newington&zip=06111&page_len=24";
-        const MISTYPED: &str = "name=Percy&homebbs=W1+AW&qth=Hartford&zip=06117&page_len=30\
+        const HOMED: &str = "name=Ann&homebbs=W1AW&hier=&qth=Newington&zip=06111&page_len=24";
+        const MISTYPED: &str = "name=Percy&homebbs=W1+AW&hier=W1AW.CT.USA.NOAM\
+                                &qth=Hartford&zip=06117&page_len=30\
                                 &password=hunter2&traffic_handler=1&expert=1&key_only=1\
                                 &ssh_keys=ssh-ed25519+AAAAC3+k1abc";
-        const CLEARED: &str = "name=Ann&homebbs=&qth=Newington&zip=06111&page_len=24";
+        const CLEARED: &str = "name=Ann&homebbs=&hier=&qth=Newington&zip=06111&page_len=24";
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);
@@ -969,6 +972,7 @@ mod tests {
             r#"<div class="err">Not saved: &quot;W1 AW&quot; is not a BBS</div>"#,
             r#"<input type="text" name="name" value="Percy">"#,
             r#"<input type="text" name="homebbs" value="W1 AW">"#,
+            r#"<input type="text" name="hier" value="W1AW.CT.USA.NOAM">"#,
             r#"<input type="text" name="qth" value="Hartford">"#,
             r#"<input type="text" name="zip" value="06117">"#,
             r#"<input type="number" name="page_len" value="30">"#,
@@ -994,9 +998,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_sysop_sets_and_clears_a_hierarchical_address_and_one_that_is_not_is_refused() {
+        const PATH: &str = "/mail-admin/user/KZ2X";
+        const PLACED: &str =
+            "name=&homebbs=KZ2X.AMPR.ORG&hier=kz2x.%23ema.ma.usa.noam&qth=&zip=&page_len=20";
+        const MISTYPED: &str =
+            "name=&homebbs=KZ2X.AMPR.ORG&hier=KZ2X.AMPR.ORG&qth=&zip=&page_len=20";
+        const CLEARED: &str = "name=&homebbs=KZ2X.AMPR.ORG&hier=&qth=&zip=&page_len=20";
+        let (ts, _cancel) = testkit::messagesd::spawn_station();
+        add_sysop(&ts).await;
+        let app = app_for(&ts);
+        let kz2x = urf::station::testing::who("KZ2X");
+        let hier = async || ts.users.profiles.get(&kz2x).await.unwrap().unwrap().hier;
+        let address = urf_mail::ha::Bbs::new("KZ2X.#EMA.MA.USA.NOAM");
+
+        assert_eq!(post_as_sysop(&app, PATH, "same-origin", PLACED).await, StatusCode::OK);
+        assert_eq!(hier().await, address);
+        let (_, page) = get_as_sysop(&app, PATH).await;
+        let field = r#"<input type="text" name="hier" value="KZ2X.#EMA.MA.USA.NOAM">"#;
+        assert!(page.contains(field), "{page}");
+
+        let (_, page) = answer_to_sysop(&app, PATH, "same-origin", MISTYPED.to_owned()).await;
+        for shown in [
+            "Not saved: &quot;KZ2X.AMPR.ORG&quot; is not a hierarchical address</div>",
+            r#"<input type="text" name="hier" value="KZ2X.AMPR.ORG">"#,
+        ] {
+            assert!(page.contains(shown), "{shown} in {page}");
+        }
+        assert_eq!(hier().await, address);
+
+        assert_eq!(post_as_sysop(&app, PATH, "same-origin", CLEARED).await, StatusCode::OK);
+        assert_eq!(hier().await, None);
+    }
+
+    #[tokio::test]
     async fn a_profile_that_is_not_utf_8_is_shown_to_the_sysop_and_what_the_form_sends_is_kept() {
         const PATH: &str = "/mail-admin/user/K1ABC";
-        const FORM: &str = "name=Ren%C3%A9&homebbs=&qth=K%C3%B6ln&zip=%C3%A48&page_len=20";
+        const FORM: &str = "name=Ren%C3%A9&homebbs=&hier=&qth=K%C3%B6ln&zip=%C3%A48&page_len=20";
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);
@@ -1025,8 +1063,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_expert_box_a_sysop_ticks_is_kept_until_it_is_cleared() {
-        const TICKED: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20&expert=1";
-        const CLEARED: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20";
+        const TICKED: &str = "name=Hiram&homebbs=&hier=&qth=&zip=&page_len=20&expert=1";
+        const CLEARED: &str = "name=Hiram&homebbs=&hier=&qth=&zip=&page_len=20";
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);
@@ -1044,7 +1082,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_role_the_sysop_ticks_is_held_until_its_box_is_cleared() {
-        const FORM: &str = "name=Hiram&homebbs=&qth=&zip=&page_len=20";
+        const FORM: &str = "name=Hiram&homebbs=&hier=&qth=&zip=&page_len=20";
         let (ts, _cancel) = testkit::messagesd::spawn_station();
         add_sysop(&ts).await;
         let app = app_for(&ts);

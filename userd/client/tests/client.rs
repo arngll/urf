@@ -11,7 +11,7 @@ use urf::calls;
 use urf::dial::Address;
 use urf::station::testing::who;
 use urf::transport::Protocol;
-use urf_mail::message;
+use urf_mail::{ha, message};
 use userd::identity::totp::Secret;
 use userd::test_util::{Served, client_withholding, listening, served, withholding};
 use userd_client::auth::{Challenge, Flags, Login, Refused, Role};
@@ -216,7 +216,8 @@ async fn a_profile_changed_is_the_profile_read_back() {
 
     let change = profile::Change {
         name: Some("Hiram".into()),
-        homebbs: Some(message::At::new("W1AW.CT.USA.NOAM")),
+        homebbs: Some(message::At::new("W1AW.AMPR.ORG")),
+        hier: Some(ha::Bbs::new("W1AW.CT.USA.NOAM")),
         qth: Some("Newington".into()),
         zip: Some("06111".into()),
         page_len: Some(24),
@@ -225,7 +226,8 @@ async fn a_profile_changed_is_the_profile_read_back() {
     profiles.change(&who("W1AW"), &change).await.unwrap();
     let changed = profile::Profile {
         name: "Hiram".into(),
-        homebbs: message::At::new("W1AW.CT.USA.NOAM"),
+        homebbs: message::At::new("W1AW.AMPR.ORG"),
+        hier: ha::Bbs::new("W1AW.CT.USA.NOAM"),
         qth: "Newington".into(),
         zip: "06111".into(),
         page_len: 24,
@@ -285,19 +287,40 @@ async fn a_white_pages_entry_updated_is_found_and_is_known_of() {
             value: message::At::new("VK2RZA.NSW.AUS.OC").unwrap(),
             source: profile::Source::WhitePages,
         }),
+        hier: None,
         qth: said("Sydney"),
         zip: None,
     };
     let known = async |query| profiles.known_by(&query).await.unwrap();
     assert_eq!(profiles.known(&who("VK2DOT")).await.unwrap(), Some(dot.clone()));
     assert_eq!(profiles.known(&who("KZ2X")).await.unwrap(), None);
-    assert_eq!(profiles.home_bbs(&who("VK2DOT")).await.unwrap(), dot.homebbs);
-    assert_eq!(profiles.home_bbs(&who("KZ2X")).await.unwrap(), None);
+    assert_eq!(profiles.home_address(&who("VK2DOT")).await.unwrap(), dot.homebbs);
+    assert_eq!(profiles.home_address(&who("KZ2X")).await.unwrap(), None);
     assert_eq!(known(profile::Query::Area("AUS.OC".into())).await, [dot]);
     assert_eq!(known(profile::Query::Zip("06111".into())).await, []);
 
     wp.clear_changed(&[record]).await.unwrap();
     assert!(!wp.lookup(&who("VK2DOT")).await.unwrap().unwrap().changed);
+}
+
+#[tokio::test]
+async fn a_user_is_at_the_hierarchical_address_they_gave_and_else_at_their_home_bbs() {
+    let profiles = served().client.profiles;
+    let in_the_profile = |home: &str| {
+        let value = message::At::new(home).unwrap();
+        Some(profile::Said { value, source: profile::Source::Profile })
+    };
+    let named =
+        profile::Change { homebbs: Some(message::At::new("KZ2X.AMPR.ORG")), ..Default::default() };
+    profiles.change(&who("KZ2X"), &named).await.unwrap();
+    assert_eq!(profiles.home_address(&who("KZ2X")).await.unwrap(), in_the_profile("KZ2X.AMPR.ORG"));
+    let placed =
+        profile::Change { hier: Some(ha::Bbs::new("KZ2X.#EMA.MA.USA.NOAM")), ..Default::default() };
+    profiles.change(&who("KZ2X"), &placed).await.unwrap();
+    assert_eq!(
+        profiles.home_address(&who("KZ2X")).await.unwrap(),
+        in_the_profile("KZ2X.#EMA.MA.USA.NOAM")
+    );
 }
 
 #[tokio::test]

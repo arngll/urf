@@ -103,7 +103,7 @@ async fn what_a_user_says_of_themselves_is_kept_and_shown_octet_for_octet() {
         (b"ZIP", b"ZIP is \xFC8\n"),
         (
             b"PROFILE",
-            b"Call: N7LEM\nName: Ren\xE9\nHomeBBS: (not set)\nQTH: M\xFCnchen\nZIP: \xFC8\n",
+            b"Call: N7LEM\nName: Ren\xE9\nHomeBBS: (not set)\nHier: (not set)\nQTH: M\xFCnchen\nZIP: \xFC8\n",
         ),
         (
             b"INFO N7LEM",

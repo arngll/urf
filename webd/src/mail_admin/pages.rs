@@ -713,14 +713,15 @@ mod tests {
         let users = vec![UserListEntry {
             call: urf::station::testing::who("W1AW"),
             name: "ARRL HQ".into(),
-            homebbs: message::At::new("W1AW.CT.USA.NOAM"),
+            homebbs: message::At::new("W1AW.AMPR.ORG"),
+            hier: ha::Bbs::new("W1AW.CT.USA.NOAM"),
             last_connected: Some(jiff::Timestamp::constant(1_704_067_200, 0)),
         }];
         let html = page_user_list(&id("N7LEM"), &LATIN_1, &users).into_string();
         assert!(
             html.contains(
                 "<tr><td><a href=\"/mail-admin/user/W1AW\">W1AW</a></td><td>ARRL HQ</td>\
-                 <td>W1AW.CT.USA.NOAM</td><td>2024-01-01 00:00</td></tr>"
+                 <td>W1AW.AMPR.ORG</td><td>W1AW.CT.USA.NOAM</td><td>2024-01-01 00:00</td></tr>"
             ),
             "{html}"
         );
@@ -731,7 +732,8 @@ mod tests {
         let user = UserDetail {
             call: urf::station::testing::who("N7LEM"),
             name: "John".into(),
-            homebbs: "N7LEM.OR.USA.NOAM".into(),
+            homebbs: "N7LEM.AMPR.ORG".into(),
+            hier: "N7LEM.OR.USA.NOAM".into(),
             qth: "Portland".into(),
             zip: "97201".into(),
             page_len: 20,
@@ -857,6 +859,7 @@ mod tests {
             call: urf::station::testing::who("KZ2X"),
             name: b"Ren\xE9".into(),
             homebbs: None,
+            hier: None,
             last_connected: None,
         };
         let html = page_user_list(&id("N7LEM"), &LATIN_1, &[user]).into_string();

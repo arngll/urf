@@ -27,19 +27,27 @@ fn home() -> impl Strategy<Value = Option<message::At>> {
     prop::option::of(at_bbs())
 }
 
+fn hier() -> impl Strategy<Value = Option<ha::Bbs>> {
+    let bbs = ("[KNW][0-9][A-Z]{1,3}", "[A-Z]{2}", prop::sample::select(vec!["USA", "NOAM", "EU"]));
+    let bbs = bbs
+        .prop_map(|(call, area, widest)| ha::Bbs::new(format!("{call}.#{area}.{widest}")).unwrap());
+    prop::option::of(bbs)
+}
+
 fn profiles() -> impl Strategy<Value = Profile> {
     (
-        (call(), octets(12), home(), octets(12), octets(8)),
+        (call(), octets(12), home(), hier(), octets(12), octets(8)),
         (any::<bool>(), any::<u16>(), any::<u32>()),
         (prop::option::of(when()), when()),
     )
         .prop_map(|(named, counts, (last_connected, created))| {
-            let (call, name, homebbs, qth, zip) = named;
+            let (call, name, homebbs, hier, qth, zip) = named;
             let (expert, page_len, connects_in) = counts;
             Profile {
                 call,
                 name,
                 homebbs,
+                hier,
                 qth,
                 zip,
                 expert,
@@ -59,22 +67,25 @@ fn said<T: std::fmt::Debug>(
 }
 
 fn known_of() -> impl Strategy<Value = Known> {
-    (call(), said(octets(12)), said(at_bbs()), said(octets(12)), said(octets(8)))
-        .prop_map(|(call, name, homebbs, qth, zip)| Known { call, name, homebbs, qth, zip })
+    (call(), said(octets(12)), said(at_bbs()), hier(), said(octets(12)), said(octets(8))).prop_map(
+        |(call, name, homebbs, hier, qth, zip)| Known { call, name, homebbs, hier, qth, zip },
+    )
 }
 
 fn changes() -> impl Strategy<Value = Change> {
     (
         prop::option::of(octets(12)),
         prop::option::of(home()),
+        prop::option::of(hier()),
         prop::option::of(octets(12)),
         prop::option::of(octets(8)),
         prop::option::of(any::<u16>()),
         prop::option::of(any::<bool>()),
     )
-        .prop_map(|(name, homebbs, qth, zip, page_len, expert)| Change {
+        .prop_map(|(name, homebbs, hier, qth, zip, page_len, expert)| Change {
             name,
             homebbs,
+            hier,
             qth,
             zip,
             page_len,
@@ -275,6 +286,23 @@ fn a_field_known_from_nowhere_is_refused_with_its_name() {
         ..v1::Known::default()
     };
     assert_eq!(read_known(known).unwrap_err().to_string(), "homebbs: \" \" is not a BBS");
+}
+
+#[test]
+fn a_hierarchical_address_that_is_not_one_is_refused_wherever_it_is_sent() {
+    const REFUSED: &str = "hier: \"KZ2X.AMPR.ORG\" is not a hierarchical address";
+    let hostname = || Some(b"KZ2X.AMPR.ORG".to_vec());
+    let profile =
+        v1::Profile { callsign: "KZ2X".into(), hier: hostname(), ..v1::Profile::default() };
+    assert_eq!(read_profile(profile).unwrap_err().to_string(), REFUSED);
+    let known = v1::Known { callsign: "KZ2X".into(), hier: hostname(), ..v1::Known::default() };
+    assert_eq!(read_known(known).unwrap_err().to_string(), REFUSED);
+    let change = v1::ChangeProfileRequest {
+        callsign: "KZ2X".into(),
+        hier: hostname(),
+        ..v1::ChangeProfileRequest::default()
+    };
+    assert_eq!(read_change(change).unwrap_err().to_string(), REFUSED);
 }
 
 #[test]

@@ -333,6 +333,7 @@ mod tests {
     use super::*;
     use jiff::Timestamp;
     use urf::station::testing::who;
+    use urf_mail::ha;
 
     fn open_memory() -> Handle {
         Handle::open(Path::new(":memory:")).unwrap()
@@ -349,7 +350,7 @@ mod tests {
         drop(Handle::open(&path).unwrap());
         rusqlite::Connection::open(&path)
             .unwrap()
-            .execute_batch("PRAGMA user_version = 2;")
+            .execute_batch("PRAGMA user_version = 1;")
             .unwrap();
 
         let refused = Handle::open(&path).map(drop).unwrap_err();
@@ -357,9 +358,37 @@ mod tests {
         assert_eq!(
             refused.to_string(),
             format!(
-                "{}: the database has schema version 2, and this program needs version 1",
+                "{}: the database has schema version 1, and this program needs version 2",
                 path.display()
             )
+        );
+    }
+
+    #[test]
+    fn a_store_of_version_1_opens_with_its_profiles_after_the_operators_two_statements() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profiles_node.db");
+        let store = Handle::open(&path).unwrap();
+        store.change(&who("KZ2X"), homed(message::At::new("KZ2X.AMPR.ORG")), now()).unwrap();
+        let before = store.get(&who("KZ2X")).unwrap();
+        drop(store);
+        let statements = |sql: &str| {
+            rusqlite::Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+        };
+        statements("ALTER TABLE profiles DROP COLUMN hier; PRAGMA user_version = 1;");
+        assert!(Handle::open(&path).is_err());
+
+        statements(
+            "ALTER TABLE profiles ADD COLUMN hier TEXT NOT NULL DEFAULT ''; \
+             PRAGMA user_version = 2;",
+        );
+
+        let store = Handle::open(&path).unwrap();
+        assert_eq!(store.get(&who("KZ2X")).unwrap(), before);
+        store.change(&who("KZ2X"), placed(ha::Bbs::new("KZ2X.EU")), now()).unwrap();
+        assert_eq!(
+            store.get(&who("KZ2X")).unwrap().unwrap().hier,
+            Some(ha::Bbs::new("KZ2X.EU").unwrap())
         );
     }
 
@@ -407,6 +436,7 @@ mod tests {
         let change = profile::Change {
             name: Some("Dan".into()),
             homebbs: Some(message::At::new("W1AW")),
+            hier: Some(ha::Bbs::new("W1AW.CT.USA.NOAM")),
             qth: Some("CT".into()),
             zip: Some("06117".into()),
             page_len: Some(24),
@@ -417,6 +447,7 @@ mod tests {
         let loaded = store.get(&who("N7LEM")).unwrap().unwrap();
         assert_eq!(loaded.name, "Dan");
         assert_eq!(loaded.homebbs, message::At::new("W1AW"));
+        assert_eq!(loaded.hier, ha::Bbs::new("W1AW.CT.USA.NOAM"));
         assert_eq!(loaded.qth, "CT");
         assert_eq!(loaded.zip, "06117");
         assert_eq!(loaded.page_len, 24);
@@ -662,6 +693,23 @@ mod tests {
         assert_eq!(store.lookup_homebbs(&who("N7LEM")).unwrap(), None);
     }
 
+    fn placed(address: Option<ha::Bbs>) -> profile::Change {
+        profile::Change { hier: Some(address), ..profile::Change::default() }
+    }
+
+    #[test]
+    fn a_hierarchical_address_is_a_column_of_text_that_is_empty_when_there_is_none() {
+        let store = open_memory();
+        let column = || types(&store, "SELECT hier, typeof(hier) FROM profiles");
+        made(&store, "KZ2X");
+        assert_eq!(column(), ["", "text"]);
+        let address = ha::Bbs::new("KZ2X.#EMA.MA.USA.NOAM");
+        store.change(&who("KZ2X"), placed(address), now()).unwrap();
+        assert_eq!(column(), ["KZ2X.#EMA.MA.USA.NOAM", "text"]);
+        store.change(&who("KZ2X"), placed(None), now()).unwrap();
+        assert_eq!(column(), ["", "text"]);
+    }
+
     fn damage(store: &Handle, sql: &'static str) {
         store.db.write(move |conn| Ok::<_, StoreError>(conn.execute(sql, [])?)).unwrap();
     }
@@ -679,6 +727,19 @@ mod tests {
         assert_eq!(store.lookup_homebbs(&n7lem).unwrap_err().to_string(), DAMAGED);
         assert_eq!(store.all_profiles().unwrap_err().to_string(), DAMAGED);
         assert_eq!(store.known(&n7lem).unwrap_err().to_string(), DAMAGED);
+    }
+
+    #[test]
+    fn a_stored_hierarchical_address_that_is_not_one_is_an_error_that_names_the_profile() {
+        const DAMAGED: &str = "database: Conversion error from type Text at index: 0, \
+                               KZ2X: hier: \"KZ2X.AMPR.ORG\" is not a hierarchical address";
+        let store = open_memory();
+        made(&store, "KZ2X");
+        damage(&store, "UPDATE profiles SET hier = 'KZ2X.AMPR.ORG'");
+
+        assert_eq!(store.get(&who("KZ2X")).unwrap_err().to_string(), DAMAGED);
+        assert_eq!(store.all_profiles().unwrap_err().to_string(), DAMAGED);
+        assert_eq!(store.known(&who("KZ2X")).unwrap_err().to_string(), DAMAGED);
     }
 
     #[test]
@@ -743,6 +804,7 @@ mod tests {
             call: who(call),
             name: said(name),
             homebbs: Some(profile::Said { value: message::At::new(homebbs).unwrap(), source }),
+            hier: None,
             qth: Some(profile::Said {
                 value: "Newington".into(),
                 source: profile::Source::WhitePages,

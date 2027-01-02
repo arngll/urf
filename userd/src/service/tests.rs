@@ -8,7 +8,7 @@ use urf::station;
 use urf::station::testing::who;
 use urf::stationd::testing::serving::{Raw, raw, refused};
 use urf::time::Clock;
-use urf_mail::message;
+use urf_mail::{ha, message};
 use user_api::v1;
 use user_api::v1::accounts_client::AccountsClient;
 use user_api::v1::accounts_server::Accounts as _;
@@ -219,6 +219,10 @@ fn a_malformed_request_about_a_profile_is_refused_with_the_field_at_fault() {
             "homebbs: \" \" is not a BBS",
         ),
         (
+            v1::ChangeProfileRequest { hier: Some("KZ2X.AMPR.ORG".into()), ..change() },
+            "hier: \"KZ2X.AMPR.ORG\" is not a hierarchical address",
+        ),
+        (
             v1::ChangeProfileRequest { page_length: Some(70_000), ..change() },
             "page_length: 70000 is more than 65535",
         ),
@@ -278,6 +282,10 @@ fn at(text: &str) -> message::At {
     message::At::new(text).unwrap()
 }
 
+fn hier(text: &str) -> ha::Bbs {
+    ha::Bbs::new(text).unwrap()
+}
+
 fn users() -> Client {
     crate::test_util::served().client
 }
@@ -287,18 +295,19 @@ async fn a_change_to_the_home_bbs_leaves_the_rest_of_the_profile_as_it_was() {
     let profiles = users().profiles;
     let everything = Change {
         name: Some("Hiram".into()),
-        homebbs: Some(Some(at("W1AW.CT.USA.NOAM"))),
+        homebbs: Some(Some(at("W1AW.AMPR.ORG"))),
+        hier: Some(Some(hier("W1AW.CT.USA.NOAM"))),
         qth: Some("Newington".into()),
         zip: Some("06111".into()),
         page_len: Some(24),
         expert: Some(true),
     };
     profiles.change(&who("KZ2X"), &everything).await.unwrap();
-    let moved = Change { homebbs: Some(Some(at("N7LEM.WA.USA.NOAM"))), ..Change::default() };
-    profiles.change(&who("KZ2X"), &moved).await.unwrap();
+    profiles.change(&who("KZ2X"), &homed("N7LEM.AMPR.ORG")).await.unwrap();
     let expected = Profile {
         name: "Hiram".into(),
-        homebbs: Some(at("N7LEM.WA.USA.NOAM")),
+        homebbs: Some(at("N7LEM.AMPR.ORG")),
+        hier: Some(hier("W1AW.CT.USA.NOAM")),
         qth: "Newington".into(),
         zip: "06111".into(),
         page_len: 24,
@@ -314,6 +323,7 @@ async fn a_field_set_to_nothing_is_cleared_in_the_profile_and_kept_in_the_white_
     let given = Change {
         name: Some("Hiram".into()),
         homebbs: Some(Some(at("W1AW"))),
+        hier: Some(Some(hier("W1AW.CT.USA.NOAM"))),
         qth: Some("Newington".into()),
         zip: Some("06111".into()),
         page_len: Some(24),
@@ -323,6 +333,7 @@ async fn a_field_set_to_nothing_is_cleared_in_the_profile_and_kept_in_the_white_
     let emptied = Change {
         name: Some(BString::default()),
         homebbs: Some(None),
+        hier: Some(None),
         qth: Some(BString::default()),
         zip: Some(BString::default()),
         page_len: Some(0),
@@ -340,8 +351,8 @@ async fn a_field_set_to_nothing_is_cleared_in_the_profile_and_kept_in_the_white_
         seen_count: 2,
         last_modified: Some(NOW),
         last_seen: Some(NOW),
-        first_homebbs: Some(at("W1AW")),
-        second_homebbs: Some(at("W1AW")),
+        first_homebbs: Some(at("W1AW.CT.USA.NOAM")),
+        second_homebbs: Some(at("W1AW.CT.USA.NOAM")),
         first_qth: "Newington".into(),
         second_qth: "Newington".into(),
         first_zip: "06111".into(),
@@ -376,6 +387,10 @@ fn named(name: &str) -> Change {
 
 fn homed(homebbs: &str) -> Change {
     Change { homebbs: Some(Some(at(homebbs))), ..Change::default() }
+}
+
+fn placed(address: Option<ha::Bbs>) -> Change {
+    Change { hier: Some(address), ..Change::default() }
 }
 
 fn living_in(qth: &str) -> Change {
@@ -417,6 +432,60 @@ async fn the_white_pages_take_a_home_bbs_from_the_user_as_both_copies() {
         ..said_once(who("KZ2X"))
     };
     assert_eq!(recorded_after(&homed("W1AW.CT.USA.NOAM")).await, Some(expected));
+}
+
+fn said_to_be_at(home: &str) -> Record {
+    Record {
+        first_homebbs: Some(at(home)),
+        second_homebbs: Some(at(home)),
+        ..said_once(who("KZ2X"))
+    }
+}
+
+#[tokio::test]
+async fn the_white_pages_take_the_hierarchical_address_and_not_the_home_bbs_given_with_it() {
+    let both = Change {
+        homebbs: Some(Some(at("KZ2X.AMPR.ORG"))),
+        hier: Some(Some(hier("KZ2X.#EMA.MA.USA.NOAM"))),
+        ..Change::default()
+    };
+    assert_eq!(recorded_after(&both).await, Some(said_to_be_at("KZ2X.#EMA.MA.USA.NOAM")));
+}
+
+#[tokio::test]
+async fn the_white_pages_take_the_hierarchical_address_a_new_home_bbs_leaves_in_the_profile() {
+    let Client { profiles, wp, .. } = users();
+    let address = placed(Some(hier("KZ2X.#EMA.MA.USA.NOAM")));
+    profiles.change(&who("KZ2X"), &address).await.unwrap();
+    profiles.change(&who("KZ2X"), &homed("KZ2X.AMPR.ORG")).await.unwrap();
+    assert_eq!(
+        wp.lookup(&who("KZ2X")).await.unwrap(),
+        Some(Record { seen_count: 2, ..said_to_be_at("KZ2X.#EMA.MA.USA.NOAM") })
+    );
+}
+
+#[tokio::test]
+async fn the_white_pages_take_the_home_bbs_when_the_hierarchical_address_is_removed() {
+    let Client { profiles, wp, .. } = users();
+    let address = placed(Some(hier("KZ2X.#EMA.MA.USA.NOAM")));
+    profiles.change(&who("KZ2X"), &homed("KZ2X.AMPR.ORG")).await.unwrap();
+    profiles.change(&who("KZ2X"), &address).await.unwrap();
+    profiles.change(&who("KZ2X"), &placed(None)).await.unwrap();
+    assert_eq!(
+        wp.lookup(&who("KZ2X")).await.unwrap(),
+        Some(Record { seen_count: 3, ..said_to_be_at("KZ2X.AMPR.ORG") })
+    );
+}
+
+#[tokio::test]
+async fn a_change_of_name_says_nothing_to_the_white_pages_of_where_the_user_is() {
+    let Client { profiles, wp, .. } = users();
+    let address = placed(Some(hier("KZ2X.#EMA.MA.USA.NOAM")));
+    profiles.change(&who("KZ2X"), &address).await.unwrap();
+    wp.update(&who("KZ2X"), Type::User, &heard(), NOW).await.unwrap();
+    profiles.change(&who("KZ2X"), &named("Hiram")).await.unwrap();
+    let record = wp.lookup(&who("KZ2X")).await.unwrap().unwrap();
+    assert_eq!((record.name, record.first_homebbs), ("Hiram".into(), Some(at("VK2DOT"))));
 }
 
 #[tokio::test]
@@ -512,6 +581,7 @@ async fn a_callsign_is_known_by_its_profile_where_that_speaks_and_else_by_the_wh
         call: who("KZ2X"),
         name: Some(Said { value: "Hiram".into(), source: Source::Profile }),
         homebbs: vk2dot.clone(),
+        hier: None,
         qth: from_white_pages("Sydney"),
         zip: from_white_pages("2000"),
     };
@@ -519,6 +589,7 @@ async fn a_callsign_is_known_by_its_profile_where_that_speaks_and_else_by_the_wh
         call: who("W1AW"),
         name: from_white_pages("Percy"),
         homebbs: vk2dot,
+        hier: None,
         qth: from_white_pages("Sydney"),
         zip: from_white_pages("2000"),
     };
@@ -576,6 +647,40 @@ async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
     );
     assert_eq!(calls(Query::Zip("2000".into())).await, ["VK2DOT"]);
     assert_eq!(calls(Query::Zip("99999".into())).await, [] as [String; 0]);
+}
+
+#[tokio::test]
+async fn a_station_is_found_by_its_home_bbs_and_by_its_hierarchical_address() {
+    let profiles = users().profiles;
+    let both = Change {
+        homebbs: Some(Some(at("KZ2X.AMPR.ORG"))),
+        hier: Some(Some(hier("W1AW.#EMA.MA.USA.NOAM"))),
+        ..Change::default()
+    };
+    profiles.change(&who("KZ2X"), &both).await.unwrap();
+    let kz2x = Known {
+        call: who("KZ2X"),
+        name: None,
+        homebbs: Some(Said { value: at("KZ2X.AMPR.ORG"), source: Source::Profile }),
+        hier: Some(hier("W1AW.#EMA.MA.USA.NOAM")),
+        qth: None,
+        zip: None,
+    };
+    for query in [
+        Query::HomeBbs(at("KZ2X")),
+        Query::HomeBbs(at("KZ2X.AMPR.ORG")),
+        Query::HomeBbs(at("W1AW")),
+        Query::HomeBbs(at("W1AW.#EMA.MA.USA.NOAM")),
+        Query::Area("AMPR.ORG".into()),
+        Query::Area("MA.USA.NOAM".into()),
+    ] {
+        assert_eq!(
+            profiles.known_by(&query).await.unwrap(),
+            std::slice::from_ref(&kz2x),
+            "{query:?}"
+        );
+    }
+    assert_eq!(profiles.known_by(&Query::Area("EU".into())).await.unwrap(), []);
 }
 
 #[tokio::test]

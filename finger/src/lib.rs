@@ -305,6 +305,18 @@ mod tests {
     }
 
     #[test]
+    fn a_users_hierarchical_address_is_answered_after_their_home_bbs() {
+        let mut profile = profile::Profile::new(&who("KZ2X"), jiff::Timestamp::UNIX_EPOCH);
+        profile.homebbs = urf_mail::message::At::new("KZ2X.AMPR.ORG");
+        profile.hier = urf_mail::ha::Bbs::new("KZ2X.#EMA.MA.USA.NOAM");
+        assert_eq!(
+            format_user_response(&"W1AW".parse::<station::Id>().unwrap(), Some((&profile, false))),
+            "[KZ2X] at W1AW\r\nHome BBS: KZ2X.AMPR.ORG\r\nHier:     KZ2X.#EMA.MA.USA.NOAM\r\n\
+             Last on:  Never\r\nStatus:   Offline\r\n"
+        );
+    }
+
+    #[test]
     fn what_a_user_says_of_themselves_is_answered_as_the_octets_they_are() {
         let mut profile = profile::Profile::new(&who("G8BPQ"), jiff::Timestamp::UNIX_EPOCH);
         profile.name = b"Ren\xE9".into();

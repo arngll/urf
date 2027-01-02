@@ -1298,6 +1298,15 @@ mod tests {
             }
         );
         assert_eq!(bound("na John Smith"), BbsCommands::Name(Some("John Smith".into())));
+        assert_eq!(
+            bound("ho kz2x.ampr.org /hier=kz2x.#ema.ma.usa.noam"),
+            BbsCommands::HomeBbs {
+                homebbs: message::At::new("KZ2X.AMPR.ORG"),
+                hier: Some(ha::Bbs::new("KZ2X.#EMA.MA.USA.NOAM"))
+            }
+        );
+        assert_eq!(bound("ho"), BbsCommands::HomeBbs { homebbs: None, hier: None });
+        assert_eq!(bound("ho /hier="), BbsCommands::HomeBbs { homebbs: None, hier: Some(None) });
         assert_eq!(bound("dd notes.txt"), BbsCommands::Download { file: "notes.txt".into() });
         let defs = Definitions::parse(BBS).unwrap();
         let bad = defs.resolve("s vk2dot noam").unwrap();

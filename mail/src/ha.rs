@@ -261,6 +261,50 @@ mod tests {
         assert_eq!(Address::of_route("", Continents::TwoLetter), None);
     }
 
+    #[test]
+    fn the_address_of_a_bbs_is_its_callsign_its_areas_and_a_country_or_a_continent() {
+        for text in [
+            "KZ2X.#EMA.MA.USA.NOAM",
+            "KZ2X.#EMA.MA.USA",
+            "VK2RZA.NSW.AUS.OC",
+            "GB7XYZ.#23.GBR.EURO",
+            "KZ2X.EU",
+        ] {
+            assert_eq!(Bbs::new(text).unwrap().as_bstr(), text);
+        }
+        assert_eq!(Bbs::new("kz2x.#ema.ma.usa.noam").unwrap().as_bstr(), "KZ2X.#EMA.MA.USA.NOAM");
+        let munich = b"DB0FOO.M\xDCNCHEN.DEU.EU";
+        assert_eq!(Bbs::new(munich).unwrap().as_bstr(), &munich[..]);
+    }
+
+    #[test]
+    fn what_does_not_say_where_a_bbs_is_is_not_its_address() {
+        for text in [
+            "",
+            "KZ2X",
+            "USA",
+            "KZ2X.AMPR.ORG",
+            "KZ2X.#EMA",
+            "KZ2X.WW",
+            "#EMA.MA.USA.NOAM",
+            "KZ2X-7.#EMA.MA.USA.NOAM",
+            "KZ2X..USA.NOAM",
+            ".USA.NOAM",
+            "KZ2X.USA.",
+            "KZ2X.#EMA MA.USA.NOAM",
+        ] {
+            assert_eq!(Bbs::new(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_field_that_is_not_the_address_of_a_bbs_is_refused_with_its_name() {
+        assert_eq!(
+            Bbs::from_wire("hier", "KZ2X.AMPR.ORG").unwrap_err().to_string(),
+            "hier: \"KZ2X.AMPR.ORG\" is not a hierarchical address"
+        );
+    }
+
     mod properties {
         use super::*;
         use proptest::prelude::*;
@@ -295,6 +339,27 @@ mod tests {
 
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn any_octets_are_the_address_of_a_bbs_or_are_refused(
+                text in prop::collection::vec(any::<u8>(), 0..40),
+            ) {
+                let _ = Bbs::new(text);
+            }
+
+            #[test]
+            fn the_address_of_a_bbs_reads_back_and_is_under_its_country(
+                call in "[KNW][0-9][A-Z]{1,3}",
+                areas in prop::collection::vec("#?[A-Z]{2,4}", 0..4),
+            ) {
+                let text = [vec![call.clone()], areas, vec!["USA".to_owned()]].concat().join(".");
+                let bbs = Bbs::new(&text).unwrap();
+                prop_assert_eq!(bbs.as_bstr(), text.as_str());
+                prop_assert_eq!(Bbs::new(bbs.as_bstr()), Some(bbs.clone()));
+                let address = Address::of_message(bbs.as_bstr(), Continents::TwoLetter).unwrap();
+                prop_assert_eq!(address.at_bbs(), call.as_str());
+                prop_assert!(route("USA.NA").covers(&address));
+            }
 
             #[test]
             fn an_address_covers_itself(a in address()) {

@@ -111,6 +111,7 @@ mod tests {
                 call: who("N7LEM"),
                 name: BString::default(),
                 homebbs: None,
+                hier: None,
                 qth: BString::default(),
                 zip: BString::default(),
                 expert: false,

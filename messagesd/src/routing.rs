@@ -825,6 +825,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_hierarchical_address_gives_a_route_to_a_user_whose_home_bbs_is_a_hostname() {
+        let profiles = make_profile_store();
+        let partner = ForwardRemoteConfig {
+            ha_patterns: vec!["MA.USA.NOAM".to_owned()],
+            ..make_partner("W1AW")
+        };
+        let routes = routing_to(&[partner], MailConfig::default());
+        let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
+        let partners =
+            async || routes.for_message(msg.msg_type, &msg.dst, &profiles, None).await.unwrap();
+
+        at_home_at(&profiles, "KZ2X.AMPR.ORG").await;
+        assert_eq!(partners().await, []);
+
+        let address = Change {
+            hier: Some(urf_mail::ha::Bbs::new("KZ2X.#EMA.MA.USA.NOAM")),
+            ..Change::default()
+        };
+        profiles.change(&who("N7LEM"), &address).await.unwrap();
+        assert_eq!(partners().await, [id("W1AW")]);
+    }
+
+    #[tokio::test]
+    async fn a_message_is_addressed_to_the_hierarchical_address_the_profile_gives() {
+        let profiles = make_profile_store();
+        let both = Change {
+            homebbs: Some(message::At::new("KZ2X.AMPR.ORG")),
+            hier: Some(urf_mail::ha::Bbs::new("KZ2X.#EMA.MA.USA.NOAM")),
+            ..Change::default()
+        };
+        profiles.change(&who("N7LEM"), &both).await.unwrap();
+        let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
+
+        let addressed = routing_to(&[], MailConfig::default())
+            .addressed(Caller::OverTheAir, msg.msg_type, msg.dst, &profiles)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            addressed.dst,
+            urf_mail::message::testing::station("N7LEM", "KZ2X.#EMA.MA.USA.NOAM")
+        );
+        assert_eq!(addressed.home, Some(profile::Source::Profile));
+    }
+
+    #[tokio::test]
     async fn no_homebbs_leaves_routing_unchanged() {
         let profiles = make_profile_store();
 

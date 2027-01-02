@@ -284,6 +284,37 @@ fn a_boolean_qualifier_is_given_denied_or_negated() {
 }
 
 #[test]
+fn a_qualifier_that_needs_no_value_has_an_empty_word_when_nothing_follows_its_sign() {
+    let t = Definitions::parse(
+        r#"
+command "ho*me" help="Home" returns="word" {
+    args {
+        param "bbs" type="word" min=0
+        qual "h*ier" type="word" min=0
+        qual "a*t" type="word"
+    }
+}
+command "e*cho" help="Echo" { args { param "what" type="word" } }
+"#,
+    )
+    .unwrap();
+    let hier = |line: &str| t.resolve(line).unwrap().quals.get("HIER").cloned();
+    assert_eq!(hier("ho"), None);
+    assert_eq!(hier("ho /hier"), None, "without the sign there is no value");
+    assert_eq!(hier("ho /hier=kz2x.eu"), Some(Value::Word("kz2x.eu".into())));
+    assert_eq!(hier("ho /hier="), Some(Value::Word("".into())));
+    assert_eq!(hier("ho w1aw /hier="), Some(Value::Word("".into())));
+
+    let followed = t.resolve("ho /hier= /at=w1aw").unwrap();
+    assert_eq!(followed.quals["HIER"], Value::Word("".into()));
+    assert_eq!(followed.quals["AT"], Value::Word("w1aw".into()));
+    assert!(read::read("echo [ho /hier=]", &t).is_ok(), "the ] ends the call");
+
+    const USAGE: &str = "*** Usage: HO[ME] [bbs] [/H[IER]=word] [/A[T]=word]";
+    assert_eq!(t.resolve("ho /at=").unwrap_err().to_bstring(), USAGE);
+}
+
+#[test]
 fn the_rules_a_definition_declares_are_held() {
     let d = settled();
     assert_eq!(

@@ -530,7 +530,10 @@ mod tests {
         profile.qth = b"M\xFCnchen".into();
         profile.zip = b"\xFC8".into();
         let page = page_profiles(&id("N7LEM"), &LATIN_1, &[profile]).into_string();
-        assert!(page.contains("<td>René</td><td></td><td>München</td><td>ü8</td>"), "{page}");
+        assert!(
+            page.contains("<td>René</td><td></td><td></td><td>München</td><td>ü8</td>"),
+            "{page}"
+        );
     }
 
     #[test]
@@ -683,18 +686,20 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_row_is_the_call_name_home_bbs_qth_and_zip() {
+    fn a_profile_row_is_the_call_name_home_bbs_hierarchical_address_qth_and_zip() {
         let mut profile =
             profile::Profile::new(&who("N7LEM"), Timestamp::constant(1_700_000_000, 0));
         profile.name = "Dan".into();
         profile.homebbs = message::At::new("N7LEM-5");
+        profile.hier = urf_mail::ha::Bbs::new("N7LEM.#WWA.WA.USA.NOAM");
         profile.qth = "Portland".into();
         profile.zip = "97201".into();
         let body = page_profiles(&id("N7LEM"), &LATIN_1, &[profile]).into_string();
         assert!(body.contains("1 profiles"), "{body}");
         assert!(
             body.contains(
-                "<tr><td>N7LEM</td><td>Dan</td><td>N7LEM-5</td><td>Portland</td><td>97201</td></tr>"
+                "<tr><td>N7LEM</td><td>Dan</td><td>N7LEM-5</td><td>N7LEM.#WWA.WA.USA.NOAM</td>\
+                 <td>Portland</td><td>97201</td></tr>"
             ),
             "{body}"
         );
