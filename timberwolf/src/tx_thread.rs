@@ -618,6 +618,8 @@ mod tests {
     mod listening;
     mod oqpsk;
     mod panicking;
+    #[cfg(target_os = "openbsd")]
+    mod sndio;
     mod stereo;
     mod stopped_card;
     mod stopping;

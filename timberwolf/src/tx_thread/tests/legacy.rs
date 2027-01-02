@@ -51,7 +51,7 @@ fn recovers(modulation: &ModulationConfig, framing: config::Framing) {
 /// Returns the framing and payload of every frame that a channel with
 /// `framing` decodes from `samples`, which are given to it `chunk_size` at
 /// a time.
-fn receive(
+pub(super) fn receive(
     modulation: &ModulationConfig,
     framing: config::Framing,
     samples: &[f32],
