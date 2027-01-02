@@ -1,6 +1,6 @@
 # call: a terminal program for packet calls
 
-*Draft for the owner's approval.  Nothing here is built.*
+*Approved by the owner on 2 January 2027, and not built yet.*
 
 An operator at a keyboard needs a program that places a call and then lets the
 two ends type at each other.  On Linux that program is `call` from ax25-apps.
@@ -94,6 +94,9 @@ ax25-apps' `call` has for the same things, so an operator's habits carry over:
 | `~o FILE` | Writes the conversation to a file from here on |
 | `~c` | Closes that file |
 | `~u FILE` | Sends a file of text, line by line |
+| `~yu FILE` | Sends a file with YAPP |
+| `~yd [NAME]` | Receives a file with YAPP |
+| `~s` | Stops a file that is being sent or received |
 | `~z` | Suspends the program |
 
 Control-C clears the line, and ends the call if the line is empty.
@@ -105,9 +108,51 @@ as a command.  ax25-apps' `call` starts a file transfer when it sees certain tex
 from the far end.  Ours does not, because that lets a remote station write files
 on the operator's computer.
 
-File transfer with YAPP is left out of the first version.  Nothing in our tree
-speaks YAPP today.  It can be added later as a library without changing anything
-described here.
+## Files with YAPP
+
+YAPP carries a file of any octets between two stations over a call that is
+already up.  BBSs such as FBB have it, and it is how a file that is not text is moved
+by hand.  `call` speaks the protocol of WA7MBL's description, revision 1.1,
+with the two extensions that FBB and TPK added: a checksum on each block of
+data (YappC), and the date of the file in its header.
+
+The operator starts both ends.  To send, they tell the far station to receive,
+in whatever words it has for that, and type `~yu FILE`.  To receive, they ask
+the far station for the file and type `~yd`.  `call` never begins to receive
+because of something that arrived.  Until `~yd` is typed, a YAPP packet from
+the far end is text like any other, and its control characters are not shown.
+
+While a file is moving, what arrives belongs to YAPP and not to the
+conversation.  The status line shows the file's name, how much of it has
+passed and at what rate.  Text that the far station sends inside the transfer,
+which YAPP has a packet for, is shown in the conversation.  `~s` cancels: `call`
+sends the cancel, waits for the far end to confirm it, and says how the
+transfer ended.  Every other line typed meanwhile is kept and sent when the
+transfer is over.  If nothing arrives for three minutes where the protocol
+expects an answer, `call` cancels in the same way.
+
+A file that is received is written in the directory `call` was started in,
+under the name in the header, or under NAME if `~yd` gave one.  The header's
+name comes from the far station, so only its last component is used, and a
+name that is empty or that begins with a dot is refused.  `call` does not
+write over a file that exists and does not add to one: it answers that it is
+not ready, and says why in the conversation, so that the operator can give
+another name.  YAPP can resume a file that was partly received, but nothing in
+the protocol says that the far station's file is still the one the first part
+came from, so `call` does not ask for that.  When it is the one sending, and
+the far station asks to resume, `call` does as asked, since the far station
+then has the risk and not the operator.
+
+When the header carries a date, the sender knows the extensions, and `call`
+answers that it wants the checksum.  A block whose checksum is wrong cancels
+the transfer, as the extension says, and the file received so far is removed.
+`call` sends the date in its own headers and uses the checksum when the far
+station asks for it.
+
+The protocol is a module of `urf`, `urf::yapp`, and does no I/O: it takes the
+octets that arrive and the blocks read from the file, and returns the octets to
+send and what to do with the file.  `ubbnode` can use the same module if the
+BBS is to offer files.
 
 ## Without a screen
 
@@ -145,11 +190,11 @@ would give the packet daemon's crate a dependency on a terminal library.
 The screen is drawn with `ratatui`, over `crossterm`.  Both build on Linux
 and the BSDs.
 
-The program is divided between what happens and what is done about it.  A
-`Conversation` holds the lines, the line being typed, the history and the state
-of the call.  It takes one event at a time, a key, text from the far end, a
-change of the call, or a new count, and returns what is to be done: send these
-octets, end the call, open this file, leave.  It does no I/O and reads no clock.
+The program is divided between what happens and what is done about it.  A `Conversation` holds the lines, the line being typed, the history, the state
+of the call and the transfer in progress, if there is one.  It takes one event
+at a time, a key, octets from the far end, a block read from a file, a change
+of the call, or a new count, and returns what is to be done: send these
+octets, end the call, open this file, write this block, leave.  It does no I/O and reads no clock.
 One task owns it, waits for the keyboard, the circuit and a timer that asks for
 the counts each second, and carries out what it returns.  Another task sends the
 lines, so that a closed window does not stop the keyboard.
@@ -158,12 +203,8 @@ lines, so that a closed window does not stop the keyboard.
 and compare the whole screen with the text expected.  A test in `interop` calls
 our own node through a pseudo-terminal, and another through a pipe.
 
-## Questions for the owner
-
-1. Is YAPP needed in the first version?  This draft leaves it out.
-2. Is it right that `call` takes its name from the program that is there, and that
-   the datagrams go to `packetctl`?
-3. ax25-apps' `call` names a NET/ROM port as it names an AX.25 one.  packetd has
-   one NET/ROM node, so here an address alone means NET/ROM.  Is that the right
-   default, or should an address alone be looked for among the AX.25 ports'
-   recently heard stations first?
+The tests of `urf::yapp` are the state tables of the description as worked
+examples, with the octets written out, and a property that every packet
+survives being written and read.  A test in `interop` moves a file each way
+between our `call` and the `call` of ax25-apps, which runs there over
+lsockemud.

@@ -1054,7 +1054,7 @@ node sends on a UI frame, and joins two links for a SABM; a DM through
 it that belongs to no joined connection is to the node a frame for a
 link that it does not have, and goes no further.
 
-*Proposed on 1 January 2027, and neither approved nor built:* the node
+*Approved by the owner on 2 January 2027, and not built yet:* the node
 sends on a DM only if it answers a polled UI frame that the node itself
 sent on a short time before.  When the node sends on a UI frame with the
 poll bit, it remembers the frame's source and destination and the port it

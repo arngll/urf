@@ -1,6 +1,7 @@
 # librax25 and lsockemud on the BSDs
 
-This is a proposal, and nothing in it is built.  It says how
+The owner approved this on 2 January 2027, and nothing in it is built yet.
+It says how
 [linux-sockets](linux-sockets.md) would be carried out on FreeBSD,
 OpenBSD, NetBSD and DragonFly BSD, and where the result would differ
 from Linux.  Every statement about one of these systems was checked with
@@ -179,11 +180,3 @@ proposes how that ends.
 The sources of ax25-apps and ax25-tools include headers under `linux/`
 that no BSD has.  Which of those programs compile with librax25's headers
 alone has not been tried.
-
-## Questions for the owner
-
-1. Is it enough that programs compile from source against librax25's
-   headers?
-2. May `AF_PACKET` have a number of its own, 117, on the BSDs?
-3. Are the differences listed above acceptable?  The one that reaches
-   furthest is that librax25 defines `write` on FreeBSD.

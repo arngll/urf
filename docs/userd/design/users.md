@@ -304,7 +304,7 @@ else is not offered to them.  The profile and the record are written in one tran
 the record cannot be read or written, the profile does not change
 either, and the request fails.
 
-*Proposed on 1 January 2027, and neither approved nor built:* a profile has
+*Approved by the owner on 2 January 2027, and not built yet:* a profile has
 a hierarchical address beside the home BBS.  The home BBS is whatever the
 user calls it, and an Internet hostname such as `KZ2X.AMPR.ORG` is a proper
 answer.  A hostname does not say where the BBS is, though, and mail is
@@ -331,10 +331,11 @@ address, which is also how a BBS would write it.  If both are given, the
 qualifier is the one that is used.
 
 A home BBS that is not a hierarchical address, given without the qualifier,
-clears the one that the profile had.  That address belonged to the former
-home BBS, and a user who moved and said only the new name would otherwise
-have mail sent to the old one.  The answer says which hierarchical address
-was set or cleared.
+leaves the hierarchical address as it was.  A user who moves and says only
+the new name therefore still has mail routed to the old address, until they
+give the new one.  The answer to every `HOMEBBS` shows both, so that they
+see it.  `HOMEBBS /HIER=` with nothing after the sign removes the
+hierarchical address.
 
 Where mail is routed by a user's home, the hierarchical address is used if
 the profile has one, and the home BBS if not.  The same address is the one

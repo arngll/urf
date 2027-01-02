@@ -1,6 +1,8 @@
 # Sound on OpenBSD
 
-This is a proposal.  None of it is built.
+The owner approved this on 2 January 2027: the first of the options below,
+with timberwolf refusing to start while recording is muted.  None of it is
+built yet.
 
 timberwolf builds on OpenBSD 8.0 and its tests pass, but it cannot open a
 sound card there.  It reaches sound cards through the library cpal, which has
@@ -49,8 +51,8 @@ timberwolf would take that for a quiet channel.  Carrier detect would read clear
 at all times, and timberwolf would transmit over stations that it could not
 hear.  It must therefore not use a card whose recording is muted.
 
-I propose that timberwolf asks the system before it opens a card, and does not
-start if recording is muted.  The error names the setting:
+timberwolf asks the system before it opens a card, and does not start if
+recording is muted.  The error names the setting:
 
 ```
 channel '2m': recording is muted on this system, so the channel would always
@@ -128,9 +130,3 @@ card as `rsnd/0`, which goes past the server.
 The conversion of samples, the delay and the message about muted recording are
 tested without a card.  A test that is run on OpenBSD plays a frame into a
 monitor device and decodes it, which covers sending and receiving together.
-
-## Questions
-
-1. Is option 1 what you want?
-2. Should timberwolf refuse to start when recording is muted, as proposed, or
-   start and log an error?
