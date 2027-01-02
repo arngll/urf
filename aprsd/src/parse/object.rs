@@ -143,6 +143,20 @@ mod tests {
     }
 
     #[test]
+    fn the_spaces_before_an_object_name_are_part_of_it() {
+        assert_eq!(
+            parse_object(b" NET 75  *150800z4736.00N/12218.00WENet").ok(),
+            Some(Payload::Object(Object {
+                name: ObjectName::parse(" NET 75").unwrap(),
+                state: ObjState::Live,
+                pos: Position::new(47.6, -122.3),
+                symbol: Symbol::try_from(*b"/E").unwrap(),
+                comment: "Net".into(),
+            }))
+        );
+    }
+
+    #[test]
     fn test_parse_object_killed() {
         let data = b"TestObj  _4903.50N/07201.75W-Gone";
         let result = parse_object(data).unwrap();
