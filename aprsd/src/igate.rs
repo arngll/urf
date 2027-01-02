@@ -355,9 +355,9 @@ impl Igate {
         port: Option<&port::Name>,
     ) -> Vec<Action> {
         let message_actions = match payload {
-            Payload::Message(Message { text, identifier, reply_ack, .. }) => {
+            Payload::Message(Message { identifier, reply_ack, .. }) => {
                 let mut actions =
-                    self.messages.process_incoming_message(source, text, identifier.as_deref());
+                    self.messages.process_incoming_message(source, identifier.as_deref());
                 if let Some(msg_no) = reply_ack {
                     actions.extend(self.messages.process_ack(msg_no));
                 }

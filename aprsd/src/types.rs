@@ -90,7 +90,7 @@ pub struct Object {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Message {
     pub addressee: String,
-    pub text: String,
+    pub text: BString,
     pub identifier: Option<String>,
     /// Piggybacked ack number (APRS reply-ack extension).
     ///

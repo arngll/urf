@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use bstr::BString;
+use bstr::{BString, ByteSlice};
 use proptest::prelude::*;
 
 use crate::{strategy, types::ObjectName};
 
 fn message_text() -> impl Strategy<Value = MessageText> {
-    let octet = any::<u8>().prop_filter("a printable octet", |b| *b != b'{' && !b.is_ascii_control());
+    let octet =
+        any::<u8>().prop_filter("a printable octet", |b| *b != b'{' && !b.is_ascii_control());
     let octets = prop::collection::vec(octet, 0..=MessageText::LONGEST).prop_map(BString::from);
     let character =
         any::<char>().prop_filter("a printable character", |c| *c != '{' && !c.is_control());

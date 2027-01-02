@@ -6,6 +6,8 @@
 //! ACK:    `:ADDRESSEE:ackmsgno`
 //! REJ:    `:ADDRESSEE:rejmsgno`
 
+use bstr::{BString, ByteSlice};
+
 use crate::error::Error;
 use crate::types::{Message, Payload};
 
@@ -28,28 +30,27 @@ pub fn parse_message(data: &[u8]) -> Result<Payload, Error> {
     };
 
     let addressee = String::from_utf8_lossy(&data[..colon_pos]).trim().to_string();
-    let text_part = &data[colon_pos + 1..];
+    let text = &data[colon_pos + 1..];
 
     if addressee.is_empty() {
         return Err(Error::InvalidMessage("empty addressee"));
     }
 
-    let text = String::from_utf8_lossy(text_part).to_string();
-
     // Check for ACK/REJ
-    if let Some(msg_no) = answered(&text, "ack") {
+    if let Some(msg_no) = answered(text, "ack") {
         return Ok(Payload::MessageAck { addressee, msg_no: msg_no.to_string() });
     }
-    if let Some(msg_no) = answered(&text, "rej") {
+    if let Some(msg_no) = answered(text, "rej") {
         return Ok(Payload::MessageRej { addressee, msg_no: msg_no.to_string() });
     }
 
     // Split text from message number at `{`
-    let (text, identifier) = match text.rsplit_once('{') {
-        Some((before, after)) if is_identifier(after.trim_end()) => {
-            (before, Some(after.trim_end()))
-        }
-        _ => (text.as_str(), None),
+    let (text, identifier) = match text.rsplit_once_str("{") {
+        Some((before, after)) => match identifier_in(after) {
+            Some(identifier) => (before, Some(identifier)),
+            None => (text, None),
+        },
+        None => (text, None),
     };
     // Reply-ack extension, in `{XX}YY` format: the part before `}` is
     // the message number, and the part after is a piggybacked ack for a
@@ -61,10 +62,15 @@ pub fn parse_message(data: &[u8]) -> Result<Payload, Error> {
 
     Ok(Payload::Message(Message {
         addressee,
-        text: text.to_string(),
+        text: BString::from(text),
         identifier: identifier.map(str::to_string),
         reply_ack,
     }))
+}
+
+fn identifier_in(after_the_brace: &[u8]) -> Option<&str> {
+    let text = str::from_utf8(after_the_brace).ok()?.trim_end();
+    is_identifier(text).then_some(text)
 }
 
 fn is_identifier(text: &str) -> bool {
@@ -80,8 +86,8 @@ fn is_number(text: &str) -> bool {
     (1..=LONGEST_NUMBER).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-fn answered<'a>(text: &'a str, answer: &str) -> Option<&'a str> {
-    let after = text.strip_prefix(answer)?.trim_end();
+fn answered<'a>(text: &'a [u8], answer: &str) -> Option<&'a str> {
+    let after = str::from_utf8(text.strip_prefix(answer.as_bytes())?).ok()?.trim_end();
     let number = after.split_once('}').map_or(after, |(number, _)| number);
     is_number(number).then_some(number)
 }
@@ -176,7 +182,7 @@ mod tests {
         }
     }
 
-    fn text(data: &[u8]) -> Option<String> {
+    fn text(data: &[u8]) -> Option<BString> {
         match parse_message(data) {
             Ok(Payload::Message(message)) => Some(message.text),
             _ => None,
@@ -194,10 +200,10 @@ mod tests {
 
     #[test]
     fn text_that_only_starts_with_ack_or_rej_is_a_message() {
-        assert_eq!(text(b"W1AW     :acknowledged").as_deref(), Some("acknowledged"));
-        assert_eq!(text(b"W1AW     :rejoin the net").as_deref(), Some("rejoin the net"));
-        assert_eq!(text(b"W1AW     :ack").as_deref(), Some("ack"));
-        assert_eq!(text(b"W1AW     :ack 12").as_deref(), Some("ack 12"));
+        assert_eq!(text(b"W1AW     :acknowledged"), Some("acknowledged".into()));
+        assert_eq!(text(b"W1AW     :rejoin the net"), Some("rejoin the net".into()));
+        assert_eq!(text(b"W1AW     :ack"), Some("ack".into()));
+        assert_eq!(text(b"W1AW     :ack 12"), Some("ack 12".into()));
     }
 
     #[test]
@@ -210,7 +216,7 @@ mod tests {
         }
     }
 
-    fn numbered(data: &[u8]) -> Option<(String, Option<String>)> {
+    fn numbered(data: &[u8]) -> Option<(BString, Option<String>)> {
         match parse_message(data) {
             Ok(Payload::Message(message)) => Some((message.text, message.identifier)),
             _ => None,
@@ -223,11 +229,11 @@ mod tests {
             ["see {the manual", "hello{", "hello{123456", "hello{1-2", "hello{}12", "a {b} c"]
         {
             let data = format!("W1AW     :{said}");
-            assert_eq!(numbered(data.as_bytes()), Some((said.to_owned(), None)));
+            assert_eq!(numbered(data.as_bytes()), Some((said.into(), None)));
         }
         assert_eq!(
             numbered(b"W1AW     :a {b} c{12a \r"),
-            Some(("a {b} c".to_owned(), Some("12a".to_owned())))
+            Some(("a {b} c".into(), Some("12a".to_owned())))
         );
     }
 

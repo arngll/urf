@@ -21,7 +21,7 @@ proptest! {
             None => number,
         };
         let wire = format!("{addressee:<9}:{text}{{{identifier}");
-        let expected = Message { addressee, text, identifier: Some(identifier), reply_ack: reply.filter(|s| !s.is_empty()) };
+        let expected = Message { addressee, text: text.into(), identifier: Some(identifier), reply_ack: reply.filter(|s| !s.is_empty()) };
         prop_assert_eq!(parse_message(wire.as_bytes()).ok(), Some(Payload::Message(expected)));
     }
 

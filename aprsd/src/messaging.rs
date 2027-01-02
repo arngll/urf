@@ -77,7 +77,6 @@ impl MessageQueue {
     pub fn process_incoming_message(
         &self,
         addressee: &str,
-        _text: &str,
         identifier: Option<&str>,
     ) -> Vec<MessageAction> {
         let mut actions = Vec::new();
@@ -253,7 +252,7 @@ mod tests {
     #[test]
     fn test_incoming_message_ack() {
         let q = MessageQueue::new();
-        let actions = q.process_incoming_message("W1AW", "Hi", Some("42"));
+        let actions = q.process_incoming_message("W1AW", Some("42"));
         assert_eq!(actions.len(), 1);
         assert!(
             matches!(&actions[0], MessageAction::SendAck { identifier, .. } if identifier == "42")
@@ -263,7 +262,7 @@ mod tests {
     #[test]
     fn test_incoming_message_no_seq() {
         let q = MessageQueue::new();
-        let actions = q.process_incoming_message("W1AW", "Hi", None);
+        let actions = q.process_incoming_message("W1AW", None);
         assert!(actions.is_empty());
     }
 }
