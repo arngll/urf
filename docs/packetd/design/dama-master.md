@@ -38,22 +38,27 @@ port "user" {
         answer_time "600ms"
         station_silence "90s"
         connect_slot every="30s" lasts="1s"
+        idle_every 5
     }
 }
 ```
 
-An empty `dama_master` block is enough, and the values above are what it
-then has.  `answer_time` is how long the channel has to stay quiet after a
+An empty `dama_master` block is enough.  It then has the values above,
+except that it has no connect slot: a port has one only if its block has
+`connect_slot`.  `answer_time` is how long the channel has to stay quiet after a
 poll before the master goes on to the next station.  `station_silence` is
 how long a station may leave polls unanswered before the master takes it
 to be gone.  `connect_slot` is the pause for stations that have no link
-yet.  A port cannot have both a `dama_master` and a `dama_slave` block;
+yet.  `idle_every` is the largest number of passes between two polls of a
+station whose link is idle.  A port cannot have both a `dama_master` and a `dama_slave` block;
 the configuration's type for a port has one of the two roles or neither,
 so the parser refuses a file with both.
 
 The defaults are FlexNet/32's and XNet's.  FlexNet/32 waits 6 ticks of
 100 ms after a poll and drops a silent station after about 90 seconds,
-and XNet's connect slot is one second in thirty.
+and XNet's connect slot is one second in thirty, which the example shows.
+FlexNet/32 has no connect slot, and neither has a port that does not ask
+for one.
 
 ### The mark
 
@@ -98,7 +103,8 @@ direction.  Each turn in which nothing moved makes it due one pass later
 than before, up to every fifth pass, and the first data brings it back to
 every pass.  A link that is new is due at once.  FlexNet/32 has this
 shape, and XNet has a setting for the shortest time between two polls of
-an idle station.  The proposal has no setting for it.
+an idle station.  `idle_every` is that setting here, counted in passes:
+it replaces the five above, and 1 polls every station on every pass.
 
 ### What does not wait for a turn
 
@@ -123,8 +129,8 @@ set up or released is due on every pass.
 A call from a station arrives by carrier sense.  Its UA goes at once, as
 above, and the new link is polled on the next pass.
 
-During the connect slot the port begins no pass.  It still answers what
-arrives.
+During a connect slot, on a port that has one, the port begins no pass.
+It still answers what arrives.
 
 ### The link's timers
 
@@ -220,6 +226,8 @@ what waited just before it.
 ## The choices made here
 
 Each of these could be decided the other way without changing the rest.
+The owner decided the fourth and the sixth on 2 January 2027 and kept the
+others as first written.
 
 1. The scheduler follows FlexNet/32's rules and not its ticks.  Following
    the ticks would make packetd's master indistinguishable from
@@ -227,7 +235,9 @@ Each of these could be decided the other way without changing the rest.
    scheduler whose constants mean nothing outside FlexNet/32.
 2. The window is the link's own and not FlexNet/32's adaptive one.
 3. A station that is given up on is sent a DM.
-4. The connect slot is on by default, with XNet's values.  FlexNet/32 has
-   none.
+4. The connect slot is off unless the port's block has `connect_slot`, as
+   FlexNet/32 has none.  It was first written as on by default with
+   XNet's values.
 5. What waited goes before the poll and not after it.
-6. There is no setting for how often an idle station is polled.
+6. `idle_every` sets how often an idle station is polled.  It was first
+   written with no setting.

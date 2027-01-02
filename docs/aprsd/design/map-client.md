@@ -61,7 +61,10 @@ The cache is therefore a directory of the person's own that the program
 never empties by itself.  A station with no Internet at all can be
 given a PMTiles file made elsewhere.
 
-## Choices for the owner
+## The choices, as the owner decided them
+
+The owner decided these on 2 January 2027: the first four as proposed,
+and the fifth wider than proposed.
 
 1. **The toolkit**: egui with `walkers`, as proposed, or iced.
 2. **The program's name.**  It is not a daemon, so it takes no `d`.
@@ -74,10 +77,11 @@ given a PMTiles file made elsewhere.
    its own that depends on `aprsd/client` and on no other program, and
    that `cargo build --workspace` on a machine with no display still
    compiles.
-5. **The first version's extent.**  Proposed: the map with stations and
-   tracks, the station list, messages both ways and the packet window.
-   Placing and moving objects on the map, weather displays and
-   drawing-style choices come after.
+5. **The first version's extent.**  The map with stations and tracks,
+   the station list, messages both ways, the packet window, and making
+   and moving objects and the station itself on the map.  Weather
+   displays and drawing-style choices come after.  Proposed was to
+   leave objects and the station's position for later.
 
 ## Tests
 

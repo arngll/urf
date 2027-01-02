@@ -68,7 +68,10 @@ It does not stop, pause or reconfigure anything.  aprsd is a separate
 client of packetd, and neither it nor packetd learns that a program has
 opened the pseudo-terminal.
 
-## Choices for the owner
+## The choices, as the owner decided them
+
+On 2 January 2027 the owner took the first, second and fourth as
+proposed, and the third and fifth stand as written.
 
 1. **The KISS parameters.**  A program may send TXDELAY, persistence,
    slot time, TX tail, full duplex and SetHardware.  Here those belong

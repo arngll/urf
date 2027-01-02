@@ -58,7 +58,8 @@ overflows, aprsd ends the stream with a status that says so, and the
 client opens it again and is sent the table afresh.
 
 **Messages both ways.**  aprsd keeps the messages addressed to the
-station, each with its sender, its text, its number and when it came,
+station in a file of its own, so that they are there after a restart,
+each with its sender, its text, its number and when it came,
 and a client may list them and is sent each new one on its stream.
 Sending stays as it is.  The messages of ours that wait are listed one
 by one with their addressee, text, number, tries and state, in place of
@@ -66,11 +67,14 @@ the count alone.
 
 **Objects.**  A client may make an object, move it, change its comment
 and kill it.  Objects from the configuration and objects made by a
-client are the same thing afterward.
+client are the same thing while aprsd runs.  One made by a client lasts
+until aprsd stops; only the configuration's come back after a restart.
 
 **The station itself.**  A client may ask the station's address, its
 position and symbol, what it beacons and how often, and whether it
-gates.  Whether a client may also set the position is a choice below.
+gates.  A client may also set the station's position, which is then what
+the station beacons until the configuration is read again or GPS gives a
+fix.
 
 **Text is octets.**  A comment, a status and a message's text are the
 octets that were sent (`docs/design/octets.md`).  The client shows them
@@ -116,25 +120,23 @@ source of the station's address, its ports, its beacon and its IGate.
 The KISS mode proposed for kissemud (`docs/kissemud/design/kiss-mode.md`)
 is for programs that bring their own AX.25 and is separate from this.
 
-## Choices for the owner
+## The choices, as the owner decided them
 
-1. **Where received messages are kept.**  Proposed: in aprsd's memory,
-   the last few hundred, lost when aprsd restarts.  The alternatives
-   are a file of aprsd's own, so they survive a restart, or handing
-   each to messagesd as mail to the operator, which puts APRS messages
-   in the BBS.
-2. **Whether objects made by a client survive a restart.**  Proposed:
-   yes, in a file beside the list of killed objects that aprsd already
-   keeps, so an object does not vanish from the air because aprsd was
-   restarted.
-3. **Whether a client may set the station's position.**  Proposed: no
-   in the first version; the position comes from the configuration or
-   from GPS as now.
-4. **Whether the stream carries raw packets.**  Proposed: yes, only to
-   a client that asks, since a packet window is what people debug APRS
-   with.
+The owner decided these on 2 January 2027.  The first three went against
+what was proposed, and the text above now says what was decided.
+
+1. **Where received messages are kept.**  In a file of aprsd's own, so
+   they survive a restart.  Proposed was aprsd's memory; the other
+   alternative was handing each to messagesd as mail to the operator.
+2. **Whether objects made by a client survive a restart.**  No: they
+   are kept in memory only.  Proposed was a file beside the list of
+   killed objects.
+3. **Whether a client may set the station's position.**  Yes.  Proposed
+   was no in the first version.
+4. **Whether the stream carries raw packets.**  Yes, only to a client
+   that asks, since a packet window is what people debug APRS with.
 5. **The package's name.**  The other interfaces are versioned
-   (`chat.v1`, `messages.v1`); this one is `aprs`.  Proposed: rename it
+   (`chat.v1`, `messages.v1`); this one is `aprs`.  It is renamed
    `aprs.v1` in the same change.
 
 ## Tests
