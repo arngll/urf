@@ -178,6 +178,7 @@ mod tests {
             offers: Offers::Wire,
             bit_rate: 1200,
             largest_frame: 330,
+            largest_arngll_packet: std::num::NonZeroU16::new(330).unwrap(),
             paclen: std::num::NonZeroU16::new(256).unwrap(),
             arngll_protocol: None,
             loss: None,

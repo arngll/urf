@@ -219,6 +219,11 @@ impl Mac {
         self
     }
 
+    pub(crate) fn with_largest_arngll_packet(mut self, octets: u16) -> Self {
+        self.arngll.largest_packet = NonZeroU16::new(octets).unwrap();
+        self
+    }
+
     pub(crate) fn with_paclen(mut self, paclen: u16) -> Self {
         self.paclen = NonZeroU16::new(paclen).unwrap().into();
         self
@@ -555,6 +560,7 @@ fn a_port_offers_its_default_first_and_what_its_modem_lists_and_says_when_that_c
         offers: Offers::Radio { default: Some(default), modes: modes.to_vec() },
         bit_rate: 1200,
         largest_frame: 256,
+        largest_arngll_packet: NonZeroU16::new(256).unwrap(),
         paclen: NonZeroU16::new(256).unwrap(),
         arngll_protocol: urf::arngll::Protocol::new(1),
         loss: None,
@@ -626,6 +632,30 @@ fn an_802_15_4_port_is_described_with_the_most_its_ax25_frames_carry() {
 }
 
 #[test]
+fn a_ports_largest_arngll_packet_is_the_same_whatever_framing_its_default_mode_has() {
+    let largest = |modulation, framing| {
+        let (mac, _rx) = test_mac();
+        let port = mac.with_medium(crate::config::Medium::Radio(mode(modulation, framing)));
+        (port.described().largest_frame, port.described().largest_arngll_packet.get())
+    };
+    assert_eq!(largest(Modulation::Afsk1200, Framing::Hdlc), (256, 256));
+    assert_eq!(largest(Modulation::Afsk1200, Framing::Fx25), (256, 256));
+    assert_eq!(largest(Modulation::Afsk1200, Framing::Il2p), (256, 256));
+    assert_eq!(largest(Modulation::Afsk1200, Framing::Il2pc), (256, 256));
+    assert_eq!(largest(Modulation::Oqpsk, Framing::Ieee802154), (108, 256));
+}
+
+#[test]
+fn an_mtu_that_bounds_only_the_arngll_packets_of_an_802_15_4_port_is_a_change_of_the_port() {
+    let (mac, _rx) = test_mac();
+    let mac =
+        mac.with_medium(crate::config::Medium::Radio(mode(Modulation::Oqpsk, Framing::Ieee802154)));
+    let (info, says) = beacon_from("N7LEM", Some(200));
+    let changed = mac.hear_beacon(&info, &says, Instant::now()).unwrap();
+    assert_eq!((changed.largest_frame, changed.largest_arngll_packet.get()), (108, 172));
+}
+
+#[test]
 fn a_link_in_il2p_is_described_with_the_most_an_ax25_frame_carries_in_it() {
     let (mac, _rx) = test_mac();
     let mac = mac.with_params(NegotiatedParams::from(protocol::ax25::state::Configured {
@@ -655,18 +685,19 @@ fn port_with(arngll: PortArngll) -> Mac {
 fn a_smaller_mtu_announced_leaves_room_for_the_header_and_a_larger_one_changes_nothing() {
     let mac = port_with(PortArngll::default());
     let now = Instant::now();
+    let sizes = |port: Port| (port.largest_frame, port.largest_arngll_packet.get());
     let hears = |mtu: Option<u16>| {
         let (info, says) = beacon_from("N7LEM", mtu);
-        mac.hear_beacon(&info, &says, now).map(|port| port.largest_frame)
+        mac.hear_beacon(&info, &says, now).map(sizes)
     };
     assert_eq!(hears(Some(1500)), None);
-    assert_eq!(hears(Some(200)), Some(172));
+    assert_eq!(hears(Some(200)), Some((172, 172)));
     assert_eq!(hears(Some(200)), None);
-    assert_eq!(hears(Some(127)), Some(99));
-    assert_eq!(hears(None), Some(256));
-    assert_eq!(hears(Some(200)), Some(172));
+    assert_eq!(hears(Some(127)), Some((99, 99)));
+    assert_eq!(hears(None), Some((256, 256)));
+    assert_eq!(hears(Some(200)), Some((172, 172)));
     let lapsed = mac.announcements_lapse(now + Duration::from_secs(3600));
-    assert_eq!(lapsed.map(|port| port.largest_frame), Some(256));
+    assert_eq!(lapsed.map(sizes), Some((256, 256)));
 }
 
 #[test]
@@ -704,7 +735,8 @@ fn the_smallest_mtu_leaves_room_for_a_packet_behind_the_longest_secured_header()
     let secured =
         info.with_security(Some(Security::authenticated(KeyId::Pair, 1, MicLen::Octets16)));
     let port = mac.hear_beacon(&secured, &says, Instant::now()).unwrap();
-    assert_eq!((port.largest_frame, port.paclen.get()), (77, 77));
+    let arngll = port.largest_arngll_packet.get();
+    assert_eq!((port.largest_frame, port.paclen.get(), arngll), (77, 77, 77));
 }
 
 #[test]
@@ -733,7 +765,8 @@ fn a_secured_port_believes_only_a_secured_beacon_and_leaves_room_for_security_fi
     let secured =
         info.with_security(Some(Security::authenticated(KeyId::Pair, 1, MicLen::Octets8)));
     let changed = mac.hear_beacon(&secured, &says, now);
-    assert_eq!(changed.map(|port| port.largest_frame), Some(158));
+    let sizes = changed.map(|port| (port.largest_frame, port.largest_arngll_packet.get()));
+    assert_eq!(sizes, Some((158, 158)));
 }
 
 fn arrived<'a>(

@@ -512,6 +512,7 @@ mod tests {
             offers: link::Offers::Wire,
             bit_rate: 1200,
             largest_frame: 256,
+            largest_arngll_packet: NonZeroU16::new(256).unwrap(),
             paclen: NonZeroU16::new(160).unwrap(),
             arngll_protocol: None,
             loss: None,

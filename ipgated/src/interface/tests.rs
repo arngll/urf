@@ -380,6 +380,7 @@ fn vhf_with_paclen(paclen: u16) -> urf::packet::link::Port {
         offers: urf::packet::link::Offers::Wire,
         bit_rate: 1200,
         largest_frame: 256,
+        largest_arngll_packet: NonZeroU16::new(256).unwrap(),
         paclen: NonZeroU16::new(paclen).unwrap(),
         arngll_protocol: None,
         loss: None,
@@ -1144,6 +1145,7 @@ fn uhf_carrying(protocol: u32, largest_frame: u32) -> urf::packet::link::Port {
         offers: urf::packet::link::Offers::Wire,
         bit_rate: 9600,
         largest_frame,
+        largest_arngll_packet: NonZeroU16::new(u16::try_from(largest_frame).unwrap()).unwrap(),
         paclen: NonZeroU16::new(u16::try_from(largest_frame).unwrap()).unwrap(),
         arngll_protocol: urf::arngll::Protocol::new(protocol),
         loss: None,
@@ -1527,13 +1529,34 @@ async fn an_ipv6_interface_runs_at_1280_where_the_network_has_room() {
 }
 
 #[tokio::test]
-async fn a_whole_ipv6_packet_needs_1280_of_the_ports_largest_frame_and_not_of_its_paclen() {
+async fn a_whole_ipv6_packet_needs_1280_of_the_ports_largest_arngll_packet_and_of_nothing_else() {
     for (protocol, largest) in [(5, 1280), (1, 1281)] {
-        let port = uhf_with_paclen(protocol, largest, 160);
+        let port = urf::packet::link::Port {
+            largest_frame: 256,
+            ..uhf_with_paclen(protocol, largest, 160)
+        };
         let plain = ar6_as(config::Encapsulation::Plain);
         let (Running6 { running, .. }, _recorder) = on_arngll6_as(port, plain, None).await;
         assert_eq!((running.kernel.mtu(), running.kernel.carrier()), (Some(1280), Some(true)));
     }
+}
+
+#[tokio::test]
+async fn a_whole_ipv6_packet_fits_on_an_il2p_port_whose_largest_arngll_packet_holds_it() {
+    use urf::packet::link::{Framing, Mode, Modulation, Offers, Port};
+    let il2p = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p };
+    let carrier = async |largest| {
+        let port = Port {
+            offers: Offers::Radio { default: Some(il2p), modes: vec![il2p] },
+            largest_frame: 1006,
+            ..uhf_with_paclen(5, largest, 1006)
+        };
+        let plain = ar6_as(config::Encapsulation::Plain);
+        let (Running6 { running, .. }, _recorder) = on_arngll6_as(port, plain, None).await;
+        running.kernel.carrier()
+    };
+    assert_eq!(carrier(1280).await, Some(true));
+    assert_eq!(carrier(1006).await, Some(false));
 }
 
 #[tokio::test]

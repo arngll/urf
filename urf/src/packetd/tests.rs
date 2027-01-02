@@ -330,6 +330,7 @@ async fn the_paclen_of_a_port_is_what_packetd_says_of_it_when_asked_and_not_its_
         offers: link::Offers::Wire,
         bit_rate: 1200,
         largest_frame: 256,
+        largest_arngll_packet: octets(256),
         paclen,
         arngll_protocol: None,
         loss: None,

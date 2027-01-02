@@ -1804,6 +1804,7 @@ fn wire(name: port::Name) -> v1::Port {
         offers: Offers::Wire,
         bit_rate: 1200,
         largest_frame: 330,
+        largest_arngll_packet: NonZeroU16::new(330).unwrap(),
         paclen: NonZeroU16::new(256).unwrap(),
         arngll_protocol: None,
         loss: None,

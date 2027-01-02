@@ -133,7 +133,8 @@ pub(super) fn any_port() -> impl Strategy<Value = Port> {
             .prop_map(|(default, modes)| Offers::Radio { default, modes }),
         Just(Offers::Wire),
     ];
-    let sizes = (any::<u32>(), any::<std::num::NonZeroU16>());
+    let size = any::<std::num::NonZeroU16>;
+    let sizes = (any::<u32>(), size(), size());
     let measured = (
         prop::option::of((0.0..=1.0_f64).prop_map(|loss| Loss::new(loss).unwrap())),
         prop::option::of((0.0..=1.0_f64).prop_map(|fraction| Occupancy::new(fraction).unwrap())),
@@ -142,13 +143,14 @@ pub(super) fn any_port() -> impl Strategy<Value = Port> {
     let protocol = prop::option::of(arngll_protocol());
     (port_name(), offers, any::<u32>(), sizes, protocol, measured).prop_map(
         |(name, offers, bit_rate, sizes, arngll_protocol, measured)| {
-            let (largest_frame, paclen) = sizes;
+            let (largest_frame, largest_arngll_packet, paclen) = sizes;
             let (loss, occupancy, effective_packet_size) = measured;
             Port {
                 name,
                 offers,
                 bit_rate,
                 largest_frame,
+                largest_arngll_packet,
                 paclen,
                 arngll_protocol,
                 loss,

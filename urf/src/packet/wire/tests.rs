@@ -295,6 +295,7 @@ fn a_ports_paclen_goes_beside_its_largest_frame_both_ways_and_is_1_to_65535() {
         medium: Some(v1::port::Medium::Wire(v1::Wire {})),
         bit_rate: 1200,
         largest_frame: 256,
+        largest_arngll_packet: 256,
         arngll_protocol: None,
         paclen,
         loss: None,
@@ -309,12 +310,24 @@ fn a_ports_paclen_goes_beside_its_largest_frame_both_ways_and_is_1_to_65535() {
     }
 }
 
+#[test]
+fn a_ports_largest_arngll_packet_goes_both_ways_and_is_1_to_65535() {
+    let wire = |largest_arngll_packet| v1::Port { largest_arngll_packet, ..wire_port() };
+    let port = Port::try_from(wire(1500)).unwrap();
+    assert_eq!((port.largest_frame, port.largest_arngll_packet.get()), (256, 1500));
+    assert_eq!(v1::Port::from(port), wire(1500));
+    for (octets, why) in [(0, "0 is not 1 to 65535"), (65_536, "65536 is not 1 to 65535")] {
+        assert_eq!(refused::<Port, _>(wire(octets)), named("largest_arngll_packet", why));
+    }
+}
+
 fn wire_port() -> v1::Port {
     v1::Port {
         name: "vhf".to_owned(),
         medium: Some(v1::port::Medium::Wire(v1::Wire {})),
         bit_rate: 1200,
         largest_frame: 256,
+        largest_arngll_packet: 256,
         arngll_protocol: None,
         paclen: 236,
         loss: Some(0.00052),

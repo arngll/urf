@@ -805,6 +805,7 @@ fn assert_full_port_policies(vhf: &PortConfig, uhf: &PortConfig) {
             network_name: protocol::arngll::beacon::NetworkName::new("9AM-TALK"),
             netid: protocol::arngll::NetworkId::new(0x1337),
             security: None,
+            largest_packet: NonZeroU16::new(256).unwrap(),
         }
     );
     assert_eq!(uhf.arngll, PortArngll::default());
@@ -1280,6 +1281,91 @@ fn a_port_with_no_max_frame_size_has_256_or_the_most_its_framing_can_send() {
     assert_eq!(unset(Modulation::Afsk1200, Framing::Il2p), Ok(256));
     assert_eq!(unset(Modulation::Afsk1200, Framing::Il2pc), Ok(256));
     assert_eq!(unset(Modulation::Oqpsk, Framing::Ieee802154), Ok(108));
+}
+
+#[test]
+fn a_ports_largest_arngll_packet_is_its_max_frame_size_or_256_and_no_framing_bounds_it() {
+    let largest = |modulation, framing, line: &str| {
+        let radio = format!("modulation \"{modulation}\"\n    framing \"{framing}\"");
+        let written =
+            config_with_ax25(line).replace("modulation \"AFSK1200\"\n    framing \"HDLC\"", &radio);
+        Config::parse(&written).unwrap().ports["vhf"].arngll.largest_packet.get()
+    };
+    assert_eq!(largest(Modulation::Afsk1200, Framing::Hdlc, ""), 256);
+    assert_eq!(largest(Modulation::Afsk1200, Framing::Il2p, ""), 256);
+    assert_eq!(largest(Modulation::Oqpsk, Framing::Ieee802154, ""), 256);
+    assert_eq!(largest(Modulation::Afsk1200, Framing::Hdlc, "max_frame_size 1500"), 1500);
+    assert_eq!(largest(Modulation::Afsk1200, Framing::Il2p, "max_frame_size 1006"), 1006);
+    assert_eq!(largest(Modulation::Oqpsk, Framing::Ieee802154, "max_frame_size 100"), 100);
+    let with_a_block = "max_frame_size 1500\narngll {\n    protocol 5\n}";
+    assert_eq!(largest(Modulation::Afsk1200, Framing::Hdlc, with_a_block), 1500);
+}
+
+fn largest_arngll_packet(medium: &str, arngll: &str) -> Result<u16, String> {
+    let written = config_with_ax25(&format!("max_frame_size 200\narngll {{\n{arngll}\n}}"))
+        .replace("modulation \"AFSK1200\"\n    framing \"HDLC\"", medium);
+    Config::parse(&written)
+        .map(|cfg| cfg.ports["vhf"].arngll.largest_packet.get())
+        .map_err(|err| err.to_string())
+}
+
+#[test]
+fn an_arngll_max_frame_size_is_the_ports_largest_arngll_packet_whatever_its_framing_carries() {
+    let il2p = "modulation \"G3RUH9600\"\n    framing \"IL2P\"";
+    assert_eq!(largest_arngll_packet(il2p, "max_frame_size 1280"), Ok(1280));
+    assert_eq!(largest_arngll_packet(il2p, "max_frame_size 100"), Ok(100));
+    let dsss = "modulation \"OQPSK\"\n    framing \"IEEE802154\"";
+    let written = config_with_ax25("arngll { max_frame_size 1280; }")
+        .replace("modulation \"AFSK1200\"\n    framing \"HDLC\"", dsss);
+    let port = &Config::parse(&written).unwrap().ports["vhf"];
+    assert_eq!((port.ax25.link.max_info_len.get(), port.arngll.largest_packet.get()), (108, 1280));
+}
+
+#[test]
+fn an_arngll_max_frame_size_above_what_the_port_can_send_in_hdlc_is_refused() {
+    let refused = |size: &str, why: &str| {
+        Err(format!("port \"vhf\" arngll max_frame_size = \"{size}\": {why}"))
+    };
+    let afsk = "modulation \"AFSK1200\"\n    framing \"IL2P\"";
+    assert_eq!(largest_arngll_packet(afsk, "max_frame_size 643"), Ok(643));
+    assert_eq!(
+        largest_arngll_packet(afsk, "max_frame_size 644"),
+        refused("644", "an ARNGLL frame on this port carries at most 643 octets")
+    );
+    let g3ruh = "modulation \"G3RUH9600\"\n    framing \"IL2P\"";
+    assert_eq!(largest_arngll_packet(g3ruh, "max_frame_size 5368"), Ok(5368));
+    assert_eq!(
+        largest_arngll_packet(g3ruh, "max_frame_size 5369"),
+        refused("5369", "an ARNGLL frame on this port carries at most 5368 octets")
+    );
+    let qpsk = "modulation \"QPSK\"\n    framing \"HDLC\"";
+    assert_eq!(largest_arngll_packet(qpsk, "max_frame_size 8160"), Ok(8160));
+    assert_eq!(
+        largest_arngll_packet(qpsk, "max_frame_size 8161"),
+        refused("8161", "an ARNGLL frame on this port carries at most 8160 octets")
+    );
+    assert_eq!(largest_arngll_packet("rate 64000", "max_frame_size 65507"), Ok(65_507));
+    assert_eq!(
+        largest_arngll_packet("rate 64000", "max_frame_size 65508"),
+        refused("65508", "an ARNGLL frame on this port carries at most 65507 octets")
+    );
+    assert_eq!(
+        largest_arngll_packet("rate 64000", "max_frame_size 65536"),
+        refused("65536", "expected an integer from 1 to 65535")
+    );
+}
+
+#[test]
+fn a_secured_ports_arngll_max_frame_size_leaves_room_for_the_security_fields() {
+    let g3ruh = "modulation \"G3RUH9600\"\n    framing \"HDLC\"";
+    let secured = |size: u16| {
+        let security = "security {\n    counter_file \"/tmp/vhf.counter\"\n}";
+        largest_arngll_packet(g3ruh, &format!("max_frame_size {size}\n{security}"))
+    };
+    assert_eq!(secured(5354), Ok(5354));
+    let why = "port \"vhf\" arngll max_frame_size = \"5355\": an ARNGLL frame on this port \
+               carries at most 5354 octets";
+    assert_eq!(secured(5355), Err(why.to_owned()));
 }
 
 #[test]

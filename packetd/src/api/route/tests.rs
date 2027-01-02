@@ -32,6 +32,7 @@ fn port(num: port::Num, named: &str, callsign: &str, mode: Mode) -> Port {
         offers,
         bit_rate: 1200,
         largest_frame: 256,
+        largest_arngll_packet: std::num::NonZeroU16::new(256).unwrap(),
         paclen: std::num::NonZeroU16::new(256).unwrap(),
         arngll_protocol: None,
         loss: None,

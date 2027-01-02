@@ -1338,6 +1338,7 @@ mod arngll_packets {
             offers: Offers::Wire,
             bit_rate: 9600,
             largest_frame: 200,
+            largest_arngll_packet: std::num::NonZeroU16::new(200).unwrap(),
             paclen: std::num::NonZeroU16::new(160).unwrap(),
             arngll_protocol: Protocol::new(4),
             loss: None,

@@ -114,6 +114,7 @@ fn offering(modes: &[Mode]) -> link::Port {
         offers: link::Offers::Radio { default: Some(default), modes },
         bit_rate: 1200,
         largest_frame: 256,
+        largest_arngll_packet: std::num::NonZeroU16::new(256).unwrap(),
         paclen: std::num::NonZeroU16::new(256).unwrap(),
         arngll_protocol: urf::arngll::Protocol::new(1),
         loss: None,
@@ -222,6 +223,43 @@ async fn an_arngll_packet_that_names_no_mode_goes_in_the_default_modulation_and_
 }
 
 #[tokio::test]
+async fn an_arngll_packet_on_an_802_15_4_port_is_held_to_the_ports_largest_arngll_packet() {
+    let ieee802154 = Mode { modulation: Modulation::Oqpsk, framing: Framing::Ieee802154 };
+    let medium = crate::config::Medium::Radio(ieee802154);
+    let station = station_over(None, false, |vhf| vhf.with_medium(medium));
+    let client = station.registered().await;
+    let of = |octets: usize| urf::arngll::wire::Send {
+        payload: Bytes::from(vec![0; octets]),
+        ..to_all_in(None)
+    };
+    station.sends_arngll(&client, of(109)).await.unwrap();
+    station.sends_arngll(&client, of(256)).await.unwrap();
+    let refused = station.sends_arngll(&client, of(257)).await.unwrap_err();
+    let why = "arngll.payload: 257 bytes is more than the 256 of a frame on vhf";
+    assert_eq!(too_long(&refused), (ErrorReason::TooLong, Some(256), why));
+}
+
+#[tokio::test]
+async fn an_il2p_port_reports_and_takes_an_arngll_packet_longer_than_il2p_carries() {
+    let medium = crate::config::Medium::Radio(IL2P);
+    let station =
+        station_over(None, false, |vhf| vhf.with_medium(medium).with_largest_arngll_packet(1280));
+    let client = station.registered().await;
+    let reply = station.service.ports(from(&client, v1::PortsRequest {})).await;
+    let ports = urf::station::wire::ports(reply.unwrap().into_inner()).unwrap();
+    let vhf = ports.iter().find(|port| port.name == "vhf").unwrap();
+    assert_eq!((vhf.largest_frame, vhf.largest_arngll_packet.get()), (256, 1280));
+    let of = |octets: usize| urf::arngll::wire::Send {
+        payload: Bytes::from(vec![0; octets]),
+        ..to_all_in(None)
+    };
+    station.sends_arngll(&client, of(1280)).await.unwrap();
+    let refused = station.sends_arngll(&client, of(1281)).await.unwrap_err();
+    let why = "arngll.payload: 1281 bytes is more than the 1280 of a frame on vhf";
+    assert_eq!(too_long(&refused), (ErrorReason::TooLong, Some(1280), why));
+}
+
+#[tokio::test]
 async fn a_packet_longer_than_the_framing_of_its_mode_carries_is_refused() {
     let station = station();
     let client = station.registered().await;
@@ -256,7 +294,8 @@ async fn a_beacon_announcing_a_smaller_mtu_is_told_of_and_bounds_what_is_sent() 
         .to_vec(&says.encode());
     station.switch.route_frame(VHF, &beacon);
     let paclen = std::num::NonZeroU16::new(172).unwrap();
-    let smaller = link::Port { largest_frame: 172, paclen, ..offering(&[]) };
+    let smaller =
+        link::Port { largest_frame: 172, largest_arngll_packet: paclen, paclen, ..offering(&[]) };
     assert_eq!(next::<Ax25, _>(&mut events).await, ListenEvent::PortChanged(smaller));
     let long = ax25::wire::Send {
         info: Bytes::from(vec![0; 173]),
